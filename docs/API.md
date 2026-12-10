@@ -1,0 +1,398 @@
+# DataMine REST API contract
+
+All browser traffic goes through the **API gateway** (`http://localhost:8080`). The Angular dev server
+proxies `/api/**` to the gateway. Every endpoint except `POST /api/auth/login` needs
+`Authorization: Bearer <jwt>`.
+
+Conventions
+
+* JSON everywhere, timestamps are ISO-8601 instants (`"2026-12-10T14:03:11.120Z"`).
+* Errors are RFC 7807 problem details:
+  `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" } }`
+  (`errors` only on validation failures). 401 = not logged in / token expired, 403 = missing permission.
+* Paged lists take `?page=0&size=20` and return
+  `{ "content": [...], "page": 0, "size": 20, "totalElements": 57, "totalPages": 3 }`.
+* `DatabaseType` is one of `ORACLE | SQLSERVER | POSTGRESQL | DB2`.
+
+## Permissions
+
+| Code | Group | Meaning |
+|---|---|---|
+| `DASHBOARD_VIEW` | Dashboard | See the dashboard |
+| `CONNECTION_READ` | Connections | List / view connection profiles |
+| `CONNECTION_WRITE` | Connections | Create, edit, delete, test connection profiles |
+| `CONNECTION_USE` | Connections | Browse metadata/data, use a connection in sync & migrations |
+| `SCHEMA_READ` | Schema | View type mappings, generate sync plans, view history |
+| `SCHEMA_SYNC` | Schema | Apply DDL to a target, manage custom type-mapping rules |
+| `MIGRATION_READ` | Migrations | View migration jobs, progress and logs |
+| `MIGRATION_RUN` | Migrations | Create, start, stop, restart, delete migration jobs |
+| `USER_MANAGE` | Administration | Manage users |
+| `ROLE_MANAGE` | Administration | Manage roles and their permissions |
+| `AUDIT_READ` | Administration | Read the audit trail |
+| `SYSTEM_MONITOR` | Administration | See microservice health |
+
+Seeded roles: `ADMIN` (all, system role), `DATA_ENGINEER`, `OPERATOR`, `VIEWER`.
+Seeded user: `admin` / `Admin@123` (change it after first login).
+
+---
+
+## Auth — `auth-service`
+
+### `POST /api/auth/login`
+Request `{ "username": "admin", "password": "Admin@123" }`
+Response
+```json
+{ "accessToken": "eyJ...", "tokenType": "Bearer", "expiresIn": 28800, "user": UserProfile }
+```
+`UserProfile`
+```json
+{ "id": 1, "username": "admin", "fullName": "Platform Admin", "email": "admin@datamine.local",
+  "roles": ["ADMIN"], "permissions": ["DASHBOARD_VIEW", "..."],
+  "theme": "dark", "accent": "violet", "lastLoginAt": "...", "createdAt": "..." }
+```
+`theme` is `dark | light | system`; `accent` is a free string key chosen by the UI (e.g. `violet`, `lime`, `sunset`, `ocean`).
+
+### `GET /api/auth/me` → `UserProfile`
+### `PUT /api/auth/me` → `UserProfile`
+Request `{ "fullName": "...", "email": "...", "theme": "light", "accent": "lime" }`
+### `POST /api/auth/change-password` → `204`
+Request `{ "currentPassword": "...", "newPassword": "..." }` (min 8 chars)
+
+## Users — `USER_MANAGE`
+
+* `GET /api/users?search=&page=&size=` → page of `UserDto`
+* `GET /api/users/{id}` → `UserDto`
+* `POST /api/users` → `201 UserDto` — `{ "username", "fullName", "email", "password", "roleIds": [1,2], "enabled": true }`
+* `PUT /api/users/{id}` → `UserDto` — `{ "fullName", "email", "roleIds": [..], "enabled": true }`
+* `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }`
+* `DELETE /api/users/{id}` → `204` (you cannot delete yourself or the last enabled admin)
+
+`UserDto`
+```json
+{ "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true,
+  "roles": [{ "id": 2, "name": "DATA_ENGINEER", "color": "#22d3ee" }],
+  "createdAt": "...", "lastLoginAt": null }
+```
+
+## Roles & permissions
+
+* `GET /api/permissions` → `[{ "code": "CONNECTION_READ", "group": "Connections", "label": "View connections", "description": "..." }]` (needs `ROLE_MANAGE` or `USER_MANAGE`)
+* `GET /api/roles` → `RoleDto[]` (needs `ROLE_MANAGE` or `USER_MANAGE`)
+* `GET /api/roles/{id}` → `RoleDto`
+* `POST /api/roles` → `201 RoleDto` — `{ "name": "AUDITOR", "description": "...", "color": "#f472b6", "permissions": ["AUDIT_READ", "DASHBOARD_VIEW"] }` (`ROLE_MANAGE`)
+* `PUT /api/roles/{id}` → `RoleDto` — same body (system roles: name is fixed, ADMIN permissions are fixed)
+* `DELETE /api/roles/{id}` → `204` (system roles or roles still assigned to users → `409`)
+
+`RoleDto`
+```json
+{ "id": 2, "name": "DATA_ENGINEER", "description": "...", "color": "#22d3ee", "system": true,
+  "permissions": ["CONNECTION_READ", "..."], "userCount": 3, "createdAt": "..." }
+```
+
+## Audit — `AUDIT_READ`
+
+`GET /api/audit?search=&action=&username=&outcome=&from=&to=&page=&size=` → page of
+```json
+{ "id": 91, "timestamp": "...", "username": "admin", "service": "migration-service",
+  "action": "MIGRATION_START", "target": "Nightly HR copy", "details": "12 tables",
+  "outcome": "SUCCESS", "ip": "127.0.0.1" }
+```
+`from`/`to` are ISO instants. `outcome` is `SUCCESS | FAILURE`.
+
+## Admin stats — `DASHBOARD_VIEW`
+
+`GET /api/admin/stats`
+```json
+{ "users": 5, "enabledUsers": 4, "roles": 4, "logins24h": 7, "failedLogins24h": 1,
+  "recentActivity": [ AuditEventDto, ... ] }
+```
+`recentActivity` (last 8 events) is empty unless the caller also has `AUDIT_READ`.
+
+---
+
+## Connections — `connection-service`
+
+### `GET /api/connections/types` (any authenticated user)
+```json
+[{ "type": "ORACLE", "label": "Oracle Database", "defaultPort": 1521,
+   "databaseLabel": "Service name / SID", "defaultDatabase": "FREEPDB1",
+   "defaultSchemaHint": "Usually the user name in UPPER CASE",
+   "urlTemplate": "jdbc:oracle:thin:@//{host}:{port}/{database}" }]
+```
+| type | defaultPort | databaseLabel | defaultDatabase |
+|---|---|---|---|
+| ORACLE | 1521 | Service name / SID | FREEPDB1 |
+| SQLSERVER | 1433 | Database | master |
+| POSTGRESQL | 5432 | Database | postgres |
+| DB2 | 50000 | Database | SAMPLE |
+
+### CRUD
+* `GET /api/connections?search=&type=&environment=` → `ConnectionDto[]` (`CONNECTION_READ`)
+* `GET /api/connections/{id}` → `ConnectionDto` (`CONNECTION_READ`)
+* `POST /api/connections` → `201 ConnectionDto` (`CONNECTION_WRITE`)
+* `PUT /api/connections/{id}` → `ConnectionDto` (`CONNECTION_WRITE`; blank/absent `password` keeps the stored one)
+* `DELETE /api/connections/{id}` → `204` (`CONNECTION_WRITE`)
+
+`ConnectionRequest`
+```json
+{ "name": "HR prod (Oracle)", "type": "ORACLE", "host": "db.corp.io", "port": 1521,
+  "database": "ORCLPDB1", "username": "HR", "password": "secret",
+  "defaultSchema": "HR", "environment": "PROD", "ssl": false,
+  "oracleConnectMode": "SERVICE_NAME", "jdbcUrlOverride": null,
+  "properties": { "oracle.net.CONNECT_TIMEOUT": "5000" },
+  "description": "Main HR system", "tags": ["hr", "core"] }
+```
+`environment` is `DEV | QA | STAGING | PROD`. `oracleConnectMode` is `SERVICE_NAME | SID` (Oracle only).
+`jdbcUrlOverride`, when set, replaces the generated URL.
+
+`ConnectionDto` = request without `password`, plus
+```json
+{ "id": "7d6c…uuid", "hasPassword": true, "jdbcUrl": "jdbc:oracle:thin:@//db.corp.io:1521/ORCLPDB1",
+  "lastTestStatus": "SUCCESS", "lastTestMessage": "Connected in 182 ms", "lastTestedAt": "...",
+  "serverVersion": "Oracle Database 23ai Free 23.0.0.0.0",
+  "createdBy": "admin", "createdAt": "...", "updatedAt": "..." }
+```
+`lastTestStatus` is `SUCCESS | FAILED | null`.
+
+### Testing
+* `POST /api/connections/test?connectionId={optionalId}` body `ConnectionRequest` → `TestResult` (`CONNECTION_WRITE`).
+  When `connectionId` is given and `password` is blank, the stored password is used (edit form).
+* `POST /api/connections/{id}/test` → `TestResult` (`CONNECTION_USE`), also stores the outcome on the profile.
+
+`TestResult`
+```json
+{ "success": true, "message": "Connected", "latencyMs": 182,
+  "databaseProduct": "PostgreSQL", "databaseVersion": "17.2", "driverVersion": "42.7.14",
+  "jdbcUrl": "jdbc:postgresql://localhost:5432/app" }
+```
+
+### Metadata explorer (`CONNECTION_USE`)
+* `GET /api/connections/{id}/schemas?includeSystem=false` → `string[]`
+* `GET /api/connections/{id}/tables?schema=HR` → `[{ "schema": "HR", "name": "EMPLOYEES", "type": "TABLE", "remarks": null }]` (`type` is `TABLE | VIEW`)
+* `GET /api/connections/{id}/tables/detail?schema=HR&table=EMPLOYEES` → `TableDetail`
+* `GET /api/connections/{id}/tables/preview?schema=HR&table=EMPLOYEES&limit=50` →
+  `{ "columns": ["ID", "NAME"], "rows": [[1, "Ann"], [2, "Bo"]], "truncated": true }` (values are JSON scalars; binary shows as `"<binary 16 bytes>"`)
+* `GET /api/connections/{id}/tables/count?schema=HR&table=EMPLOYEES` → `{ "rows": 10734 }`
+
+`TableDetail`
+```json
+{ "schema": "HR", "name": "EMPLOYEES", "type": "TABLE", "remarks": null,
+  "columns": [{ "name": "ID", "position": 1, "typeName": "NUMBER", "size": 10, "scale": 0,
+                "nullable": false, "defaultValue": null, "autoIncrement": true, "remarks": null,
+                "displayType": "NUMBER(10)" }],
+  "primaryKey": { "name": "PK_EMP", "columns": ["ID"] },
+  "indexes": [{ "name": "IX_EMP_NAME", "unique": false, "columns": ["LAST_NAME", "FIRST_NAME"] }],
+  "foreignKeys": [{ "name": "FK_EMP_DEPT", "columns": ["DEPT_ID"], "refSchema": "HR",
+                    "refTable": "DEPARTMENTS", "refColumns": ["ID"], "onDelete": "CASCADE" }] }
+```
+`onDelete` is `NO_ACTION | CASCADE | SET_NULL | RESTRICT | SET_DEFAULT`.
+
+### `GET /api/connections/stats` (`CONNECTION_READ`)
+```json
+{ "total": 6, "byType": { "ORACLE": 2, "SQLSERVER": 1, "POSTGRESQL": 2, "DB2": 1 },
+  "byEnvironment": { "DEV": 3, "PROD": 3 }, "healthy": 4, "failing": 1, "untested": 1 }
+```
+
+---
+
+## Schema sync — `schema-service`
+
+* `GET /api/schema/dialects` → `[{ "type": "ORACLE", "label": "Oracle Database", "maxIdentifierLength": 128, "identifierCase": "UPPER" }]` (`identifierCase`: `UPPER | LOWER | PRESERVE`)
+* `GET /api/schema/type-mappings?source=ORACLE&target=DB2` (`SCHEMA_READ`) →
+  `[{ "sourceType": "NUMBER(10,2)", "canonical": "DECIMAL", "targetType": "DECIMAL(10,2)", "lossy": false, "note": null }]`
+* Custom type-mapping rules (read `SCHEMA_READ`, write `SCHEMA_SYNC`):
+  * `GET /api/schema/mapping-rules` → `MappingRuleDto[]`
+  * `POST /api/schema/mapping-rules` → `201 MappingRuleDto`
+  * `DELETE /api/schema/mapping-rules/{id}` → `204`
+
+  `MappingRuleDto` `{ "id": 3, "sourceDb": "ORACLE", "sourceTypeName": "NUMBER", "targetDb": "POSTGRESQL", "targetDefinition": "NUMERIC({precision},{scale})", "description": "...", "createdBy": "admin", "createdAt": "..." }`
+  `sourceDb`/`targetDb` may be `null` meaning "any". Placeholders: `{length}`, `{precision}`, `{scale}`.
+
+### `POST /api/schema/plan` (`SCHEMA_READ` + `CONNECTION_USE`) → `SyncPlan`
+`SyncRequest`
+```json
+{ "sourceConnectionId": "uuid", "sourceSchema": "HR",
+  "targetConnectionId": "uuid", "targetSchema": "public",
+  "tables": ["EMPLOYEES", "DEPARTMENTS"],
+  "options": { "nameCase": "TARGET_DEFAULT", "includePrimaryKeys": true, "includeIndexes": true,
+               "includeForeignKeys": true, "includeDefaults": true, "includeIdentity": true,
+               "existingTableStrategy": "ALTER_ADD_COLUMNS" } }
+```
+`tables` empty = every table in the source schema. `nameCase`: `TARGET_DEFAULT | PRESERVE | UPPER | LOWER`.
+`existingTableStrategy`: `SKIP | ALTER_ADD_COLUMNS | DROP_AND_CREATE`.
+
+`SyncPlan`
+```json
+{ "source": { "connectionId": "uuid", "connectionName": "HR prod", "type": "ORACLE", "schema": "HR" },
+  "target": { "connectionId": "uuid", "connectionName": "Analytics PG", "type": "POSTGRESQL", "schema": "public" },
+  "generatedAt": "...",
+  "summary": { "tables": 2, "create": 1, "alter": 1, "recreate": 0, "skip": 0, "unchanged": 0,
+               "warnings": 3, "statements": 6 },
+  "tables": [{
+    "sourceTable": "EMPLOYEES", "targetTable": "employees",
+    "targetStatus": "MISSING", "action": "CREATE",
+    "columns": [{ "sourceName": "ID", "targetName": "id", "sourceType": "NUMBER(10)", "targetType": "INTEGER",
+                  "nullable": false, "primaryKey": true, "identity": true, "defaultValue": null,
+                  "warning": null, "ruleApplied": false }],
+    "statements": ["CREATE TABLE \"public\".\"employees\" (...)", "CREATE INDEX ..."],
+    "warnings": ["Column SALARY: unbounded NUMBER mapped to NUMERIC"],
+    "differences": [] }],
+  "foreignKeyStatements": ["ALTER TABLE \"public\".\"employees\" ADD CONSTRAINT ..."] }
+```
+`targetStatus`: `MISSING | EXISTS_MATCH | EXISTS_DIFF`. `action`: `CREATE | ALTER | RECREATE | SKIP | NONE`.
+
+### `POST /api/schema/apply` (`SCHEMA_SYNC` + `CONNECTION_USE`) → `ApplyResult`
+Body = `SyncRequest` plus `"phase": "ALL" | "TABLES" | "FOREIGN_KEYS"` and `"continueOnError": true`.
+The server regenerates the plan itself (client SQL is never executed).
+```json
+{ "runId": 12, "status": "SUCCESS", "executed": 6, "failed": 0, "durationMs": 840,
+  "statements": [{ "table": "EMPLOYEES", "sql": "CREATE TABLE ...", "success": true, "error": null, "durationMs": 120 }] }
+```
+`status`: `SUCCESS | PARTIAL | FAILED`.
+
+### `GET /api/schema/history?page=&size=` (`SCHEMA_READ`) → page of
+```json
+{ "id": 12, "sourceConnectionName": "HR prod", "sourceType": "ORACLE", "sourceSchema": "HR",
+  "targetConnectionName": "Analytics PG", "targetType": "POSTGRESQL", "targetSchema": "public",
+  "phase": "ALL", "tables": 2, "executed": 6, "failed": 0, "status": "SUCCESS",
+  "startedBy": "admin", "startedAt": "...", "durationMs": 840 }
+```
+`GET /api/schema/history/{id}` → same plus `"statements": [StatementResult]`.
+
+---
+
+## Data migration — `migration-service` (Spring Batch)
+
+* `GET /api/migrations?status=&search=&page=&size=` → page of `MigrationSummary` (`MIGRATION_READ`)
+* `GET /api/migrations/{id}` → `MigrationDetail` (`MIGRATION_READ`)
+* `POST /api/migrations` → `201 MigrationDetail` (`MIGRATION_RUN` + `CONNECTION_USE`)
+* `POST /api/migrations/{id}/start` → `MigrationDetail` — first run of a draft, or a fresh re-run of a finished job
+* `POST /api/migrations/{id}/stop` → `MigrationDetail` (status becomes `STOPPING`, then `STOPPED`)
+* `POST /api/migrations/{id}/restart` → `MigrationDetail` — resume a `FAILED`/`STOPPED` run where it left off
+* `DELETE /api/migrations/{id}` → `204` (not while running)
+* `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
+* `GET /api/migrations/stats` (`MIGRATION_READ`)
+```json
+{ "total": 14, "running": 1, "completed": 10, "failed": 2, "stopped": 1,
+  "rowsMigrated": 1234567, "successRate": 83.3,
+  "rowsPerDay": [{ "date": "2026-11-27", "rows": 0, "jobs": 0 }],
+  "byTargetType": { "POSTGRESQL": 6, "DB2": 4 },
+  "recent": [ MigrationSummary ] }
+```
+`rowsPerDay` always has the last 14 days, oldest first.
+
+`MigrationRequest`
+```json
+{ "name": "HR to Postgres", "description": "optional",
+  "sourceConnectionId": "uuid", "sourceSchema": "HR",
+  "targetConnectionId": "uuid", "targetSchema": "public",
+  "tables": [{ "sourceTable": "EMPLOYEES", "targetTable": null, "whereClause": null }],
+  "options": { "chunkSize": 1000, "fetchSize": 2000, "parallelism": 4,
+               "loadMode": "TRUNCATE_INSERT", "createMissingTables": true, "nameCase": "TARGET_DEFAULT",
+               "includeIndexes": true, "applyForeignKeys": true, "resetIdentity": true,
+               "validateRowCounts": true, "maxErrorRows": 0 },
+  "startNow": true }
+```
+`tables` empty = all tables of the source schema. `targetTable` null = derived with `nameCase`.
+`loadMode`: `APPEND | TRUNCATE_INSERT`. `maxErrorRows`: rows per table that may be skipped (logged) before the table fails.
+
+### Transforming data while migrating (optional, per table)
+
+Every table entry (`TableSpec`) may also carry transformation settings. Columns not listed in `columns`
+are copied 1:1, so an empty/absent `columns` means "copy as is".
+```json
+{ "sourceTable": "EMPLOYEES", "targetTable": "STAFF", "whereClause": "STATUS <> 'X'", "rowLimit": 1000,
+  "columns": [
+    { "source": "EMAIL", "target": "EMAIL_ADDRESS", "include": true, "targetDataType": "VARCHAR(320)",
+      "transforms": [{ "type": "TRIM" }, { "type": "LOWERCASE" }] },
+    { "source": "SSN", "transforms": [{ "type": "MASK", "keepLast": 4, "maskChar": "*" }] },
+    { "source": "ACTIVE_FLAG", "target": "IS_ACTIVE", "transforms": [{ "type": "TO_BOOLEAN", "trueValues": "Y,YES,1" }] },
+    { "source": "LEGACY_NOTES", "include": false }
+  ],
+  "computedColumns": [
+    { "target": "FULL_NAME", "dataType": "VARCHAR(200)", "kind": "TEMPLATE", "value": "{FIRST_NAME} {LAST_NAME}" },
+    { "target": "MIGRATED_AT", "dataType": "TIMESTAMP", "kind": "NOW" }
+  ] }
+```
+* `rowLimit` (optional) copies only the first N rows (ordered by primary key), handy for a test run.
+* `columns[].target` null = derived name; `include: false` drops the column; `targetDataType` (optional) forces the
+  target column type, written in portable form: `BOOLEAN, SMALLINT, INTEGER, BIGINT, DECIMAL(p,s), DECIMAL, REAL, DOUBLE,
+  CHAR(n), VARCHAR(n), NCHAR(n), NVARCHAR(n), CLOB, NCLOB, BINARY(n), VARBINARY(n), BLOB, DATE, TIME, TIMESTAMP,
+  TIMESTAMP_TZ, UUID, JSON, XML`.
+* `transforms` run in order. A transform is `{ "type": "...", ...its parameters }` (flat object). Parameters:
+  `value, find, replace, regex, start, length, side, padChar, keepFirst, keepLast, maskChar, salt, scale, operator,
+  operand, pattern, outputType, trueValues, fromZone, toZone, mapping, defaultValue`.
+* `computedColumns[].kind`: `CONSTANT` (`value`), `NOW` (current timestamp), `UUID` (random), `TEMPLATE`
+  (`value` with `{SOURCE_COLUMN}` placeholders, any source column may be referenced).
+* When `createMissingTables` is on, the created table follows these settings (renamed, dropped, retyped and computed columns).
+
+`GET /api/migrations/transforms` (`MIGRATION_READ`) — the catalogue the UI renders its forms from:
+```json
+[{ "type": "MASK", "label": "Mask characters", "category": "Privacy",
+   "description": "Hide all but the first/last characters, e.g. ****1234",
+   "outputType": null,
+   "params": [{ "name": "keepFirst", "label": "Keep first", "kind": "number", "required": false, "defaultValue": "0", "options": null },
+              { "name": "keepLast", "label": "Keep last", "kind": "number", "required": false, "defaultValue": "4", "options": null },
+              { "name": "maskChar", "label": "Mask character", "kind": "text", "required": false, "defaultValue": "*", "options": null }] }]
+```
+`kind` is `text | number | boolean | select | mapping` (`mapping` = key/value pairs, sent as a JSON object).
+`outputType` is the portable type the transform produces (`null` = keeps the column type).
+Transform types: Text `TRIM, UPPERCASE, LOWERCASE, CAPITALIZE, REPLACE, SUBSTRING, TRUNCATE, PAD`;
+Null handling `EMPTY_TO_NULL, NULL_IF, DEFAULT_IF_NULL`; Values `CONSTANT, MAP_VALUES`; Privacy `MASK, HASH`;
+Numbers `ROUND, MATH, TO_NUMBER`; Dates `FORMAT_DATE, PARSE_DATE, SHIFT_TIMEZONE`; Types `TO_STRING, TO_BOOLEAN`.
+
+`POST /api/migrations/preview` (`MIGRATION_READ` + `CONNECTION_USE`) — before/after on sample rows, nothing is written:
+```json
+{ "sourceConnectionId": "uuid", "sourceSchema": "HR", "targetType": "POSTGRESQL",
+  "table": TableSpec, "limit": 20 }
+```
+→
+```json
+{ "sourceTable": "EMPLOYEES", "targetTable": "STAFF",
+  "columns": [{ "target": "EMAIL_ADDRESS", "source": "EMAIL", "computed": false,
+                "transforms": ["TRIM", "LOWERCASE"], "targetType": "VARCHAR(320)" }],
+  "rows": [{ "before": { "EMAIL": "  Ann@X.io " }, "after": { "EMAIL_ADDRESS": "ann@x.io" }, "error": null }] }
+```
+`targetType` in the response is the DDL type for the request's `targetType` engine (portable form when absent).
+`error` is set (and `after` is null) when a transform fails for that row, e.g. `"PARSE_DATE on HIRED: '31/02/2024' does not match dd/MM/yyyy"`.
+At run time such rows count against `maxErrorRows`.
+
+`MigrationSummary`
+```json
+{ "id": 8, "name": "HR to Postgres", "status": "RUNNING",
+  "sourceType": "ORACLE", "sourceConnectionName": "HR prod", "sourceSchema": "HR",
+  "targetType": "POSTGRESQL", "targetConnectionName": "Analytics PG", "targetSchema": "public",
+  "tableCount": 12, "tablesCompleted": 5, "rowsTotal": 100000, "rowsWritten": 45210,
+  "progress": 45.2, "attempt": 1, "createdBy": "admin", "createdAt": "...",
+  "startedAt": "...", "endedAt": null, "durationMs": 81234 }
+```
+`status`: `DRAFT | QUEUED | RUNNING | STOPPING | STOPPED | COMPLETED | COMPLETED_WITH_WARNINGS | FAILED`.
+
+`MigrationDetail` = `MigrationSummary` plus
+```json
+{ "description": null, "sourceConnectionId": "uuid", "targetConnectionId": "uuid",
+  "options": MigrationOptions, "rowsRead": 45300, "rowsSkipped": 0, "rowsPerSecond": 5521.4,
+  "errorMessage": null,
+  "tables": [{ "id": 31, "sourceTable": "EMPLOYEES", "targetTable": "employees", "whereClause": null,
+               "rowLimit": null, "columns": [], "computedColumns": [],
+               "status": "RUNNING", "rowsTotal": 20000, "rowsRead": 9000, "rowsWritten": 9000,
+               "rowsSkipped": 0, "progress": 45.0, "rowsPerSecond": 3000.2,
+               "startedAt": "...", "endedAt": null, "durationMs": 3000, "errorMessage": null,
+               "validation": null, "targetRowCount": null }] }
+```
+Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
+`validation`: `MATCH | MISMATCH | null`.
+
+---
+
+## System — `api-gateway`
+
+`GET /api/system/health` (`SYSTEM_MONITOR`)
+```json
+{ "status": "UP", "checkedAt": "...",
+  "services": [{ "name": "auth-service", "status": "UP",
+                 "instances": [{ "instanceId": "...", "host": "localhost", "port": 8081,
+                                 "status": "UP", "uri": "http://localhost:8081" }] }] }
+```
+Lists `discovery-server`, `api-gateway`, `auth-service`, `connection-service`, `schema-service`, `migration-service`;
+a service with no registered instance has status `DOWN`.

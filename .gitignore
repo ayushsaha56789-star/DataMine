@@ -1,0 +1,28 @@
+# ---- build output
+target/
+dist/
+out/
+.angular/
+node_modules/
+coverage/
+
+# ---- runtime data written by the services and scripts (H2 files, logs, pids)
+.runtime/
+
+# ---- local configuration and secrets
+.env
+!.env.example
+*.local.yml
+
+# ---- IDEs and OS files
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+
+# ---- logs
+*.log
+npm-debug.log*
