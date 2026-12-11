@@ -1,7 +1,7 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.3, December 2026. Status: Phases 0 to 4 done; decisions confirmed (section 8); Phase 5 next.
+Version 1.4, December 2026. Status: Phases 0 to 5 done (the whole backend); decisions confirmed (section 8); Phase 6 next.
 
 ## 1. What we are building
 
@@ -29,8 +29,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 2 | Platform: discovery, gateway, security, auth & admin service | DONE | fed870a |
 | 3 | Connection service | DONE | 144b511 |
 | 4 | Schema sync service | DONE | c7db208 |
-| 5 | Migration service (Spring Batch) | NEXT | — |
-| 6 | Frontend (Angular 22) | FOUNDATION BUILT, PAUSED | — |
+| 5 | Migration service (Spring Batch) | DONE | a720b7a |
+| 6 | Frontend (Angular 22) | NEXT (foundation built) | — |
 | 7 | Integration, setup scripts, Docker, end-to-end test | PLANNED | — |
 | 8 | Hardening backlog | PLANNED | — |
 
@@ -179,12 +179,15 @@ history and audit. The comparison and DDL logic lives in the engine (SyncPlanner
 Verified: 96 automated tests (planner tests for all four target engines; a live PostgreSQL plan-and-apply flow);
 a live run of five services through the gateway, with credentials fetched from connection-service via Eureka.
 
-### Phase 5 — Migration service (NEXT, about 2 h)
-Spring Batch job (prepare → parallel copy with transform processor → finalize), progress and logs,
-stop/restart/re-run, stats, transform catalogue and preview endpoints.
-Verify: a real migration with transforms, a stop and a resume.
+### Phase 5 — Migration service (DONE)
+migration-service: one Spring Batch job per run (prepare → parallel chunk steps reader → transform processor →
+writer → finalize), created tables follow the custom type rules, foreign keys of existing tables removed for the
+load and restored, identity reset, row-count checks, stop / resume / fresh re-run, crash recovery that never copies
+a row twice, bad-row skipping, live logs, stats, transform catalogue and before/after preview.
+Verified: 106 automated tests (live PostgreSQL migrations incl. stop and resume of 400,000 rows); a live run of all
+six services through the gateway; a real kill -9 in the middle of a 600,000-row copy, resumed to exactly 600,000 rows.
 
-### Phase 6 — Frontend (about 2–3 h; foundation already built)
+### Phase 6 — Frontend (NEXT, about 2–3 h; foundation already built)
 Done: project setup, design system (dark/light, 5 accents, glass, animations), core services, shared components.
 Remaining: shell and all screens, transform editor with preview, mock mode (demo without backend), screenshot review.
 
