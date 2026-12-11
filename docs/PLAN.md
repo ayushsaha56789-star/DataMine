@@ -1,7 +1,7 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.1, December 2026. Status: Phases 0, 1 and 2 done; decisions confirmed (section 8); Phase 3 next.
+Version 1.2, December 2026. Status: Phases 0 to 3 done; decisions confirmed (section 8); Phase 4 next.
 
 ## 1. What we are building
 
@@ -27,8 +27,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 0 | Foundation: repo, build tooling, API contract, tech stack | DONE | 7e38f27 |
 | 1 | Core engine: dialects, type mapping, DDL, value conversion, transforms | DONE | 4a05604 |
 | 2 | Platform: discovery, gateway, security, auth & admin service | DONE | fed870a |
-| 3 | Connection service | NEXT | — |
-| 4 | Schema sync service | PLANNED | — |
+| 3 | Connection service | DONE | 144b511 |
+| 4 | Schema sync service | NEXT | — |
 | 5 | Migration service (Spring Batch) | PLANNED | — |
 | 6 | Frontend (Angular 22) | FOUNDATION BUILT, PAUSED | — |
 | 7 | Integration, setup scripts, Docker, end-to-end test | PLANNED | — |
@@ -56,6 +56,9 @@ Design rules:
 * The browser only talks to the gateway. Services call each other by name through Eureka with a load-balanced HTTP client.
 * Database passwords never leave connection-service except through an internal endpoint that needs both
   the user's token (with CONNECTION_USE) and a shared internal key; they are kept in memory only while a job runs.
+* Saved passwords are encrypted with AES-256-GCM. Driver options that could load code or write files on the server
+  (socket factories, JNDI, callbacks, log/trace files) are refused in properties and custom URLs, and host and
+  database names cannot carry extra options into the JDBC URL.
 * All APIs follow `docs/API.md`; errors use the RFC 7807 problem format.
 
 ## 4. Key flows
@@ -160,11 +163,15 @@ users, roles, permission matrix, audit trail, admin stats, seeded roles and admi
 Verified: 58 automated tests; a live run of the three services through the gateway (login, 401, 403,
 validation errors, audit trail, system health, 503 for a stopped service); the PostgreSQL profile on PostgreSQL 17.
 
-### Phase 3 — Connection service (NEXT, about 1 h)
-Encrypted profiles, test (saved and unsaved), explorer endpoints, preview, row count, stats, internal credentials endpoint.
-Verify: against real PostgreSQL through the gateway.
+### Phase 3 — Connection service (DONE)
+connection-service: profiles with AES-256-GCM encrypted passwords and sensitive properties (never returned,
+kept on edit, clear message if the key changes), test of saved profiles and unsaved forms, explorer (schemas,
+tables and views, columns, keys, indexes, foreign keys, JSON-safe preview, row count), stats, and the internal
+credentials endpoint. The engine got a driver-option safety policy and strict host/database names.
+Verified: 78 automated tests (including a live PostgreSQL explorer test); a live run of four services through the
+gateway against PostgreSQL 17.10, plus restart and changed-key checks.
 
-### Phase 4 — Schema sync service (about 1 h)
+### Phase 4 — Schema sync service (NEXT, about 1 h)
 Dialect list, type matrix, custom rules, plan with compare, apply by phase, history.
 Verify: plan and apply between two real PostgreSQL databases.
 
