@@ -141,7 +141,6 @@ public class SqlServerDialect extends Dialect {
     @Override
     public MappedType fromCanonical(CanonicalType ct) {
         Integer n = ct.length();
-        boolean nativeText = ct.origin() == DatabaseType.SQLSERVER;
         return switch (ct.kind()) {
             case BOOLEAN -> MappedType.exact("BIT", ct);
             case TINYINT -> MappedType.exact(ct.origin() == DatabaseType.SQLSERVER ? "TINYINT" : "SMALLINT", ct);
@@ -161,23 +160,16 @@ public class SqlServerDialect extends Dialect {
             }
             case REAL -> MappedType.exact("REAL", ct);
             case DOUBLE -> MappedType.exact("FLOAT(53)", ct);
+            // Text is always stored as Unicode, even SQL Server -> SQL Server: the target database may use another
+            // collation/code page, where VARCHAR would turn characters it cannot hold into '?'.
             case CHAR ->
-                nativeText
-                        ? (n == null || n <= 8000
-                                ? MappedType.exact("CHAR(" + orDefault(n, 1) + ")", ct)
-                                : MappedType.exact("VARCHAR(MAX)", ct))
-                        : (n == null || n <= 4000
-                                ? MappedType.noted(
-                                        "NCHAR(" + orDefault(n, 1) + ")", ct, "Unicode type keeps non-Latin text")
-                                : MappedType.exact("NVARCHAR(MAX)", ct));
+                n == null || n <= 4000
+                        ? MappedType.exact("NCHAR(" + orDefault(n, 1) + ")", ct)
+                        : MappedType.exact("NVARCHAR(MAX)", ct);
             case VARCHAR ->
-                nativeText
-                        ? (n != null && n <= 8000
-                                ? MappedType.exact("VARCHAR(" + n + ")", ct)
-                                : MappedType.exact("VARCHAR(MAX)", ct))
-                        : (n != null && n <= 4000
-                                ? MappedType.noted("NVARCHAR(" + n + ")", ct, "Unicode type keeps non-Latin text")
-                                : MappedType.noted("NVARCHAR(MAX)", ct, "Unicode type keeps non-Latin text"));
+                n != null && n <= 4000
+                        ? MappedType.exact("NVARCHAR(" + n + ")", ct)
+                        : MappedType.exact("NVARCHAR(MAX)", ct);
             case NCHAR ->
                 n == null || n <= 4000
                         ? MappedType.exact("NCHAR(" + orDefault(n, 1) + ")", ct)
@@ -186,7 +178,7 @@ public class SqlServerDialect extends Dialect {
                 n != null && n <= 4000
                         ? MappedType.exact("NVARCHAR(" + n + ")", ct)
                         : MappedType.exact("NVARCHAR(MAX)", ct);
-            case CLOB -> nativeText ? MappedType.exact("VARCHAR(MAX)", ct) : MappedType.exact("NVARCHAR(MAX)", ct);
+            case CLOB -> MappedType.exact("NVARCHAR(MAX)", ct);
             case NCLOB -> MappedType.exact("NVARCHAR(MAX)", ct);
             case BINARY ->
                 n != null && n <= 8000

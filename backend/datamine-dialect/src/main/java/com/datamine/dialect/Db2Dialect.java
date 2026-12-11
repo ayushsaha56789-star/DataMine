@@ -107,18 +107,8 @@ public class Db2Dialect extends Dialect {
             }
             case REAL -> MappedType.exact("REAL", ct);
             case DOUBLE -> MappedType.exact("DOUBLE", ct);
-            case CHAR ->
-                n == null || n <= 255
-                        ? MappedType.exact("CHAR(" + orDefault(n, 1) + ")", ct)
-                        : n <= 32672
-                                ? MappedType.noted("VARCHAR(" + n + ")", ct, "CHAR longer than 255 becomes VARCHAR")
-                                : MappedType.noted("CLOB(1G)", ct, "Text longer than 32672 becomes CLOB");
-            case VARCHAR ->
-                n == null
-                        ? MappedType.noted("CLOB(1G)", ct, "Unknown length, using CLOB")
-                        : n <= 32672
-                                ? MappedType.exact("VARCHAR(" + n + ")", ct)
-                                : MappedType.noted("CLOB(1G)", ct, "Text longer than 32672 becomes CLOB");
+            case CHAR -> ct.origin() == DatabaseType.DB2 ? db2Char(n, ct) : charactersChar(n, ct);
+            case VARCHAR -> ct.origin() == DatabaseType.DB2 ? db2Varchar(n, ct) : charactersVarchar(n, ct);
             case NCHAR ->
                 n == null || n <= 127
                         ? MappedType.exact("GRAPHIC(" + orDefault(n, 1) + ")", ct)
@@ -159,6 +149,33 @@ public class Db2Dialect extends Dialect {
             case JSON -> MappedType.noted("CLOB(1G)", ct, "JSON stored as CLOB");
             case XML -> MappedType.exact("XML", ct);
         };
+    }
+
+    // Db2 CHAR/VARCHAR lengths count bytes, while Oracle, SQL Server and PostgreSQL lengths count characters.
+    // Text from those engines gets CODEUNITS32 (character) lengths, so multi-byte text such as "é" or "日本"
+    // always fits. Db2 -> Db2 keeps the original byte lengths.
+
+    private static MappedType db2Char(Integer n, CanonicalType ct) {
+        if (n == null || n <= 255) return MappedType.exact("CHAR(" + orDefault(n, 1) + ")", ct);
+        return db2Varchar(n, ct);
+    }
+
+    private static MappedType db2Varchar(Integer n, CanonicalType ct) {
+        if (n == null) return MappedType.noted("CLOB(1G)", ct, "Unknown length, using CLOB");
+        if (n <= 32672) return MappedType.exact("VARCHAR(" + n + ")", ct);
+        return MappedType.noted("CLOB(1G)", ct, "Text longer than 32672 bytes becomes CLOB");
+    }
+
+    private static MappedType charactersChar(Integer n, CanonicalType ct) {
+        int len = orDefault(n, 1);
+        if (len <= 63) return MappedType.exact("CHAR(" + len + " CODEUNITS32)", ct);
+        return charactersVarchar(len, ct);
+    }
+
+    private static MappedType charactersVarchar(Integer n, CanonicalType ct) {
+        if (n == null) return MappedType.noted("CLOB(1G)", ct, "Unknown length, using CLOB");
+        if (n <= 8168) return MappedType.exact("VARCHAR(" + n + " CODEUNITS32)", ct);
+        return MappedType.noted("CLOB(1G)", ct, "Text longer than 8168 characters becomes CLOB");
     }
 
     @Override

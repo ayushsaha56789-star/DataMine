@@ -1,0 +1,59 @@
+server:
+  port: ${GATEWAY_PORT:8080}
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 3000
+            # Schema apply and data preview can take a while on big databases.
+            response-timeout: 300s
+          default-filters:
+            # Only DataMine services may send the internal key; never pass one through from a browser.
+            - RemoveRequestHeader=X-Internal-Key
+          routes:
+            - id: auth-service
+              uri: lb://auth-service
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/roles/**,/api/permissions/**,/api/audit/**,/api/admin/**
+            - id: connection-service
+              uri: lb://connection-service
+              predicates:
+                - Path=/api/connections/**
+            - id: schema-service
+              uri: lb://schema-service
+              predicates:
+                - Path=/api/schema/**
+            - id: migration-service
+              uri: lb://migration-service
+              predicates:
+                - Path=/api/migrations/**
+
+# Must match the services (see datamine-common.yml). DEVELOPMENT DEFAULT ONLY: set DATAMINE_JWT_SECRET elsewhere.
+datamine:
+  security:
+    jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
+    issuer: datamine
+  gateway:
+    cors-allowed-origins: ${DATAMINE_CORS_ORIGINS:http://localhost:4200}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 5
+  instance:
+    hostname: ${DATAMINE_HOST:localhost}
+    prefer-ip-address: false
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

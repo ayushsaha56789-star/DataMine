@@ -10,6 +10,8 @@ Conventions
 * Errors are RFC 7807 problem details:
   `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" } }`
   (`errors` only on validation failures). 401 = not logged in / token expired, 403 = missing permission.
+  The gateway answers 503 with a readable `detail` (e.g. "connection-service is not running ...") when the service
+  behind a path is not running, and 404 for paths no service owns.
 * Paged lists take `?page=0&size=20` and return
   `{ "content": [...], "page": 0, "size": 20, "totalElements": 57, "totalPages": 3 }`.
 * `DatabaseType` is one of `ORACLE | SQLSERVER | POSTGRESQL | DB2`.
@@ -51,12 +53,27 @@ Response
   "theme": "dark", "accent": "violet", "lastLoginAt": "...", "createdAt": "..." }
 ```
 `theme` is `dark | light | system`; `accent` is a free string key chosen by the UI (e.g. `violet`, `lime`, `sunset`, `ocean`).
+Both are `null` until the user picks one.
+
+Sign-in rules
+* The username is case-insensitive (stored in lower case).
+* Wrong username or password → `401` with `detail` "Invalid username or password" (the same answer for both).
+* 5 wrong passwords in a row lock the account for 15 minutes → `401` "Too many failed sign-in attempts. Try again in N minutes."
+  An administrator's password reset unlocks it at once.
+* A disabled account → `401` "This account is disabled. Ask an administrator to enable it." (only after a correct password).
+* Every attempt is written to the audit trail (`action` `LOGIN`, `outcome` `SUCCESS | FAILURE`).
+
+The access token is an HS256 JWT valid for 8 hours (`expiresIn`, seconds). Claims: `sub` (username), `uid`, `name`,
+`roles`, `perms`; every service checks the signature, issuer and expiry itself.
 
 ### `GET /api/auth/me` → `UserProfile`
 ### `PUT /api/auth/me` → `UserProfile`
 Request `{ "fullName": "...", "email": "...", "theme": "light", "accent": "lime" }`
 ### `POST /api/auth/change-password` → `204`
-Request `{ "currentPassword": "...", "newPassword": "..." }` (min 8 chars)
+Request `{ "currentPassword": "...", "newPassword": "..." }`. `400` when the current password is wrong or the new one
+breaks the password rule.
+
+Password rule (everywhere a password is set): 8 to 128 characters with at least one letter and one number.
 
 ## Users — `USER_MANAGE`
 
@@ -67,12 +84,18 @@ Request `{ "currentPassword": "...", "newPassword": "..." }` (min 8 chars)
 * `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }`
 * `DELETE /api/users/{id}` → `204` (you cannot delete yourself or the last enabled admin)
 
+Rules: usernames are 3–50 characters (`a-z 0-9 . _ -`, stored in lower case) and unique (`409` when taken).
+`email` is optional. `roleIds` may be empty; unknown ids → `400`. You cannot disable yourself. At least one
+enabled user must keep the `ADMIN` role, so disabling, demoting or deleting the last one → `409`.
+`reset-password` also unlocks a locked account.
+
 `UserDto`
 ```json
-{ "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true,
+{ "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true, "locked": false,
   "roles": [{ "id": 2, "name": "DATA_ENGINEER", "color": "#22d3ee" }],
   "createdAt": "...", "lastLoginAt": null }
 ```
+`locked` is true while the account is locked after too many wrong passwords.
 
 ## Roles & permissions
 
@@ -82,6 +105,10 @@ Request `{ "currentPassword": "...", "newPassword": "..." }` (min 8 chars)
 * `POST /api/roles` → `201 RoleDto` — `{ "name": "AUDITOR", "description": "...", "color": "#f472b6", "permissions": ["AUDIT_READ", "DASHBOARD_VIEW"] }` (`ROLE_MANAGE`)
 * `PUT /api/roles/{id}` → `RoleDto` — same body (system roles: name is fixed, ADMIN permissions are fixed)
 * `DELETE /api/roles/{id}` → `204` (system roles or roles still assigned to users → `409`)
+
+Role names are stored in upper case with `_` for spaces (`"data steward"` → `DATA_STEWARD`), 2–40 characters, unique.
+`color` is `#rrggbb`. Unknown permission codes → `400`. The `ADMIN` role always keeps every permission (the list
+sent for it is ignored).
 
 `RoleDto`
 ```json
@@ -387,7 +414,7 @@ Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
 
 ## System — `api-gateway`
 
-`GET /api/system/health` (`SYSTEM_MONITOR`)
+`GET /api/system/health` (`SYSTEM_MONITOR`), answered by the gateway itself
 ```json
 { "status": "UP", "checkedAt": "...",
   "services": [{ "name": "auth-service", "status": "UP",
@@ -395,4 +422,17 @@ Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
                                  "status": "UP", "uri": "http://localhost:8081" }] }] }
 ```
 Lists `discovery-server`, `api-gateway`, `auth-service`, `connection-service`, `schema-service`, `migration-service`;
-a service with no registered instance has status `DOWN`.
+a service with no registered instance has status `DOWN`. Each instance's status is what its `/actuator/health` reports
+(`UP | DOWN | OUT_OF_SERVICE | UNKNOWN`; no answer within 3 s = `DOWN`). The top-level `status` is `UP` only when
+every service is `UP`, otherwise `DOWN`.
+
+---
+
+## Internal endpoints (service to service)
+
+Paths under `/internal/**` are never routed by the gateway. Callers must send the shared key in `X-Internal-Key`
+(`DATAMINE_INTERNAL_KEY`); without it the answer is `403`.
+
+* `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
+  "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in
+  `datamine-common`, in the background; a lost event never fails the user's action.

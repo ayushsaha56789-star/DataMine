@@ -1,0 +1,48 @@
+# Settings shared by every DataMine servlet service. Each service imports this file with
+#   spring.config.import: classpath:datamine-common.yml
+#
+# The two secrets below are DEVELOPMENT DEFAULTS ONLY (the services log a warning while they are in use).
+# Anywhere other than your own machine set DATAMINE_JWT_SECRET (32+ characters) and DATAMINE_INTERNAL_KEY,
+# with the same values for every service and the API gateway.
+datamine:
+  security:
+    jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
+    internal-key: ${DATAMINE_INTERNAL_KEY:dev-only-internal-key-change-me}
+    issuer: datamine
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+    registry-fetch-interval-seconds: 10
+  instance:
+    # Name other services use to reach this one (set to the container name in Docker).
+    hostname: ${DATAMINE_HOST:localhost}
+    prefer-ip-address: false
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+server:
+  # Trust X-Forwarded-* only from private/loopback addresses (the gateway), so audit records the real client IP.
+  forward-headers-strategy: native
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+
+spring:
+  jpa:
+    open-in-view: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

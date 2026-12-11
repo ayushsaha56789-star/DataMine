@@ -73,7 +73,7 @@ class TypeMappingTest {
                 .isEqualTo("CLOB(1G)");
         assertThat(map(DatabaseType.SQLSERVER, DatabaseType.SQLSERVER, varcharMax)
                         .definition())
-                .isEqualTo("VARCHAR(MAX)");
+                .isEqualTo("NVARCHAR(MAX)");
 
         ColumnMeta identity = col("ID", 1, Types.INTEGER, "int identity", 10, 0, false, null, true);
         assertThat(map(DatabaseType.SQLSERVER, DatabaseType.POSTGRESQL, identity)
@@ -88,15 +88,49 @@ class TypeMappingTest {
     }
 
     @Test
-    void textBecomesUnicodeOnSqlServerUnlessItCameFromSqlServer() {
-        ColumnMeta pgVarchar = col("V", 1, Types.VARCHAR, "varchar", 80, null, true, null, false);
-        assertThat(map(DatabaseType.POSTGRESQL, DatabaseType.SQLSERVER, pgVarchar)
+    void textIsAlwaysUnicodeOnSqlServer() {
+        ColumnMeta varchar = col("V", 1, Types.VARCHAR, "varchar", 80, null, true, null, false);
+        for (DatabaseType source : DatabaseType.values()) {
+            assertThat(map(source, DatabaseType.SQLSERVER, varchar).definition())
+                    .as("VARCHAR(80) from %s", source)
+                    .isEqualTo("NVARCHAR(80)");
+        }
+        ColumnMeta msChar = col("C", 1, Types.CHAR, "char", 10, null, true, null, false);
+        assertThat(map(DatabaseType.SQLSERVER, DatabaseType.SQLSERVER, msChar).definition())
+                .isEqualTo("NCHAR(10)");
+        ColumnMeta msVarchar8000 = col("V", 1, Types.VARCHAR, "varchar", 8000, null, true, null, false);
+        assertThat(map(DatabaseType.SQLSERVER, DatabaseType.SQLSERVER, msVarchar8000)
                         .definition())
-                .isEqualTo("NVARCHAR(80)");
-        ColumnMeta msVarchar = col("V", 1, Types.VARCHAR, "varchar", 80, null, true, null, false);
-        assertThat(map(DatabaseType.SQLSERVER, DatabaseType.SQLSERVER, msVarchar)
-                        .definition())
-                .isEqualTo("VARCHAR(80)");
+                .isEqualTo("NVARCHAR(MAX)");
+        ColumnMeta msText = col("T", 1, Types.LONGVARCHAR, "text", 2147483647, null, true, null, false);
+        assertThat(map(DatabaseType.SQLSERVER, DatabaseType.SQLSERVER, msText).definition())
+                .isEqualTo("NVARCHAR(MAX)");
+    }
+
+    @Test
+    void db2TextLengthsCountCharactersForOtherEngines() {
+        ColumnMeta pgVarchar = col("V", 1, Types.VARCHAR, "varchar", 100, null, true, null, false);
+        assertThat(map(DatabaseType.POSTGRESQL, DatabaseType.DB2, pgVarchar).definition())
+                .isEqualTo("VARCHAR(100 CODEUNITS32)");
+        ColumnMeta pgChar = col("C", 1, Types.CHAR, "bpchar", 10, null, true, null, false);
+        assertThat(map(DatabaseType.POSTGRESQL, DatabaseType.DB2, pgChar).definition())
+                .isEqualTo("CHAR(10 CODEUNITS32)");
+        ColumnMeta pgChar100 = col("C", 1, Types.CHAR, "bpchar", 100, null, true, null, false);
+        assertThat(map(DatabaseType.POSTGRESQL, DatabaseType.DB2, pgChar100).definition())
+                .isEqualTo("VARCHAR(100 CODEUNITS32)");
+        ColumnMeta oraVarchar = col("V", 1, Types.VARCHAR, "VARCHAR2", 4000, null, true, null, false);
+        assertThat(map(DatabaseType.ORACLE, DatabaseType.DB2, oraVarchar).definition())
+                .isEqualTo("VARCHAR(4000 CODEUNITS32)");
+        ColumnMeta pgLong = col("V", 1, Types.VARCHAR, "varchar", 10000, null, true, null, false);
+        assertThat(map(DatabaseType.POSTGRESQL, DatabaseType.DB2, pgLong).definition())
+                .isEqualTo("CLOB(1G)");
+
+        ColumnMeta db2Varchar = col("V", 1, Types.VARCHAR, "VARCHAR", 100, null, true, null, false);
+        assertThat(map(DatabaseType.DB2, DatabaseType.DB2, db2Varchar).definition())
+                .isEqualTo("VARCHAR(100)");
+        ColumnMeta db2Char = col("C", 1, Types.CHAR, "CHAR", 10, null, true, null, false);
+        assertThat(map(DatabaseType.DB2, DatabaseType.DB2, db2Char).definition())
+                .isEqualTo("CHAR(10)");
     }
 
     @Test

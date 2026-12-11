@@ -29,6 +29,7 @@ releases when the project started (December 2026).
 | Jackson | 3.1.8 | JSON |
 | HikariCP | 7.1.0 | Connection pools (platform DB and source/target databases) |
 | springdoc-openapi | 3.2.1 | OpenAPI docs + Swagger UI per service |
+| Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists) |
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |

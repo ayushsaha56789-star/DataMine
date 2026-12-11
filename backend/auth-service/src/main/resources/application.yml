@@ -1,0 +1,39 @@
+server:
+  port: ${AUTH_PORT:8081}
+
+spring:
+  application:
+    name: auth-service
+  config:
+    import: classpath:datamine-common.yml
+  # Default: a file database under ./.runtime/data, nothing to install. Use the "postgres" profile for a shared setup.
+  datasource:
+    url: jdbc:h2:file:${DATAMINE_DATA_DIR:./.runtime/data}/auth;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+datamine:
+  auth:
+    token-ttl: ${DATAMINE_TOKEN_TTL:8h}
+    # Password of the "admin" user created on the very first start only.
+    admin-password: ${DATAMINE_ADMIN_PASSWORD:Admin@123}
+    max-failed-logins: 5
+    lock-duration: 15m
+  security:
+    public-paths:
+      - /api/auth/login
+      # Other services post audit events here; the internal key filter still checks X-Internal-Key.
+      - /internal/audit
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: ${DATAMINE_AUTH_DB_URL:jdbc:postgresql://localhost:5432/datamine_auth}
+    username: ${DATAMINE_DB_USER:datamine}
+    password: ${DATAMINE_DB_PASSWORD:datamine}
