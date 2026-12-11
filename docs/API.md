@@ -259,7 +259,9 @@ Explorer behaviour:
 
 * `GET /api/schema/dialects` → `[{ "type": "ORACLE", "label": "Oracle Database", "maxIdentifierLength": 128, "identifierCase": "UPPER" }]` (`identifierCase`: `UPPER | LOWER | PRESERVE`)
 * `GET /api/schema/type-mappings?source=ORACLE&target=DB2` (`SCHEMA_READ`) →
-  `[{ "sourceType": "NUMBER(10,2)", "canonical": "DECIMAL", "targetType": "DECIMAL(10,2)", "lossy": false, "note": null }]`
+  `[{ "sourceType": "NUMBER(12,2)", "canonical": "DECIMAL(12,2)", "targetType": "DECIMAL(12,2)", "lossy": false, "note": null, "ruleApplied": false }]`
+  — one row per representative native type of the source engine; custom rules are applied (`ruleApplied`).
+  Engine names accept aliases (`postgres`, `mssql`); an unknown one → `400` with `errors.source` / `errors.target`.
 * Custom type-mapping rules (read `SCHEMA_READ`, write `SCHEMA_SYNC`):
   * `GET /api/schema/mapping-rules` → `MappingRuleDto[]`
   * `POST /api/schema/mapping-rules` → `201 MappingRuleDto`
@@ -267,6 +269,11 @@ Explorer behaviour:
 
   `MappingRuleDto` `{ "id": 3, "sourceDb": "ORACLE", "sourceTypeName": "NUMBER", "targetDb": "POSTGRESQL", "targetDefinition": "NUMERIC({precision},{scale})", "description": "...", "createdBy": "admin", "createdAt": "..." }`
   `sourceDb`/`targetDb` may be `null` meaning "any". Placeholders: `{length}`, `{precision}`, `{scale}`.
+  Rules: `sourceTypeName` is the native type name only (stored in upper case, e.g. `NUMBER`, `VARCHAR2`).
+  `targetDefinition` is written into DDL, so it may only contain letters, digits, spaces, `_ , ( )` and the three
+  placeholders, with matching parentheses (no quotes, `;` or comments). One rule per source engine + type + target
+  engine (`409` for a duplicate). When several rules match, the most specific wins (both engines named, then one,
+  then "any to any"), then the oldest. Rules apply to plans and to the type matrix.
 
 ### `POST /api/schema/plan` (`SCHEMA_READ` + `CONNECTION_USE`) → `SyncPlan`
 `SyncRequest`
@@ -278,8 +285,12 @@ Explorer behaviour:
                "includeForeignKeys": true, "includeDefaults": true, "includeIdentity": true,
                "existingTableStrategy": "ALTER_ADD_COLUMNS" } }
 ```
-`tables` empty = every table in the source schema. `nameCase`: `TARGET_DEFAULT | PRESERVE | UPPER | LOWER`.
-`existingTableStrategy`: `SKIP | ALTER_ADD_COLUMNS | DROP_AND_CREATE`.
+`tables` empty = every table in the source schema (views only when named; they become tables).
+`nameCase`: `TARGET_DEFAULT | PRESERVE | UPPER | LOWER`. `existingTableStrategy`: `SKIP | ALTER_ADD_COLUMNS | DROP_AND_CREATE`.
+`options` and each of its fields may be left out; the defaults are the values shown. Schema names are matched
+ignoring case. Errors: unknown schema or table names → `400` (`errors.sourceSchema`, `errors.targetSchema`,
+`errors.tables`); the same connection and schema on both sides → `400`; a connection the user may not use → `403`;
+unknown connection → `404`; a database that cannot be reached → `502`; connection-service down → `503`.
 
 `SyncPlan`
 ```json
@@ -297,26 +308,52 @@ Explorer behaviour:
     "statements": ["CREATE TABLE \"public\".\"employees\" (...)", "CREATE INDEX ..."],
     "warnings": ["Column SALARY: unbounded NUMBER mapped to NUMERIC"],
     "differences": [] }],
+  "foreignKeyDropStatements": [],
   "foreignKeyStatements": ["ALTER TABLE \"public\".\"employees\" ADD CONSTRAINT ..."] }
 ```
 `targetStatus`: `MISSING | EXISTS_MATCH | EXISTS_DIFF`. `action`: `CREATE | ALTER | RECREATE | SKIP | NONE`.
 
+How a plan is decided:
+* A target table matches a planned name exactly (quoted names are case-sensitive on Oracle, PostgreSQL and Db2);
+  on SQL Server, whose default collations ignore case, it matches ignoring case. A same-name table in another
+  case gets a warning.
+* Columns (type as the target spells it, nullability) and the primary key are compared. `differences` lists what
+  differs, including columns that exist only on the target.
+* `MISSING` → `CREATE`. `EXISTS_MATCH` → `NONE`. `EXISTS_DIFF` → by strategy: `SKIP` → `SKIP`;
+  `ALTER_ADD_COLUMNS` (default) → `ALTER` adding the missing columns (always nullable and without identity, since
+  the table may hold rows; types are never changed), or `NONE` when no column is missing; `DROP_AND_CREATE` →
+  `RECREATE` (drop, create, indexes).
+* Foreign keys are in `foreignKeyStatements`, run after the tables: all keys of created tables, and the keys an
+  existing table lacks. A missing foreign key is never a difference, so a "tables now, keys later" sync never
+  recreates a table because of it.
+* Recreating a table first drops the foreign keys of other tables that point to it (`foreignKeyDropStatements`,
+  run before the tables) and adds them again in the key step (keys of tables recreated in the same plan are
+  generated with them). Applying the tables and the keys separately in that case means adding those keys yourself.
+
 ### `POST /api/schema/apply` (`SCHEMA_SYNC` + `CONNECTION_USE`) → `ApplyResult`
-Body = `SyncRequest` plus `"phase": "ALL" | "TABLES" | "FOREIGN_KEYS"` and `"continueOnError": true`.
+Body = `SyncRequest` plus `"phase": "ALL" | "TABLES" | "FOREIGN_KEYS"` (default `ALL`), `"continueOnError": false`
+(default) and `"confirmDropTables": ["employees"]`.
 The server regenerates the plan itself (client SQL is never executed).
+**Drop confirmation:** every table the plan would recreate must be named in `confirmDropTables` (target names,
+any case), otherwise `400` with `errors.confirmDropTables` listing them and nothing runs. Because the plan is
+regenerated, a table that started to differ after the user reviewed the plan is never dropped unconfirmed.
 ```json
-{ "runId": 12, "status": "SUCCESS", "executed": 6, "failed": 0, "durationMs": 840,
-  "statements": [{ "table": "EMPLOYEES", "sql": "CREATE TABLE ...", "success": true, "error": null, "durationMs": 120 }] }
+{ "runId": 12, "status": "SUCCESS", "executed": 6, "failed": 0, "skipped": 0, "durationMs": 840,
+  "statements": [{ "table": "employees", "sql": "CREATE TABLE ...", "success": true, "error": null, "durationMs": 120 }] }
 ```
-`status`: `SUCCESS | PARTIAL | FAILED`.
+`status`: `SUCCESS | PARTIAL | FAILED`. Order: foreign-key drops, each table's statements, foreign keys. When a
+statement fails, the rest of that table's statements are skipped; without `continueOnError` everything after it
+is skipped too (`skipped` counts them). `table` is the target table the statement changes. Statements stop after
+`DATAMINE_SCHEMA_STATEMENT_TIMEOUT` (5 min). Every apply is stored in the history and audited (`SCHEMA_APPLY`).
 
 ### `GET /api/schema/history?page=&size=` (`SCHEMA_READ`) → page of
 ```json
 { "id": 12, "sourceConnectionName": "HR prod", "sourceType": "ORACLE", "sourceSchema": "HR",
   "targetConnectionName": "Analytics PG", "targetType": "POSTGRESQL", "targetSchema": "public",
-  "phase": "ALL", "tables": 2, "executed": 6, "failed": 0, "status": "SUCCESS",
-  "startedBy": "admin", "startedAt": "...", "durationMs": 840 }
+  "phase": "ALL", "strategy": "ALTER_ADD_COLUMNS", "tables": 2, "executed": 6, "failed": 0, "skipped": 0,
+  "status": "SUCCESS", "startedBy": "admin", "startedAt": "...", "durationMs": 840 }
 ```
+Newest first. Connection names are copied when the run happens, so history still reads well after a rename.
 `GET /api/schema/history/{id}` → same plus `"statements": [StatementResult]`.
 
 ---

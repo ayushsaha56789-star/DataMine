@@ -218,6 +218,11 @@ public abstract class Dialect {
         return "DROP TABLE " + qualifiedTable;
     }
 
+    /** Same spelling on all four engines. */
+    public String dropForeignKey(String qualifiedTable, String constraintName) {
+        return "ALTER TABLE " + qualifiedTable + " DROP CONSTRAINT " + quote(constraintName);
+    }
+
     public String truncate(String qualifiedTable) {
         return "TRUNCATE TABLE " + qualifiedTable;
     }

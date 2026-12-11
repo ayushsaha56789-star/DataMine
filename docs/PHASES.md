@@ -8,8 +8,8 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 1 | Core engine (`datamine-dialect`): dialects, metadata, type mapping, DDL, value conversion, transforms | ✅ Done |
 | 2 | Platform: discovery server, API gateway, shared security, auth & admin service | ✅ Done |
 | 3 | Connection service: encrypted profiles, test, metadata explorer | ✅ Done |
-| 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ⏭ Next |
-| 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ⏳ Planned |
+| 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ✅ Done |
+| 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ⏭ Next |
 | 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ⏸ Foundation built, paused for plan review |
 | 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏳ Planned |
 | 8 | Hardening backlog (documented, not built yet) | ⏳ Planned |
@@ -106,9 +106,40 @@ Framework-free Java used by the connection, schema and migration services.
     → the saved connection works again.
 
 ## Phase 4 — Schema sync service (:8083)
-* Type-mapping matrix per engine pair, custom mapping rules.
-* Plan: compare source vs target, generate DDL, warnings, column mapping; apply by phase (tables / foreign keys); history.
-* **Verify:** plan + apply between two real PostgreSQL databases; DDL unit tests for the other engines.
+* Engines (`/dialects`) and the type-mapping matrix per engine pair, with custom rules applied.
+* Custom mapping rules: per source engine + native type + target engine (or "any"), placeholders
+  `{length} {precision} {scale}`; the most specific rule wins. The target definition goes into DDL, so only type
+  syntax is accepted (no quotes, `;` or comments).
+* Plan: reads both databases through connection-service (the user's token relayed: CONNECTION_USE applies), maps
+  every column, compares with existing target tables (columns, types as the target spells them, nullability,
+  primary key) and decides per table: CREATE / ALTER (add missing columns, the default) / RECREATE / SKIP / NONE.
+  DDL per table, warnings, differences and the column mapping are returned for review.
+* Foreign keys come after the tables: all keys of new tables plus keys an existing table lacks. A missing key is
+  never a difference, so "tables now, keys later" works without recreating anything. Recreating a table first
+  drops the keys of other tables that point to it and adds them back afterwards (SQL Server cannot drop a
+  referenced table otherwise; PostgreSQL and Oracle would silently lose those keys).
+* Apply (decision 3): regenerates the plan on the server, never runs SQL from the browser; tables to recreate must
+  be confirmed by name (`confirmDropTables`). Phases ALL / TABLES / FOREIGN_KEYS; a failure skips the rest of that
+  table, and everything after it unless `continueOnError`. Every apply is stored (history with each statement's
+  result) and audited.
+* Engine: `SyncPlanner` (pure comparison and DDL logic, reusable by the migration service),
+  `MetadataReader.referencingKeys`, `Dialect.dropForeignKey`.
+* **Verified:**
+  * 96 automated tests pass: engine 53 (9 new planner tests: create, identical, add columns, safe NOT NULL and
+    identity additions, recreate with key handling, skip, name case rules incl. SQL Server, Oracle to all four
+    engines, custom rules), schema-service 9 (7 API tests with a fake connection-service checking token and key
+    relay, 1 test for connection-service being down, 1 live PostgreSQL test), connection 15, auth 9, gateway 6,
+    common 3, discovery 1.
+  * The live PostgreSQL test runs the whole flow: create tables → plan shows an exact match (types round-trip) →
+    add foreign keys → a new source column is added → a narrower target column → recreate refused until
+    confirmed, then recreated with the keys from other tables restored → a failing statement gives PARTIAL and the
+    rest of the table is skipped → history and detail.
+  * Live run of discovery + auth + connection + schema + gateway against PostgreSQL 17.10, through the gateway with
+    real logins: schema-service fetched credentials from connection-service through Eureka; a custom rule
+    (text → VARCHAR(4000)) shaped the plan; apply created tables, indexes and the foreign key; a second plan had
+    nothing left to do; VIEWER cannot plan, OPERATOR can plan but not apply or add rules; health shows
+    schema-service UP; SCHEMA_APPLY and MAPPING_RULE_CREATE are in the audit trail; with connection-service
+    stopped, planning answers 503 with a clear reason.
 
 ## Phase 5 — Migration service (:8084, Spring Batch)
 * Job per migration: prepare (create tables, truncate, count) → parallel table copy (reader → **transform processor** → writer, chunked, skip limits) → finalize (foreign keys, identity reset, row-count validation).

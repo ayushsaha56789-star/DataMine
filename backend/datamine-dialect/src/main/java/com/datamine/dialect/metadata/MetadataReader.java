@@ -7,6 +7,7 @@ import com.datamine.dialect.model.ColumnMeta;
 import com.datamine.dialect.model.ForeignKeyMeta;
 import com.datamine.dialect.model.IndexMeta;
 import com.datamine.dialect.model.PrimaryKeyMeta;
+import com.datamine.dialect.model.ReferencingKey;
 import com.datamine.dialect.model.TableMeta;
 import com.datamine.dialect.model.TableRef;
 
@@ -247,6 +248,52 @@ public final class MetadataReader {
                     deleteRule(first.deleteRule())));
         });
         return fks;
+    }
+
+    /** Foreign keys of other tables that point to {@code schema.table} (needed before dropping it). */
+    public List<ReferencingKey> referencingKeys(String schema, String table) throws SQLException {
+        record Part(
+                int seq,
+                String fkSchema,
+                String fkTable,
+                String name,
+                String fkColumn,
+                String pkColumn,
+                int deleteRule) {}
+        Map<String, List<Part>> parts = new LinkedHashMap<>();
+        try (ResultSet rs = md.getExportedKeys(catalog, schema, table)) {
+            while (rs.next()) {
+                String fkSchema = trim(rs.getString("FKTABLE_SCHEM"));
+                String fkTable = trim(rs.getString("FKTABLE_NAME"));
+                String name = trim(rs.getString("FK_NAME"));
+                if (name == null) name = "FK_" + fkTable + "_" + table;
+                parts.computeIfAbsent(fkSchema + "." + fkTable + "." + name, k -> new ArrayList<>())
+                        .add(new Part(
+                                rs.getInt("KEY_SEQ"),
+                                fkSchema,
+                                fkTable,
+                                name,
+                                trim(rs.getString("FKCOLUMN_NAME")),
+                                trim(rs.getString("PKCOLUMN_NAME")),
+                                rs.getInt("DELETE_RULE")));
+            }
+        }
+        List<ReferencingKey> keys = new ArrayList<>();
+        parts.values().forEach(list -> {
+            list.sort(Comparator.comparingInt(Part::seq));
+            Part first = list.getFirst();
+            keys.add(new ReferencingKey(
+                    first.fkSchema(),
+                    first.fkTable(),
+                    new ForeignKeyMeta(
+                            first.name(),
+                            list.stream().map(Part::fkColumn).toList(),
+                            schema,
+                            table,
+                            list.stream().map(Part::pkColumn).toList(),
+                            deleteRule(first.deleteRule()))));
+        });
+        return keys;
     }
 
     private static String deleteRule(int rule) {

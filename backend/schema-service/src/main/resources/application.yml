@@ -1,0 +1,33 @@
+server:
+  port: ${SCHEMA_PORT:8083}
+
+spring:
+  application:
+    name: schema-service
+  config:
+    import: classpath:datamine-common.yml
+  # Default: a file database under ./.runtime/data, nothing to install. Use the "postgres" profile for a shared setup.
+  datasource:
+    url: jdbc:h2:file:${DATAMINE_DATA_DIR:./.runtime/data}/schema;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+datamine:
+  schema:
+    # Empty: connection-service is found through Eureka. Set a URL to call a fixed address instead.
+    connection-service-url: ${DATAMINE_CONNECTION_SERVICE_URL:}
+    connect-timeout: ${DATAMINE_SCHEMA_CONNECT_TIMEOUT:10s}
+    statement-timeout: ${DATAMINE_SCHEMA_STATEMENT_TIMEOUT:5m}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: ${DATAMINE_SCHEMA_DB_URL:jdbc:postgresql://localhost:5432/datamine_schema}
+    username: ${DATAMINE_DB_USER:datamine}
+    password: ${DATAMINE_DB_PASSWORD:datamine}

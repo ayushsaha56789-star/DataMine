@@ -59,18 +59,19 @@ cd backend
 ./mvnw spotless:apply      # format Java code
 ```
 
-## Run what is built so far (Phases 2 and 3)
+## Run what is built so far (Phases 2 to 4)
 
 Build once, then start each service in its own terminal from the `backend` folder, in this order:
 
 ```bash
 cd backend
-./mvnw -DskipTests -pl discovery-server,api-gateway,auth-service,connection-service -am package
+./mvnw -DskipTests -pl discovery-server,api-gateway,auth-service,connection-service,schema-service -am package
 
 java -jar discovery-server/target/discovery-server-1.0.0-SNAPSHOT.jar       # 1. registry     http://localhost:8761
 java -jar auth-service/target/auth-service-1.0.0-SNAPSHOT.jar               # 2. auth         http://localhost:8081
 java -jar connection-service/target/connection-service-1.0.0-SNAPSHOT.jar   # 3. connections  http://localhost:8082
-java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar                 # 4. gateway      http://localhost:8080
+java -jar schema-service/target/schema-service-1.0.0-SNAPSHOT.jar           # 4. schema sync  http://localhost:8083
+java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar                 # 5. gateway      http://localhost:8080
 ```
 
 Then sign in through the gateway (give the services about 30 seconds to register first) and save a connection:
@@ -84,11 +85,17 @@ curl -s -X POST http://localhost:8080/api/connections -H "Authorization: Bearer 
      -H 'Content-Type: application/json' -d '{"name":"My PostgreSQL","type":"POSTGRESQL","host":"localhost",
      "port":5432,"database":"postgres","username":"postgres","password":"secret"}'
 # then: POST /api/connections/{id}/test, GET /api/connections/{id}/schemas, .../tables?schema=public, ...
+
+# with two saved connections, plan a schema sync and apply it (see docs/API.md, "Schema sync"):
+curl -s -X POST http://localhost:8080/api/schema/plan -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"sourceConnectionId":"<id>","sourceSchema":"public",
+     "targetConnectionId":"<id>","targetSchema":"copy"}'
 ```
 
 * Eureka dashboard: http://localhost:8761
 * Swagger UI (try every endpoint in the browser; click "Authorize" and paste the token):
-  auth http://localhost:8081/swagger-ui.html, connections http://localhost:8082/swagger-ui.html
+  auth http://localhost:8081/swagger-ui.html, connections http://localhost:8082/swagger-ui.html,
+  schema sync http://localhost:8083/swagger-ui.html
 * Data is kept in `backend/.runtime/data` (H2 files, ignored by git). Delete that folder to start fresh.
 * The first start creates the `admin` user with the password `Admin@123`; change it after signing in.
 
@@ -100,10 +107,12 @@ Settings (environment variables, all optional on your own machine):
 | `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls) | development value, logged as a warning |
 | `DATAMINE_ENCRYPTION_KEY` | connection-service: encrypts saved database passwords. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again. | development value, logged as a warning |
 | `DATAMINE_CONNECTION_TEST_TIMEOUT` / `DATAMINE_CONNECTION_QUERY_TIMEOUT` | connection-service | `10s` / `60s` |
+| `DATAMINE_SCHEMA_CONNECT_TIMEOUT` / `DATAMINE_SCHEMA_STATEMENT_TIMEOUT` | schema-service: opening a database / one DDL statement | `10s` / `5m` |
+| `DATAMINE_CONNECTION_SERVICE_URL` | schema-service: fixed address of connection-service instead of Eureka | empty (Eureka) |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |
 | `DATAMINE_TOKEN_TTL` | auth-service | `8h` |
 | `DATAMINE_DATA_DIR` | services using the H2 database | `./.runtime/data` |
-| `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth-service / connection-service on PostgreSQL | off (H2) |
+| `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
 | `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200` |
 
