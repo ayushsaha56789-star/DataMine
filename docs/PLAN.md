@@ -1,7 +1,7 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.0, December 2026. Status: Phase 0 and Phase 1 done; waiting for plan review before Phase 2.
+Version 1.1, December 2026. Status: Phases 0, 1 and 2 done; decisions confirmed (section 8); Phase 3 next.
 
 ## 1. What we are building
 
@@ -26,8 +26,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 |---|---|---|---|
 | 0 | Foundation: repo, build tooling, API contract, tech stack | DONE | 7e38f27 |
 | 1 | Core engine: dialects, type mapping, DDL, value conversion, transforms | DONE | 4a05604 |
-| 2 | Platform: discovery, gateway, security, auth & admin service | NEXT | — |
-| 3 | Connection service | PLANNED | — |
+| 2 | Platform: discovery, gateway, security, auth & admin service | DONE | fed870a |
+| 3 | Connection service | NEXT | — |
 | 4 | Schema sync service | PLANNED | — |
 | 5 | Migration service (Spring Batch) | PLANNED | — |
 | 6 | Frontend (Angular 22) | FOUNDATION BUILT, PAUSED | — |
@@ -152,13 +152,15 @@ keys, indexes, foreign keys, safe names), value reading/binding across engines, 
 Verified: 38 automated tests, including a real PostgreSQL 17 run (metadata → DDL → copy with transforms →
 identity reset) that found and fixed two bugs.
 
-### Phase 2 — Platform & security (NEXT, about 1.5 h)
-discovery-server, api-gateway (routing, JWT check, CORS, health aggregation), datamine-common (security,
-permissions, errors, token relay, audit client), auth-service (login, JWT, profile/theme, users, roles,
-permission matrix, audit trail, admin stats, seeded roles and admin user).
-Verify: all services start and register; login through the gateway; a missing permission returns 403; tests.
+### Phase 2 — Platform & security (DONE)
+discovery-server, api-gateway (routing, JWT check, CORS, readable errors, health aggregation), datamine-common
+(security, permissions, errors, internal key, token relay, audit client), auth-service (login, JWT, profile/theme,
+users, roles, permission matrix, audit trail, admin stats, seeded roles and admin user, account lock after
+5 wrong passwords). The engine got the two text rules from section 8.
+Verified: 58 automated tests; a live run of the three services through the gateway (login, 401, 403,
+validation errors, audit trail, system health, 503 for a stopped service); the PostgreSQL profile on PostgreSQL 17.
 
-### Phase 3 — Connection service (about 1 h)
+### Phase 3 — Connection service (NEXT, about 1 h)
 Encrypted profiles, test (saved and unsaved), explorer endpoints, preview, row count, stats, internal credentials endpoint.
 Verify: against real PostgreSQL through the gateway.
 
@@ -206,13 +208,13 @@ larger partition. Docker currently needs permission for your user (`sudo usermod
 * Code is formatted (Spotless + Palantir for Java, Prettier for the UI) and follows one package layout per service:
   `config`, `web`, `service`, `domain`, `repository`, `dto`, `client`.
 
-## 8. Decisions to confirm before Phase 2
+## 8. Decisions (confirmed on 11 December 2026)
 
-| # | Decision | Proposed default |
+| # | Decision | What we do |
 |---|---|---|
-| 1 | Platform database for the services | H2 files for local use; PostgreSQL profile for shared/production use |
-| 2 | Text columns going to SQL Server | NVARCHAR (keeps all languages); VARCHAR only when the source is SQL Server |
-| 3 | Tables that already exist on the target | Default "add missing columns"; "drop and recreate" needs an explicit confirm |
-| 4 | Default admin account | admin / Admin@123, to be changed after first login |
-| 5 | Live tests for Oracle, SQL Server and Db2 | Through Docker sample databases in Phase 7 (needs Docker access on this PC) or your own test servers |
-| 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts |
+| 1 | Platform database for the services | H2 files by default, nothing to install; `postgres` profile for shared or production use (built and verified in Phase 2) |
+| 2 | Text columns going to SQL Server | Always Unicode: NCHAR / NVARCHAR, NVARCHAR(MAX) above 4000 characters, also SQL Server → SQL Server, so a target with another collation never loses characters. The same "never fail later" rule for Db2: text from other engines gets character lengths, VARCHAR(n CODEUNITS32), so multi-byte text always fits (needs a Unicode Db2 database, the default since Db2 9.5) |
+| 3 | Tables that already exist on the target | Default "add missing columns"; "drop and recreate" only after an explicit confirmation (Phase 4) |
+| 4 | Default admin account | admin / Admin@123 for now; `DATAMINE_ADMIN_PASSWORD` sets another one before the first start. A forced password change can come later |
+| 5 | Live tests for Oracle, SQL Server and Db2 | No test servers yet, so Phase 7 adds Docker sample databases (Oracle Free, SQL Server, Db2 Community, PostgreSQL); the live tests switch on through environment variables. Docker on this PC needs a one-time `sudo usermod -aG docker $USER` |
+| 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts (Phase 7) |
