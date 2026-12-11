@@ -47,15 +47,16 @@ releases when the project started (December 2026).
 
 | Technology | Version | Used for |
 |---|---|---|
-| Angular (standalone components, signals, zoneless) | 22.3.x | Single-page app |
-| TypeScript | 6.0.x (required by Angular 22.3) | Language |
-| RxJS | 7.8.x | HTTP streams, polling |
-| Material Symbols (self-hosted) | latest | Icons |
-| Fontsource: Space Grotesk, Inter (variable) | latest | Typography |
-| Prettier | 3.x | Frontend code formatting |
+| Angular (standalone components, signals, zoneless) | 22.3.3 (`@angular/build` and CLI 22.3.1) | Single-page app |
+| TypeScript | 6.0.3 (Angular 22.3 requires 6.0.x) | Language |
+| RxJS | 7.8.2 | HTTP streams, polling |
+| tslib | 2.9.1 | TypeScript runtime helpers |
+| Material Symbols (self-hosted) | 0.50.0 | Icons |
+| Fontsource Space Grotesk / Inter (variable) | 5.3.1 / 5.3.1 | Typography |
+| Prettier | 3.10.2 | Frontend code formatting |
 
 Charts, animations and the design system are written in-house (SVG + CSS), so no heavy UI kit is needed.
-Exact frontend versions are pinned in `frontend/package.json` (filled in when Phase 6 is committed).
+Exact versions are pinned in `frontend/package.json` (committed with Phase 6).
 
 ## Quality & tooling
 

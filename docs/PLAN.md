@@ -1,0 +1,218 @@
+# DataMine — Project Plan
+
+Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
+Version 1.0, December 2026. Status: Phase 0 and Phase 1 done; waiting for plan review before Phase 2.
+
+## 1. What we are building
+
+DataMine is a web application that moves database **structure** and **data** between four engines,
+in any direction (Oracle ⇄ SQL Server ⇄ PostgreSQL ⇄ Db2, including the same engine to itself).
+
+| Capability | What the user gets |
+|---|---|
+| Connections | Save database credentials (encrypted), test them, browse schemas, tables, columns, keys and sample data |
+| Schema sync | Compare a source schema with a target, see the type mapping and warnings, generate compatible DDL, apply it |
+| Data migration | Copy many tables in parallel with live progress, stop / resume / re-run, skip bad rows, validate row counts |
+| Data transforms | Optionally change data on the way: rename/drop/retype columns, 23 transforms, computed columns, row filters, preview |
+| Administration | Users, roles, a permission matrix, an audit trail and microservice health |
+| Modern UI | Angular 22, dark/light themes with accent colours, glass design, floating animations, command palette |
+
+Out of scope for version 1: stored procedures/triggers/views translation, continuous replication (CDC),
+scheduling, engines other than the four above. These are listed in the backlog (Phase 8).
+
+## 2. Status at a glance
+
+| Phase | Name | Status | Commit |
+|---|---|---|---|
+| 0 | Foundation: repo, build tooling, API contract, tech stack | DONE | 7e38f27 |
+| 1 | Core engine: dialects, type mapping, DDL, value conversion, transforms | DONE | 4a05604 |
+| 2 | Platform: discovery, gateway, security, auth & admin service | NEXT | — |
+| 3 | Connection service | PLANNED | — |
+| 4 | Schema sync service | PLANNED | — |
+| 5 | Migration service (Spring Batch) | PLANNED | — |
+| 6 | Frontend (Angular 22) | FOUNDATION BUILT, PAUSED | — |
+| 7 | Integration, setup scripts, Docker, end-to-end test | PLANNED | — |
+| 8 | Hardening backlog | PLANNED | — |
+
+## 3. Architecture
+
+<!-- diagram:architecture -->
+
+| Service | Port | Responsibility | Own data |
+|---|---|---|---|
+| discovery-server | 8761 | Eureka registry: every service registers here and finds the others by name | — |
+| api-gateway | 8080 | The only door for the browser: routes /api/**, checks JWTs, CORS, aggregated health | — |
+| auth-service | 8081 | Login and JWTs, profile and theme, users, roles, permission matrix, audit trail, admin stats | users, roles, permissions, audit events |
+| connection-service | 8082 | Connection profiles (AES-GCM encrypted passwords), test, metadata explorer, data preview | connection profiles |
+| schema-service | 8083 | Type-mapping matrix, custom mapping rules, plan (compare + DDL), apply, history | mapping rules, sync runs |
+| migration-service | 8084 | Spring Batch jobs, transforms, progress, logs, stop/restart, validation, stats, preview | migrations, table tasks, logs, Batch metadata |
+
+Shared libraries: **datamine-dialect** (the engine built in Phase 1, no Spring) and **datamine-common**
+(security filter, permission model, error format, token relay, audit client).
+
+Design rules:
+
+* Each service owns its database (H2 by default for zero setup; PostgreSQL for production via a profile).
+* The browser only talks to the gateway. Services call each other by name through Eureka with a load-balanced HTTP client.
+* Database passwords never leave connection-service except through an internal endpoint that needs both
+  the user's token (with CONNECTION_USE) and a shared internal key; they are kept in memory only while a job runs.
+* All APIs follow `docs/API.md`; errors use the RFC 7807 problem format.
+
+## 4. Key flows
+
+### 4.1 Login and permissions
+
+1. The user signs in on the Login page; auth-service checks the BCrypt password and issues a JWT (8 hours)
+   that carries the user's roles and permission codes.
+2. Every request goes to the gateway with `Authorization: Bearer <token>`; the gateway validates it and routes the call.
+3. Each service validates the token again and checks the permission on every endpoint
+   (for example `MIGRATION_RUN` to start a job). The UI hides buttons and pages the user may not use.
+4. Important actions (logins, connection changes, schema applies, migration starts/stops) are written to the audit trail.
+
+| Default role | Can do |
+|---|---|
+| ADMIN | Everything, including users, roles, audit and system health |
+| DATA_ENGINEER | Connections (manage and use), schema sync (plan and apply), migrations (run) |
+| OPERATOR | Use existing connections, view schema plans, run and stop migrations |
+| VIEWER | Read-only: dashboard, connections, schema plans, migration progress |
+
+Roles are editable in the permission matrix (12 permissions in 4 groups); new roles can be created.
+
+### 4.2 Connect a database
+
+1. Pick the engine (Oracle, SQL Server, PostgreSQL, Db2): port and database defaults are filled in.
+2. Enter host, database/service, user, password, default schema, environment (DEV/QA/STAGING/PROD), SSL and extra driver properties; the JDBC URL is previewed live.
+3. "Test connection" opens one connection, runs the engine's test query and shows latency, product and version.
+4. Save: the password is encrypted with AES-256-GCM before it is stored.
+5. Explorer: schemas → tables → columns, keys, indexes, foreign keys and a data preview.
+
+### 4.3 Schema sync
+
+<!-- diagram:schema -->
+
+1. Choose source connection + schema and target connection + schema, then tables (or all).
+2. Options: name case (target default / preserve / upper / lower), primary keys, indexes, foreign keys,
+   defaults, identity columns, and what to do with tables that already exist (skip / add missing columns / drop and recreate).
+3. **Plan**: the engine reads both sides, maps every column through the canonical type model, builds the
+   target tables and compares them with what already exists. The user reviews, per table, the action
+   (create / alter / recreate / skip), the column mapping with warnings, and the DDL (copy or download as .sql).
+4. **Apply** in phases: tables first, foreign keys after the data is loaded (or everything at once).
+   The server regenerates the plan itself; SQL sent by a browser is never executed. Results are kept in history.
+
+### 4.4 Data migration (Spring Batch)
+
+<!-- diagram:migration -->
+
+1. The wizard collects source, target, tables (with optional target name, WHERE filter, row limit and column
+   transforms) and options: chunk size, parallel tables, load mode (append or truncate + insert), create missing
+   tables, add foreign keys after load, reset identity columns, validate row counts, maximum bad rows.
+2. A Spring Batch job runs three steps:
+   * **Prepare**: check both connections, create missing tables (matching the transforms), truncate targets, count source rows.
+   * **Copy**: one partition per table, several tables in parallel. Each partition reads with a streaming cursor,
+     runs the **transform processor** (rename, drop, retype, transforms, computed columns) and writes in JDBC batches.
+     Each chunk is one transaction on the target. Rows that fail are logged and skipped up to the limit.
+   * **Finalize**: add foreign keys, move identity sequences past the copied values, compare source and target row counts.
+3. The detail page polls every 1.5 s: overall and per-table progress, rows per second, ETA, live log console.
+4. **Stop** finishes the current chunk and stops. **Restart** resumes from the last committed chunk. **Re-run** starts again from scratch.
+
+### 4.5 Transforming data while migrating
+
+For each table the user can open a mapping editor:
+
+* Column grid: include/exclude, new name, optional target type (portable syntax such as `VARCHAR(200)` or `DECIMAL(12,2)`).
+* Transform chain per column, run in order. 23 transforms:
+
+| Group | Transforms |
+|---|---|
+| Text | TRIM, UPPERCASE, LOWERCASE, CAPITALIZE, REPLACE (plain or regex), SUBSTRING, TRUNCATE, PAD |
+| Null handling | EMPTY_TO_NULL, NULL_IF, DEFAULT_IF_NULL |
+| Values | CONSTANT, MAP_VALUES (e.g. A → Active) |
+| Privacy | MASK (****1234), HASH (SHA-256 with optional salt) |
+| Numbers | ROUND, MATH (add / subtract / multiply / divide), TO_NUMBER |
+| Dates | FORMAT_DATE, PARSE_DATE (strict), SHIFT_TIMEZONE |
+| Types | TO_STRING, TO_BOOLEAN (e.g. Y/N → true/false) |
+
+* Computed columns: CONSTANT, NOW, UUID, or TEMPLATE such as `{FIRST_NAME} {LAST_NAME}`.
+* **Preview** runs the settings on 20 sample rows and shows before/after side by side, with row errors, without writing anything.
+* When "create missing tables" is on, the new table already has the renamed, dropped, retyped and computed columns.
+
+All of this is already implemented and tested in the Phase 1 engine; Phases 5 and 6 add the job and the screens.
+
+## 5. Phases in detail
+
+### Phase 0 — Foundation (DONE)
+Maven multi-module backend with the Maven Wrapper, Spotless code formatting, EditorConfig, the REST contract
+(`docs/API.md`), the phase tracker (`docs/PHASES.md`) and the technology list (`docs/TECH-STACK.md`).
+Verified: the build resolves and validates; Spring Batch 6.1, Spring Security 7.2 and Jackson 3 APIs checked against the real jars.
+
+### Phase 1 — Core engine (DONE)
+`datamine-dialect`: four dialects, canonical type mapping in both directions with notes and lossy flags,
+custom mapping rules, JDBC URLs and pools, connection tester, metadata reader, DDL generator (identity, defaults,
+keys, indexes, foreign keys, safe names), value reading/binding across engines, and the transformation engine.
+Verified: 38 automated tests, including a real PostgreSQL 17 run (metadata → DDL → copy with transforms →
+identity reset) that found and fixed two bugs.
+
+### Phase 2 — Platform & security (NEXT, about 1.5 h)
+discovery-server, api-gateway (routing, JWT check, CORS, health aggregation), datamine-common (security,
+permissions, errors, token relay, audit client), auth-service (login, JWT, profile/theme, users, roles,
+permission matrix, audit trail, admin stats, seeded roles and admin user).
+Verify: all services start and register; login through the gateway; a missing permission returns 403; tests.
+
+### Phase 3 — Connection service (about 1 h)
+Encrypted profiles, test (saved and unsaved), explorer endpoints, preview, row count, stats, internal credentials endpoint.
+Verify: against real PostgreSQL through the gateway.
+
+### Phase 4 — Schema sync service (about 1 h)
+Dialect list, type matrix, custom rules, plan with compare, apply by phase, history.
+Verify: plan and apply between two real PostgreSQL databases.
+
+### Phase 5 — Migration service (about 2 h)
+Spring Batch job (prepare → parallel copy with transform processor → finalize), progress and logs,
+stop/restart/re-run, stats, transform catalogue and preview endpoints.
+Verify: a real migration with transforms, a stop and a resume.
+
+### Phase 6 — Frontend (about 2–3 h; foundation already built)
+Done: project setup, design system (dark/light, 5 accents, glass, animations), core services, shared components.
+Remaining: shell and all screens, transform editor with preview, mock mode (demo without backend), screenshot review.
+
+### Phase 7 — Integration & setup (about 1.5 h)
+Start/stop scripts for Linux/macOS and Windows, prerequisite check, Docker Compose for the whole platform,
+sample databases (Oracle, SQL Server, PostgreSQL, Db2) with seed data, a local test database on this PC, full
+end-to-end run through the UI, final README.
+
+### Phase 8 — Hardening backlog (documented)
+Flyway database migrations, refresh tokens and SSO, a message broker for events, high-availability job runners,
+scheduled migrations, change data capture, views/procedures translation, more engines.
+
+Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
+
+## 6. Setup and testing approach
+
+| Where | How |
+|---|---|
+| Any machine (from GitHub) | `git clone`, then Java 21 + Node 24. The backend builds with `./mvnw` (no Maven install). The platform DB is embedded (H2), so nothing else is needed to start. |
+| Any machine with Docker | `docker compose up` starts all services and the UI; an optional compose file starts sample Oracle, SQL Server, PostgreSQL and Db2 databases. |
+| This PC | A local PostgreSQL test instance with sample source/target databases, run scripts and logs under `.runtime/`. |
+| Automated tests | Unit tests per module; integration tests against real databases when their connection variables are set. |
+
+Notes for this PC: the home partition is about 97% full (about 2 GB free). A full local build needs roughly
+1 GB (Maven dependencies plus node_modules), so builds during development run in a temporary folder on the
+larger partition. Docker currently needs permission for your user (`sudo usermod -aG docker $USER`).
+
+## 7. How the work is delivered
+
+* One commit per phase on `main`, pushed to GitHub, with a message listing what the phase delivered and how it was verified.
+* `docs/PHASES.md` is updated in the same commit, so the repository always shows the real status.
+* Code is formatted (Spotless + Palantir for Java, Prettier for the UI) and follows one package layout per service:
+  `config`, `web`, `service`, `domain`, `repository`, `dto`, `client`.
+
+## 8. Decisions to confirm before Phase 2
+
+| # | Decision | Proposed default |
+|---|---|---|
+| 1 | Platform database for the services | H2 files for local use; PostgreSQL profile for shared/production use |
+| 2 | Text columns going to SQL Server | NVARCHAR (keeps all languages); VARCHAR only when the source is SQL Server |
+| 3 | Tables that already exist on the target | Default "add missing columns"; "drop and recreate" needs an explicit confirm |
+| 4 | Default admin account | admin / Admin@123, to be changed after first login |
+| 5 | Live tests for Oracle, SQL Server and Db2 | Through Docker sample databases in Phase 7 (needs Docker access on this PC) or your own test servers |
+| 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts |

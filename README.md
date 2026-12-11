@@ -18,9 +18,10 @@
 
 | Document | What's in it |
 |---|---|
+| [docs/PLAN.md](docs/PLAN.md) · [PDF](docs/PLAN.pdf) | Project plan: scope, architecture, flows, phases, decisions |
 | [docs/PHASES.md](docs/PHASES.md) | Delivery phases and their status |
 | [docs/API.md](docs/API.md) | REST API contract between the UI and the services |
-| [docs/TECH-STACK.md](docs/TECH-STACK.md) | Every framework and library with its version |
+| [docs/TECH-STACK.md](docs/TECH-STACK.md) · [PDF](docs/TECH-STACK.pdf) | Every framework and library with its version |
 
 ## Repository layout
 
@@ -36,7 +37,8 @@ DataMine/
 │   ├── schema-service/          Schema compare & DDL             :8083
 │   └── migration-service/       Spring Batch migrations          :8084
 ├── frontend/                    Angular 22 app                   :4200
-└── docs/                        Plan, API contract, tech stack
+├── docs/                        Plan, API contract, tech stack (Markdown + PDF)
+└── scripts/docs/md2pdf.py       Regenerates the PDFs: python3 scripts/docs/md2pdf.py docs/PLAN.md docs/PLAN.pdf
 ```
 
 Each service follows the same package layout:
