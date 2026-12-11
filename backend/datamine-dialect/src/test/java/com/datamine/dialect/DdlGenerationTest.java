@@ -108,6 +108,22 @@ class DdlGenerationTest {
     }
 
     @Test
+    void constraintNamesFollowATableCopiedUnderAnotherName() {
+        Dialect pg = Dialects.of(DatabaseType.POSTGRESQL);
+        TableModelBuilder builder = new TableModelBuilder(
+                new TypeMapper(Dialects.of(DatabaseType.ORACLE), pg, List.of()),
+                new NameMapper(pg, NameCase.TARGET_DEFAULT),
+                DdlOptions.all());
+        TargetTable staff = builder.build(TestTables.oracleEmployees(), "public", "staff", null, null);
+        assertThat(staff.primaryKeyName()).isEqualTo("pk_staff");
+        assertThat(staff.indexes()).extracting(ix -> ix.name()).contains("ix_emp_name", "ux_emp_email");
+        TargetTable same = model(DatabaseType.POSTGRESQL, "public");
+        assertThat(same.primaryKeyName())
+                .as("same table name: the source names are kept")
+                .isEqualTo("pk_employees");
+    }
+
+    @Test
     void defaultsAreTranslated() {
         Dialect ms = Dialects.of(DatabaseType.SQLSERVER);
         Dialect pg = Dialects.of(DatabaseType.POSTGRESQL);

@@ -363,10 +363,13 @@ Newest first. Connection names are copied when the run happens, so history still
 * `GET /api/migrations?status=&search=&page=&size=` → page of `MigrationSummary` (`MIGRATION_READ`)
 * `GET /api/migrations/{id}` → `MigrationDetail` (`MIGRATION_READ`)
 * `POST /api/migrations` → `201 MigrationDetail` (`MIGRATION_RUN` + `CONNECTION_USE`)
-* `POST /api/migrations/{id}/start` → `MigrationDetail` — first run of a draft, or a fresh re-run of a finished job
-* `POST /api/migrations/{id}/stop` → `MigrationDetail` (status becomes `STOPPING`, then `STOPPED`)
+* `POST /api/migrations/{id}/start` → `MigrationDetail` — first run of a draft, or a fresh run (from zero) of a
+  migration that is not queued or running (`MIGRATION_RUN` + `CONNECTION_USE`)
+* `POST /api/migrations/{id}/stop` → `MigrationDetail` (status becomes `STOPPING`, then `STOPPED`; running tables
+  stop after their current chunk) (`MIGRATION_RUN`)
 * `POST /api/migrations/{id}/restart` → `MigrationDetail` — resume a `FAILED`/`STOPPED` run where it left off
-* `DELETE /api/migrations/{id}` → `204` (not while running)
+  (`MIGRATION_RUN` + `CONNECTION_USE`)
+* `DELETE /api/migrations/{id}` → `204` (not while queued or running; `MIGRATION_RUN`)
 * `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
 * `GET /api/migrations/stats` (`MIGRATION_READ`)
 ```json
@@ -376,7 +379,42 @@ Newest first. Connection names are copied when the run happens, so history still
   "byTargetType": { "POSTGRESQL": 6, "DB2": 4 },
   "recent": [ MigrationSummary ] }
 ```
-`rowsPerDay` always has the last 14 days, oldest first.
+`rowsPerDay` always has the last 14 days, oldest first (by end date, UTC). `completed` counts `COMPLETED` and
+`COMPLETED_WITH_WARNINGS`; `successRate` = completed / (completed + failed + stopped) in percent.
+
+How a migration runs (one Spring Batch job per run):
+1. **Prepare**: checks every table; creates missing target tables when `createMissingTables` is on (with the
+   column settings applied and custom type rules from schema sync; indexes and foreign keys come later); removes
+   foreign keys on, or pointing to, existing target tables (see below); empties targets for `TRUNCATE_INSERT`
+   (TRUNCATE, or DELETE when the engine refuses); counts the source rows for progress.
+2. **Copy**: tables in parallel (at most `parallelism`); each is a chunk step: reader (rows in primary-key order)
+   → transform processor → writer (JDBC batches, one commit per chunk). Tables with large columns (CLOB, BLOB, JSON,
+   XML) use chunks of at most 100 rows.
+3. **Finish**: indexes and foreign keys for the tables this run created (`includeIndexes`, `applyForeignKeys`),
+   the removed foreign keys added back, identity columns moved past the copied values (`resetIdentity`), row counts
+   checked (`validateRowCounts`: the target holds exactly the rows before the run plus the rows written). Problems
+   here are warnings (`COMPLETED_WITH_WARNINGS`), not failures.
+
+* **Foreign keys of existing tables** are removed for the load so tables can be copied in parallel and in any order,
+  and added back by the finishing step. They are recorded before anything is removed and kept until restored, also
+  across failed runs. Until a run finishes they stay removed. Deleting a migration first adds them back; if that
+  fails, nothing is deleted and the answer (`409`) lists the statements.
+* **Start, stop, restart**: `start` begins run N+1 from zero (`attempt` 1). `stop` ends the current chunks and keeps
+  what was written. `restart` continues the same run (`attempt` +1): finished tables stay finished, a stopped or
+  failed table continues after the rows already written (its position is saved at every commit).
+* **Credentials** are fetched for the user who presses start or restart and are kept in memory only while the job
+  runs. If the service stops during a run, the migration becomes `FAILED` ("... use restart to continue") when it
+  starts again, and `restart` resumes it. A crash can leave the target a little ahead of the saved position (rows
+  are committed to the target before the position is saved); the resumed copy counts the target table and
+  continues after those rows, so nothing is copied twice.
+* **Bad rows**: a transform or write error fails the table, unless `maxErrorRows` > 0: then up to that many rows per
+  table are skipped and logged (the first 20 one by one), and the migration ends `COMPLETED_WITH_WARNINGS`.
+* **Checks when a migration is created**: schemas and tables exist (names matched ignoring case), every column
+  setting and transform is valid, each `whereClause` runs on the source (on one row), target names are unique and
+  fit the target engine. `whereClause` cannot contain `;` or comments. Errors: `400` with `errors` such as
+  `tables[1].columns` or `tables[0].whereClause`.
+* **Target names** of created tables follow `nameCase`; constraint names that contain the source table's name follow
+  a renamed table (`messy_pkey` → `messy_strict_pkey`).
 
 `MigrationRequest`
 ```json
@@ -468,8 +506,8 @@ At run time such rows count against `maxErrorRows`.
 `MigrationDetail` = `MigrationSummary` plus
 ```json
 { "description": null, "sourceConnectionId": "uuid", "targetConnectionId": "uuid",
-  "options": MigrationOptions, "rowsRead": 45300, "rowsSkipped": 0, "rowsPerSecond": 5521.4,
-  "errorMessage": null,
+  "options": MigrationOptions, "run": 1, "startedBy": "admin", "rowsRead": 45300, "rowsSkipped": 0,
+  "rowsPerSecond": 5521.4, "warnings": 0, "errorMessage": null,
   "tables": [{ "id": 31, "sourceTable": "EMPLOYEES", "targetTable": "employees", "whereClause": null,
                "rowLimit": null, "columns": [], "computedColumns": [],
                "status": "RUNNING", "rowsTotal": 20000, "rowsRead": 9000, "rowsWritten": 9000,

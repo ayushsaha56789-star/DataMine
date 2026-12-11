@@ -57,7 +57,7 @@ class PostgresSyncTest {
 
     @DynamicPropertySource
     static void connectionService(DynamicPropertyRegistry registry) {
-        registry.add("datamine.schema.connection-service-url", CONNECTIONS::url);
+        registry.add("datamine.connections.service-url", CONNECTIONS::url);
     }
 
     @LocalServerPort

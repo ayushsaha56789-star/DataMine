@@ -1,6 +1,8 @@
 package com.datamine.schema.service;
 
 import com.datamine.common.audit.AuditLogger;
+import com.datamine.common.client.ConnectionCredentials;
+import com.datamine.common.client.ConnectionDirectory;
 import com.datamine.common.security.CurrentUser;
 import com.datamine.common.web.ApiException;
 import com.datamine.dialect.Dialects;
@@ -17,8 +19,6 @@ import com.datamine.dialect.sync.SchemaPlan;
 import com.datamine.dialect.sync.SyncOptions;
 import com.datamine.dialect.sync.SyncPlanner;
 import com.datamine.dialect.sync.TablePlan;
-import com.datamine.schema.client.ConnectionDirectory;
-import com.datamine.schema.client.RemoteConnection;
 import com.datamine.schema.config.SchemaProperties;
 import com.datamine.schema.domain.ApplyPhase;
 import com.datamine.schema.domain.RunStatus;
@@ -81,9 +81,9 @@ public class SyncService {
 
     /** A plan and what it was made from. */
     record Planned(
-            RemoteConnection source,
+            ConnectionCredentials source,
             String sourceSchema,
-            RemoteConnection target,
+            ConnectionCredentials target,
             String targetSchema,
             SyncOptions options,
             SchemaPlan plan) {}
@@ -131,11 +131,11 @@ public class SyncService {
         SyncRun run = new SyncRun(
                 p.source().id(),
                 p.source().name(),
-                p.source().type(),
+                Credentials.type(p.source()),
                 p.sourceSchema(),
                 p.target().id(),
                 p.target().name(),
-                p.target().type(),
+                Credentials.type(p.target()),
                 p.targetSchema(),
                 phase,
                 p.options().existingTableStrategy(),
@@ -202,11 +202,16 @@ public class SyncService {
     // ------------------------------------------------------------------ planning
 
     private Planned buildPlan(SyncRequest request) {
-        RemoteConnection source = directory.get(request.sourceConnectionId().trim());
-        RemoteConnection target = directory.get(request.targetConnectionId().trim());
+        ConnectionCredentials source =
+                directory.get(request.sourceConnectionId().trim());
+        ConnectionCredentials target =
+                directory.get(request.targetConnectionId().trim());
         SyncOptions options = request.syncOptions();
-        SyncPlanner planner =
-                new SyncPlanner(Dialects.of(source.type()), Dialects.of(target.type()), rules.activeRules(), options);
+        SyncPlanner planner = new SyncPlanner(
+                Dialects.of(Credentials.type(source)),
+                Dialects.of(Credentials.type(target)),
+                rules.activeRules(),
+                options);
 
         String sourceSchema;
         List<TableMeta> sourceTables;
@@ -289,7 +294,7 @@ public class SyncService {
     }
 
     /** The schema as the database spells it ("hr" finds Oracle's HR). */
-    private static String resolveSchema(RemoteConnection rc, MetadataReader reader, String schema, String field)
+    private static String resolveSchema(ConnectionCredentials rc, MetadataReader reader, String schema, String field)
             throws SQLException {
         String wanted = schema.trim();
         List<String> all = reader.schemas(true);
@@ -307,8 +312,8 @@ public class SyncService {
                 .toList();
     }
 
-    private static EndpointRef endpoint(RemoteConnection rc, String schema) {
-        return new EndpointRef(rc.id(), rc.name(), rc.type(), schema);
+    private static EndpointRef endpoint(ConnectionCredentials rc, String schema) {
+        return new EndpointRef(rc.id(), rc.name(), Credentials.type(rc), schema);
     }
 
     private static long millisSince(long nanos) {

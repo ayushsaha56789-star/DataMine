@@ -1,0 +1,127 @@
+package com.datamine.migration.web;
+
+import com.datamine.common.web.PageResponse;
+import com.datamine.dialect.transform.TransformType;
+import com.datamine.migration.dto.MigrationDtos.LogDto;
+import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
+import com.datamine.migration.dto.MigrationDtos.MigrationRequest;
+import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
+import com.datamine.migration.dto.MigrationDtos.PreviewRequest;
+import com.datamine.migration.dto.MigrationDtos.PreviewResponse;
+import com.datamine.migration.dto.MigrationDtos.StatsDto;
+import com.datamine.migration.dto.MigrationDtos.TransformTypeDto;
+import com.datamine.migration.service.MigrationService;
+import com.datamine.migration.service.PreviewService;
+
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * Migrations. Reading needs MIGRATION_READ; creating, starting, stopping, resuming and deleting need MIGRATION_RUN,
+ * and anything that opens a connection also CONNECTION_USE.
+ */
+@RestController
+@RequestMapping("/api/migrations")
+public class MigrationController {
+
+    private static final String CAN_READ = "hasAuthority('MIGRATION_READ')";
+    private static final String CAN_RUN = "hasAuthority('MIGRATION_RUN')";
+    private static final String CAN_RUN_AND_USE = "hasAuthority('MIGRATION_RUN') and hasAuthority('CONNECTION_USE')";
+
+    private final MigrationService migrations;
+    private final PreviewService previews;
+
+    public MigrationController(MigrationService migrations, PreviewService previews) {
+        this.migrations = migrations;
+        this.previews = previews;
+    }
+
+    @GetMapping
+    @PreAuthorize(CAN_READ)
+    public PageResponse<MigrationSummary> list(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return migrations.list(status, search, page, size);
+    }
+
+    @GetMapping("/stats")
+    @PreAuthorize(CAN_READ)
+    public StatsDto stats() {
+        return migrations.stats();
+    }
+
+    /** The transform catalogue the UI builds its forms from. */
+    @GetMapping("/transforms")
+    @PreAuthorize(CAN_READ)
+    public List<TransformTypeDto> transforms() {
+        return Arrays.stream(TransformType.values())
+                .map(t -> new TransformTypeDto(
+                        t.name(), t.label(), t.category(), t.description(), t.outputType(), t.params()))
+                .toList();
+    }
+
+    @PostMapping("/preview")
+    @PreAuthorize("hasAuthority('MIGRATION_READ') and hasAuthority('CONNECTION_USE')")
+    public PreviewResponse preview(@Valid @RequestBody PreviewRequest request) {
+        return previews.preview(request);
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize(CAN_READ)
+    public MigrationDetail get(@PathVariable Long id) {
+        return migrations.get(id);
+    }
+
+    @PostMapping
+    @PreAuthorize(CAN_RUN_AND_USE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public MigrationDetail create(@Valid @RequestBody MigrationRequest request) {
+        return migrations.create(request);
+    }
+
+    @PostMapping("/{id}/start")
+    @PreAuthorize(CAN_RUN_AND_USE)
+    public MigrationDetail start(@PathVariable Long id) {
+        return migrations.start(id);
+    }
+
+    @PostMapping("/{id}/stop")
+    @PreAuthorize(CAN_RUN)
+    public MigrationDetail stop(@PathVariable Long id) {
+        return migrations.stop(id);
+    }
+
+    @PostMapping("/{id}/restart")
+    @PreAuthorize(CAN_RUN_AND_USE)
+    public MigrationDetail restart(@PathVariable Long id) {
+        return migrations.restart(id);
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize(CAN_RUN)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        migrations.delete(id);
+    }
+
+    @GetMapping("/{id}/logs")
+    @PreAuthorize(CAN_READ)
+    public List<LogDto> logs(@PathVariable Long id, @RequestParam(required = false) Long afterId) {
+        return migrations.logs(id, afterId);
+    }
+}

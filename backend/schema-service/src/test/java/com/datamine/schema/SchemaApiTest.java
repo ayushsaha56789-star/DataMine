@@ -42,7 +42,7 @@ class SchemaApiTest {
 
     @DynamicPropertySource
     static void connectionService(DynamicPropertyRegistry registry) {
-        registry.add("datamine.schema.connection-service-url", CONNECTIONS::url);
+        registry.add("datamine.connections.service-url", CONNECTIONS::url);
     }
 
     @LocalServerPort
@@ -193,6 +193,27 @@ class SchemaApiTest {
         assertThat(down.detail()).startsWith("Could not work with Down PG:");
         assertThat(CONNECTIONS.lastInternalKey).isEqualTo(ApiClient.INTERNAL_KEY);
         assertThat(CONNECTIONS.lastAuthorization).isEqualTo("Bearer " + admin);
+    }
+
+    @Test
+    void theMigrationServiceReadsRulesWithTheInternalKeyOnly() {
+        Response created = api.call(
+                HttpMethod.POST, "/api/schema/mapping-rules", rule("DB2", "GRAPHIC", null, "NCHAR({length})"), admin);
+        long id = created.body().get("id").asLong();
+        assertThat(api.call(HttpMethod.GET, "/internal/mapping-rules", null, null)
+                        .status())
+                .isEqualTo(403);
+        Response rules = api.call(
+                HttpMethod.GET,
+                "/internal/mapping-rules",
+                null,
+                null,
+                Map.of("X-Internal-Key", ApiClient.INTERNAL_KEY));
+        assertThat(rules.status()).isEqualTo(200);
+        assertThat(rules.body().toString())
+                .contains("\"sourceTypeName\":\"GRAPHIC\"")
+                .contains("NCHAR({length})");
+        api.call(HttpMethod.DELETE, "/api/schema/mapping-rules/" + id, null, admin);
     }
 
     @Test

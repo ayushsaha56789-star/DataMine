@@ -156,7 +156,8 @@ public final class TableModelBuilder {
             }
             if (usable) {
                 pkColumns = List.copyOf(mappedPk);
-                pkName = names.objectName(source.primaryKey().name(), "PK_" + tableName);
+                pkName = names.objectName(
+                        renamed(source.primaryKey().name(), source.name(), tableName), "PK_" + tableName);
                 List<String> finalPk = pkColumns;
                 columns.replaceAll(c -> finalPk.contains(c.name()) && c.nullable()
                         ? new TargetColumn(
@@ -224,7 +225,10 @@ public final class TableModelBuilder {
                 }
                 if (!seen.add(cols)) continue; // same columns as the primary key or another index
                 indexes.add(new TargetIndex(
-                        names.objectName(index.name(), "IX_" + tableName), index.unique(), cols, index.descending()));
+                        names.objectName(renamed(index.name(), source.name(), tableName), "IX_" + tableName),
+                        index.unique(),
+                        cols,
+                        index.descending()));
             }
         }
 
@@ -247,7 +251,7 @@ public final class TableModelBuilder {
                 String refTable = refTableResolver == null ? null : refTableResolver.apply(fk.refTable());
                 if (refTable == null) refTable = names.table(fk.refTable());
                 foreignKeys.add(new TargetForeignKey(
-                        names.objectName(fk.name(), "FK_" + tableName),
+                        names.objectName(renamed(fk.name(), source.name(), tableName), "FK_" + tableName),
                         cols,
                         targetSchema,
                         refTable,
@@ -275,6 +279,18 @@ public final class TableModelBuilder {
 
     private static String key(String name) {
         return name.toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * When a table is copied under another name, constraint and index names that contain the old table name follow
+     * the new one ({@code messy_pkey} → {@code messy_strict_pkey}). Such names are unique per schema on most
+     * engines, so keeping the old ones would clash with the original table's.
+     */
+    static String renamed(String objectName, String sourceTable, String targetTable) {
+        if (objectName == null || sourceTable.equalsIgnoreCase(targetTable)) return objectName;
+        int at = objectName.toUpperCase(Locale.ROOT).indexOf(sourceTable.toUpperCase(Locale.ROOT));
+        if (at < 0) return objectName;
+        return objectName.substring(0, at) + targetTable + objectName.substring(at + sourceTable.length());
     }
 
     private static String join(String a, String b) {

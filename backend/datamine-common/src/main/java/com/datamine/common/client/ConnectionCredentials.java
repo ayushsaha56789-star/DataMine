@@ -1,18 +1,17 @@
-package com.datamine.schema.client;
-
-import com.datamine.dialect.ConnectionSpec;
-import com.datamine.dialect.DatabaseType;
+package com.datamine.common.client;
 
 import java.util.Map;
 
 /**
  * A connection's credentials as connection-service hands them out ({@code GET /internal/connections/{id}}). Kept
- * in memory for one request only; {@link #toString()} hides the password.
+ * in memory only, never stored by the receiving service; {@link #toString()} hides the password.
+ *
+ * @param type ORACLE, SQLSERVER, POSTGRESQL or DB2
  */
-public record RemoteConnection(
+public record ConnectionCredentials(
         String id,
         String name,
-        DatabaseType type,
+        String type,
         String host,
         int port,
         String database,
@@ -25,13 +24,8 @@ public record RemoteConnection(
         Map<String, String> properties,
         String jdbcUrl) {
 
-    public ConnectionSpec spec() {
-        return new ConnectionSpec(
-                type, host, port, database, username, password, ssl, oracleConnectMode, jdbcUrlOverride, properties);
-    }
-
     @Override
     public String toString() {
-        return "RemoteConnection[" + id + " " + name + " " + type + "]";
+        return "ConnectionCredentials[" + id + " " + name + " " + type + "]";
     }
 }

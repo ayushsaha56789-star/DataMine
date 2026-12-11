@@ -1,0 +1,404 @@
+package com.datamine.migration.service;
+
+import com.datamine.common.audit.AuditLogger;
+import com.datamine.common.client.ConnectionCredentials;
+import com.datamine.common.client.ConnectionDirectory;
+import com.datamine.common.security.CurrentUser;
+import com.datamine.common.web.ApiException;
+import com.datamine.common.web.PageResponse;
+import com.datamine.dialect.DatabaseType;
+import com.datamine.dialect.jdbc.ConnectionTester;
+import com.datamine.dialect.sync.KeyStatement;
+import com.datamine.migration.batch.MigrationJobFactory;
+import com.datamine.migration.batch.RunContext;
+import com.datamine.migration.batch.TaskSnapshot;
+import com.datamine.migration.domain.Migration;
+import com.datamine.migration.domain.MigrationStatus;
+import com.datamine.migration.domain.TableTask;
+import com.datamine.migration.dto.MigrationDtos.DayRows;
+import com.datamine.migration.dto.MigrationDtos.LogDto;
+import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
+import com.datamine.migration.dto.MigrationDtos.MigrationRequest;
+import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
+import com.datamine.migration.dto.MigrationDtos.StatsDto;
+import com.datamine.migration.repository.MigrationLogRepository;
+import com.datamine.migration.repository.MigrationRepository;
+
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.launch.JobExecutionNotRunningException;
+import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.launch.NoSuchJobExecutionException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Migrations: define, start (fresh run), restart (resume), stop, delete, list, statistics and logs. Starting and
+ * restarting fetch the connection credentials for the signed-in user and launch the job in the background.
+ */
+@Service
+public class MigrationService {
+
+    private final MigrationRepository migrations;
+    private final MigrationLogRepository logs;
+    private final MigrationDefinitions definitions;
+    private final MigrationViews views;
+    private final MigrationJobFactory jobs;
+    private final JobOperator jobOperator;
+    private final ConnectionDirectory directory;
+    private final RuleClient ruleClient;
+    private final SpecJson json;
+    private final JdbcSessions sessions;
+    private final MigrationLogger logger;
+    private final AuditLogger audit;
+    private final TransactionTemplate tx;
+    private final TransactionTemplate readOnly;
+    private final Clock clock;
+
+    public MigrationService(
+            MigrationRepository migrations,
+            MigrationLogRepository logs,
+            MigrationDefinitions definitions,
+            MigrationViews views,
+            MigrationJobFactory jobs,
+            JobOperator jobOperator,
+            ConnectionDirectory directory,
+            RuleClient ruleClient,
+            SpecJson json,
+            JdbcSessions sessions,
+            MigrationLogger logger,
+            AuditLogger audit,
+            PlatformTransactionManager transactionManager,
+            Clock clock) {
+        this.migrations = migrations;
+        this.logs = logs;
+        this.definitions = definitions;
+        this.views = views;
+        this.jobs = jobs;
+        this.jobOperator = jobOperator;
+        this.directory = directory;
+        this.ruleClient = ruleClient;
+        this.json = json;
+        this.sessions = sessions;
+        this.logger = logger;
+        this.audit = audit;
+        this.tx = new TransactionTemplate(transactionManager);
+        this.readOnly = new TransactionTemplate(transactionManager);
+        this.readOnly.setReadOnly(true);
+        this.clock = clock;
+    }
+
+    // ------------------------------------------------------------------ define
+
+    public MigrationDetail create(MigrationRequest request) {
+        ConnectionCredentials source =
+                directory.get(request.sourceConnectionId().trim());
+        ConnectionCredentials target =
+                directory.get(request.targetConnectionId().trim());
+        Migration migration = definitions.define(request, source, target, CurrentUser.username(), clock.instant());
+        Long id = tx.execute(s -> migrations.saveAndFlush(migration).getId());
+        audit.success(
+                "MIGRATION_CREATE",
+                migration.getName(),
+                migration.getTables().size() + " tables, " + source.name() + "." + migration.getSourceSchema() + " → "
+                        + target.name() + "." + migration.getTargetSchema());
+        logger.info(
+                id,
+                null,
+                "Created by " + CurrentUser.username() + " with "
+                        + migration.getTables().size() + " tables");
+        if (Boolean.TRUE.equals(request.startNow())) return launch(id, false, source, target);
+        return get(id);
+    }
+
+    // ------------------------------------------------------------------ run control
+
+    public MigrationDetail start(Long id) {
+        Migration m = read(id);
+        if (!MigrationStatus.STARTABLE.contains(m.getStatus())) {
+            throw ApiException.conflict(
+                    "The migration is " + m.getStatus() + "; it can be started when it is not" + " queued or running");
+        }
+        return launch(id, false, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()));
+    }
+
+    public MigrationDetail restart(Long id) {
+        Migration m = read(id);
+        if (!MigrationStatus.RESUMABLE.contains(m.getStatus()) || m.getRun() < 1) {
+            throw ApiException.conflict("Only a failed or stopped run can be resumed (this one is " + m.getStatus()
+                    + "); use start for a fresh run");
+        }
+        return launch(id, true, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()));
+    }
+
+    private MigrationDetail launch(
+            Long id, boolean resume, ConnectionCredentials source, ConnectionCredentials target) {
+        RuleClient.Rules rules = ruleClient.fetch();
+        String user = CurrentUser.username();
+        RunContext ctx = tx.execute(s -> {
+            Migration m = find(id);
+            boolean allowed = resume
+                    ? MigrationStatus.RESUMABLE.contains(m.getStatus())
+                    : MigrationStatus.STARTABLE.contains(m.getStatus());
+            if (!allowed) throw ApiException.conflict("The migration is " + m.getStatus() + " now");
+            if (resume) m.beginResume(user);
+            else m.beginRun(user);
+            migrations.saveAndFlush(m);
+            return context(m, source, target, rules);
+        });
+        try {
+            Job job = jobs.build(ctx);
+            JobExecution execution = jobOperator.start(job, MigrationJobFactory.parameters(id, ctx.run()));
+            migrations.setJobExecution(id, execution.getId());
+        } catch (Exception e) {
+            String message = e instanceof JobInstanceAlreadyCompleteException
+                    ? "This run already finished; use start for a fresh run"
+                    : "The job could not be started: " + ConnectionTester.describe(e);
+            tx.executeWithoutResult(s -> find(id).fail(message, clock.instant()));
+            logger.error(id, null, message);
+            throw new ApiException(HttpStatus.CONFLICT, message);
+        }
+        audit.success(
+                resume ? "MIGRATION_RESTART" : "MIGRATION_START",
+                ctx.name(),
+                "run " + ctx.run() + ", attempt " + ctx.attempt());
+        return get(id);
+    }
+
+    public MigrationDetail stop(Long id) {
+        Migration m = read(id);
+        if (m.getStatus() != MigrationStatus.QUEUED && m.getStatus() != MigrationStatus.RUNNING) {
+            throw ApiException.conflict(
+                    "Only a queued or running migration can be stopped (this one is " + m.getStatus() + ")");
+        }
+        migrations.transition(id, List.of(MigrationStatus.QUEUED, MigrationStatus.RUNNING), MigrationStatus.STOPPING);
+        Long execution = m.getJobExecutionId();
+        boolean signalled = false;
+        if (execution != null) {
+            try {
+                signalled = jobOperator.stop(execution);
+            } catch (JobExecutionNotRunningException | NoSuchJobExecutionException e) {
+                signalled = false;
+            }
+        }
+        if (!signalled && execution == null) migrations.finish(id, MigrationStatus.STOPPED, clock.instant(), null);
+        logger.warn(
+                id,
+                null,
+                "Stop requested by " + CurrentUser.username() + ": running tables stop after their current chunk");
+        audit.success("MIGRATION_STOP", m.getName(), "run " + m.getRun());
+        return get(id);
+    }
+
+    public void delete(Long id) {
+        Migration current = read(id);
+        if (current.getStatus().isActive()) {
+            throw ApiException.conflict("Stop the migration before deleting it (it is " + current.getStatus() + ")");
+        }
+        restorePendingKeys(current);
+        String name = tx.execute(s -> {
+            Migration m = find(id);
+            if (m.getStatus().isActive()) throw ApiException.conflict("The migration is " + m.getStatus() + " now");
+            logs.deleteByMigration(id);
+            migrations.delete(m);
+            return m.getName();
+        });
+        audit.success("MIGRATION_DELETE", name, null);
+    }
+
+    /**
+     * A run that did not finish may have left foreign keys of existing target tables removed. Before the migration
+     * (and with it the record of those keys) is deleted, they are added back; if that fails, nothing is deleted.
+     */
+    private void restorePendingKeys(Migration m) {
+        List<KeyStatement> pending = json.keys(m.getPendingKeysJson());
+        if (pending.isEmpty()) return;
+        ConnectionCredentials target = credentials(m.getTargetConnectionId());
+        List<String> failed = new ArrayList<>();
+        try (Connection c = sessions.openForRequest(target)) {
+            for (KeyStatement key : pending) {
+                try (Statement st = c.createStatement()) {
+                    st.execute(key.sql());
+                    logger.info(m.getId(), key.table(), "Foreign key restored before deleting: " + key.sql());
+                } catch (SQLException e) {
+                    failed.add(key.sql() + " (" + ConnectionTester.describe(e) + ")");
+                }
+            }
+        } catch (SQLException e) {
+            throw JdbcSessions.unreachable(target, e);
+        }
+        if (!failed.isEmpty()) {
+            migrations.setPendingKeys(
+                    m.getId(),
+                    json.write(pending.stream()
+                            .filter(k -> failed.stream().anyMatch(f -> f.startsWith(k.sql())))
+                            .toList()));
+            throw ApiException.conflict("This migration removed foreign keys that could not be added back, so it was"
+                    + " not deleted. Fix the data or add them yourself: " + String.join("; ", failed));
+        }
+        migrations.setPendingKeys(m.getId(), null);
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    public MigrationDetail get(Long id) {
+        return readOnly.execute(s -> views.detail(find(id)));
+    }
+
+    public PageResponse<MigrationSummary> list(String status, String search, Integer page, Integer size) {
+        MigrationStatus wanted = parseStatus(status);
+        String q =
+                search == null || search.isBlank() ? null : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
+        Specification<Migration> spec = (root, query, cb) -> {
+            List<Predicate> where = new ArrayList<>();
+            if (wanted != null) where.add(cb.equal(root.get("status"), wanted));
+            if (q != null) {
+                where.add(cb.or(
+                        cb.like(cb.lower(root.get("name")), q),
+                        cb.like(cb.lower(root.get("sourceConnectionName")), q),
+                        cb.like(cb.lower(root.get("targetConnectionName")), q),
+                        cb.like(cb.lower(root.get("sourceSchema")), q),
+                        cb.like(cb.lower(root.get("targetSchema")), q)));
+            }
+            return cb.and(where.toArray(Predicate[]::new));
+        };
+        Sort newest = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
+        return readOnly.execute(s ->
+                PageResponse.of(migrations.findAll(spec, PageResponse.request(page, size, newest)), views::summary));
+    }
+
+    public StatsDto stats() {
+        return readOnly.execute(s -> {
+            List<Migration> all = migrations.findAll();
+            long running = all.stream().filter(m -> m.getStatus().isActive()).count();
+            long completed = all.stream()
+                    .filter(m -> m.getStatus() == MigrationStatus.COMPLETED
+                            || m.getStatus() == MigrationStatus.COMPLETED_WITH_WARNINGS)
+                    .count();
+            long failed = all.stream()
+                    .filter(m -> m.getStatus() == MigrationStatus.FAILED)
+                    .count();
+            long stopped = all.stream()
+                    .filter(m -> m.getStatus() == MigrationStatus.STOPPED)
+                    .count();
+            long rows = all.stream()
+                    .flatMap(m -> m.getTables().stream())
+                    .mapToLong(TableTask::getRowsWritten)
+                    .sum();
+            long finished = completed + failed + stopped;
+            double successRate = finished == 0 ? 0 : Math.round(completed * 1000.0 / finished) / 10.0;
+
+            LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
+            Map<LocalDate, long[]> days = new LinkedHashMap<>();
+            for (int i = 13; i >= 0; i--) days.put(today.minusDays(i), new long[2]);
+            for (Migration m : all) {
+                if (m.getEndedAt() == null) continue;
+                long[] day = days.get(LocalDate.ofInstant(m.getEndedAt(), ZoneOffset.UTC));
+                if (day == null) continue;
+                day[0] += m.getTables().stream()
+                        .mapToLong(TableTask::getRowsWritten)
+                        .sum();
+                day[1]++;
+            }
+            List<DayRows> perDay = days.entrySet().stream()
+                    .map(e -> new DayRows(e.getKey(), e.getValue()[0], e.getValue()[1]))
+                    .toList();
+            Map<DatabaseType, Long> byTarget = new EnumMap<>(DatabaseType.class);
+            all.forEach(m -> byTarget.merge(m.getTargetType(), 1L, Long::sum));
+            List<MigrationSummary> recent = all.stream()
+                    .sorted(Comparator.comparing(Migration::getCreatedAt).reversed())
+                    .limit(5)
+                    .map(views::summary)
+                    .toList();
+            return new StatsDto(
+                    all.size(), running, completed, failed, stopped, rows, successRate, perDay, byTarget, recent);
+        });
+    }
+
+    public List<LogDto> logs(Long id, Long afterId) {
+        read(id);
+        return logs.findTop500ByMigrationIdAndIdGreaterThanOrderByIdAsc(id, afterId == null ? 0L : afterId).stream()
+                .map(l -> new LogDto(l.getId(), l.getTimestamp(), l.getLevel(), l.getTable(), l.getMessage()))
+                .toList();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private ConnectionCredentials credentials(String connectionId) {
+        try {
+            return directory.get(connectionId);
+        } catch (ApiException e) {
+            if (e.status() == HttpStatus.NOT_FOUND) {
+                throw ApiException.conflict("Connection " + connectionId + " used by this migration no longer exists;"
+                        + " create a new migration");
+            }
+            throw e;
+        }
+    }
+
+    private RunContext context(
+            Migration m, ConnectionCredentials source, ConnectionCredentials target, RuleClient.Rules rules) {
+        List<TaskSnapshot> tables = m.getTables().stream()
+                .map(t -> new TaskSnapshot(
+                        t.getId(),
+                        t.getSourceTable(),
+                        t.getTargetTable(),
+                        t.getWhereClause(),
+                        t.getRowLimit(),
+                        json.columns(t.getColumnsJson()),
+                        json.computed(t.getComputedJson()),
+                        t.isLargeColumns()))
+                .toList();
+        return new RunContext(
+                m.getId(),
+                m.getName(),
+                m.getRun(),
+                m.getAttempt(),
+                m.getStartedBy(),
+                source,
+                target,
+                m.getSourceSchema(),
+                m.getTargetSchema(),
+                m.getOptions(),
+                rules.rules(),
+                rules.available(),
+                tables);
+    }
+
+    private Migration read(Long id) {
+        return readOnly.execute(s -> find(id));
+    }
+
+    private Migration find(Long id) {
+        return migrations.findById(id).orElseThrow(() -> ApiException.notFound("Migration", id));
+    }
+
+    private static MigrationStatus parseStatus(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return MigrationStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("Unknown status '" + value.trim() + "'");
+        }
+    }
+}

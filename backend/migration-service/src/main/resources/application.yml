@@ -1,0 +1,44 @@
+server:
+  port: ${MIGRATION_PORT:8084}
+
+spring:
+  application:
+    name: migration-service
+  config:
+    import: classpath:datamine-common.yml
+  # Default: a file database under ./.runtime/data, nothing to install. Use the "postgres" profile for a shared setup.
+  datasource:
+    url: jdbc:h2:file:${DATAMINE_DATA_DIR:./.runtime/data}/migrations;DB_CLOSE_ON_EXIT=FALSE;LOCK_TIMEOUT=10000
+    username: sa
+    password: ""
+    hikari:
+      # parallel table copies each hold a connection while a chunk commits
+      maximum-pool-size: ${DATAMINE_MIGRATION_DB_POOL:40}
+  jpa:
+    hibernate:
+      ddl-auto: update
+  batch:
+    job:
+      # jobs are built per migration and launched on request, never at startup
+      enabled: false
+    jdbc:
+      # the service creates Spring Batch's tables itself when they are missing (see BatchSchema)
+      initialize-schema: never
+
+datamine:
+  migration:
+    # Empty: schema-service (custom type rules) is found through Eureka.
+    schema-service-url: ${DATAMINE_SCHEMA_SERVICE_URL:}
+    connect-timeout: ${DATAMINE_MIGRATION_CONNECT_TIMEOUT:15s}
+    query-timeout: ${DATAMINE_MIGRATION_QUERY_TIMEOUT:30m}
+    max-concurrent-jobs: ${DATAMINE_MIGRATION_MAX_JOBS:4}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: ${DATAMINE_MIGRATION_DB_URL:jdbc:postgresql://localhost:5432/datamine_migrations}
+    username: ${DATAMINE_DB_USER:datamine}
+    password: ${DATAMINE_DB_PASSWORD:datamine}

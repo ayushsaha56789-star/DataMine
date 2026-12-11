@@ -9,6 +9,9 @@ datamine:
     jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
     internal-key: ${DATAMINE_INTERNAL_KEY:dev-only-internal-key-change-me}
     issuer: datamine
+  connections:
+    # Empty: connection-service is found through Eureka. Set a URL to call a fixed address instead.
+    service-url: ${DATAMINE_CONNECTION_SERVICE_URL:}
 
 eureka:
   client:

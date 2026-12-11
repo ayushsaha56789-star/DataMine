@@ -16,7 +16,7 @@ import org.springframework.http.HttpMethod;
             "eureka.client.enabled=false",
             "spring.datasource.url=jdbc:h2:mem:schema-down-test;DB_CLOSE_DELAY=-1",
             "datamine.audit.enabled=false",
-            "datamine.schema.connection-service-url=http://127.0.0.1:1"
+            "datamine.connections.service-url=http://127.0.0.1:1"
         })
 class ConnectionServiceDownTest {
 

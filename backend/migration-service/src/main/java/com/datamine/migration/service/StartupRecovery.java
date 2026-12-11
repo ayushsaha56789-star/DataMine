@@ -1,0 +1,80 @@
+package com.datamine.migration.service;
+
+import com.datamine.migration.domain.Migration;
+import com.datamine.migration.domain.MigrationStatus;
+import com.datamine.migration.domain.TableStatus;
+import com.datamine.migration.repository.MigrationRepository;
+import com.datamine.migration.repository.TableTaskRepository;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.batch.core.job.JobExecution;
+import org.springframework.batch.core.launch.JobOperator;
+import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+import java.time.Clock;
+import java.time.Instant;
+
+/**
+ * After the service was stopped (or crashed) while migrations were running, their jobs can no longer finish.
+ * They are marked failed (or stopped, when a stop was requested) so they can be resumed with restart.
+ */
+@Component
+public class StartupRecovery implements ApplicationRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(StartupRecovery.class);
+    static final String MESSAGE =
+            "The migration service stopped while this migration was running. Use restart to continue where it stopped.";
+
+    private final MigrationRepository migrations;
+    private final TableTaskRepository tables;
+    private final JobRepository jobRepository;
+    private final JobOperator jobOperator;
+    private final MigrationLogger logger;
+    private final Clock clock;
+
+    public StartupRecovery(
+            MigrationRepository migrations,
+            TableTaskRepository tables,
+            JobRepository jobRepository,
+            JobOperator jobOperator,
+            MigrationLogger logger,
+            Clock clock) {
+        this.migrations = migrations;
+        this.tables = tables;
+        this.jobRepository = jobRepository;
+        this.jobOperator = jobOperator;
+        this.logger = logger;
+        this.clock = clock;
+    }
+
+    @Override
+    public void run(ApplicationArguments args) {
+        for (Migration m : migrations.findByStatusIn(MigrationStatus.ACTIVE)) {
+            if (m.getJobExecutionId() != null) {
+                try {
+                    JobExecution execution = jobRepository.getJobExecution(m.getJobExecutionId());
+                    if (execution != null && execution.isRunning()) jobOperator.recover(execution);
+                } catch (RuntimeException e) {
+                    log.warn("Could not mark job execution {} as failed: {}", m.getJobExecutionId(), e.toString());
+                }
+            }
+            boolean stopRequested = m.getStatus() == MigrationStatus.STOPPING;
+            Instant now = clock.instant();
+            tables.finishRunning(
+                    m.getId(),
+                    stopRequested ? TableStatus.STOPPED : TableStatus.FAILED,
+                    now,
+                    stopRequested ? null : MESSAGE);
+            migrations.finish(
+                    m.getId(),
+                    stopRequested ? MigrationStatus.STOPPED : MigrationStatus.FAILED,
+                    now,
+                    stopRequested ? null : MESSAGE);
+            logger.warn(m.getId(), null, stopRequested ? "Stopped while the service was down" : MESSAGE);
+        }
+    }
+}

@@ -3,6 +3,7 @@ package com.datamine.common.config;
 import com.datamine.common.audit.AuditLogger;
 import com.datamine.common.audit.AuditRecorder;
 import com.datamine.common.audit.RemoteAuditRecorder;
+import com.datamine.common.client.ConnectionDirectory;
 import com.datamine.common.client.ServiceClients;
 
 import org.slf4j.LoggerFactory;
@@ -15,7 +16,7 @@ import org.springframework.cloud.client.loadbalancer.DeferringLoadBalancerInterc
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.client.RestClient;
 
-/** Service-to-service clients (Eureka + token relay + internal key) and the audit trail client. */
+/** Service-to-service clients (Eureka + token relay + internal key), connection credentials and the audit client. */
 @AutoConfiguration
 @EnableConfigurationProperties(DatamineProperties.class)
 public class DatamineClientAutoConfiguration {
@@ -40,6 +41,13 @@ public class DatamineClientAutoConfiguration {
             return entry -> LoggerFactory.getLogger("audit").info("{}", entry);
         }
         return new RemoteAuditRecorder(clients.forService(properties.getAudit().getServiceId()));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ConnectionDirectory connectionDirectory(ServiceClients clients, DatamineProperties properties) {
+        DatamineProperties.Connections c = properties.getConnections();
+        return new ConnectionDirectory(clients, c.getServiceId(), c.getServiceUrl());
     }
 
     @Bean

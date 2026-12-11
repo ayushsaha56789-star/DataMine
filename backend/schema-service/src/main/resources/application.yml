@@ -16,9 +16,11 @@ spring:
       ddl-auto: update
 
 datamine:
+  security:
+    public-paths:
+      # The migration service reads the custom type rules here; the internal key filter still checks X-Internal-Key.
+      - /internal/mapping-rules
   schema:
-    # Empty: connection-service is found through Eureka. Set a URL to call a fixed address instead.
-    connection-service-url: ${DATAMINE_CONNECTION_SERVICE_URL:}
     connect-timeout: ${DATAMINE_SCHEMA_CONNECT_TIMEOUT:10s}
     statement-timeout: ${DATAMINE_SCHEMA_STATEMENT_TIMEOUT:5m}
 

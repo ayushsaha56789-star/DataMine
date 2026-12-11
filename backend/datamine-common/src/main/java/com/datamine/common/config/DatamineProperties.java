@@ -18,6 +18,7 @@ public class DatamineProperties {
 
     private final Security security = new Security();
     private final Audit audit = new Audit();
+    private final Connections connections = new Connections();
 
     public Security getSecurity() {
         return security;
@@ -25,6 +26,10 @@ public class DatamineProperties {
 
     public Audit getAudit() {
         return audit;
+    }
+
+    public Connections getConnections() {
+        return connections;
     }
 
     public static class Security {
@@ -94,6 +99,31 @@ public class DatamineProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /** Where services fetch connection credentials (connection-service's internal endpoint). */
+    public static class Connections {
+        /** Eureka name of connection-service. */
+        private String serviceId = "connection-service";
+
+        /** Fixed address instead of Eureka, e.g. {@code http://localhost:8082}; empty = use Eureka. */
+        private String serviceUrl;
+
+        public String getServiceId() {
+            return serviceId;
+        }
+
+        public void setServiceId(String serviceId) {
+            this.serviceId = serviceId;
+        }
+
+        public String getServiceUrl() {
+            return serviceUrl;
+        }
+
+        public void setServiceUrl(String serviceUrl) {
+            this.serviceUrl = serviceUrl;
         }
     }
 }

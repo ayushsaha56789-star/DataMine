@@ -1,0 +1,144 @@
+package com.datamine.migration.batch;
+
+import com.datamine.common.audit.AuditLogger;
+import com.datamine.dialect.transform.TransformException;
+import com.datamine.migration.config.MigrationProperties;
+import com.datamine.migration.repository.MigrationRepository;
+import com.datamine.migration.repository.TableTaskRepository;
+import com.datamine.migration.service.JdbcSessions;
+import com.datamine.migration.service.MigrationLogger;
+import com.datamine.migration.service.SpecJson;
+
+import org.springframework.batch.core.job.Job;
+import org.springframework.batch.core.job.builder.FlowBuilder;
+import org.springframework.batch.core.job.builder.JobBuilder;
+import org.springframework.batch.core.job.flow.Flow;
+import org.springframework.batch.core.job.flow.support.SimpleFlow;
+import org.springframework.batch.core.job.parameters.JobParameters;
+import org.springframework.batch.core.job.parameters.JobParametersBuilder;
+import org.springframework.batch.core.repository.JobRepository;
+import org.springframework.batch.core.step.Step;
+import org.springframework.batch.core.step.builder.ChunkOrientedStepBuilder;
+import org.springframework.batch.core.step.builder.StepBuilder;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import java.time.Clock;
+import java.util.List;
+
+/**
+ * Builds the Spring Batch job of one migration run:
+ *
+ * <pre>
+ *   prepare ──▶ [ table 1 | table 2 | ... ]  (parallel, at most "parallelism" at a time) ──▶ finalize
+ * </pre>
+ *
+ * Each table is a chunk-oriented step (reader → transform processor → writer). The job is identified by
+ * (migrationId, run): launching it again with the same parameters resumes a failed or stopped run, where Spring
+ * Batch skips the finished steps and the unfinished ones continue from their saved position.
+ */
+@Component
+public class MigrationJobFactory {
+
+    public static final String JOB_NAME = "migration";
+    private static final int LARGE_COLUMN_CHUNK = 100;
+
+    private final JobRepository jobRepository;
+    private final PlatformTransactionManager transactionManager;
+    private final JdbcSessions sessions;
+    private final MigrationRepository migrations;
+    private final TableTaskRepository tables;
+    private final MigrationLogger logger;
+    private final SpecJson json;
+    private final AuditLogger audit;
+    private final MigrationProperties properties;
+    private final Clock clock;
+
+    public MigrationJobFactory(
+            JobRepository jobRepository,
+            PlatformTransactionManager transactionManager,
+            JdbcSessions sessions,
+            MigrationRepository migrations,
+            TableTaskRepository tables,
+            MigrationLogger logger,
+            SpecJson json,
+            AuditLogger audit,
+            MigrationProperties properties,
+            Clock clock) {
+        this.jobRepository = jobRepository;
+        this.transactionManager = transactionManager;
+        this.sessions = sessions;
+        this.migrations = migrations;
+        this.tables = tables;
+        this.logger = logger;
+        this.json = json;
+        this.audit = audit;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    public static JobParameters parameters(long migrationId, int run) {
+        return new JobParametersBuilder()
+                .addLong("migrationId", migrationId)
+                .addLong("run", (long) run)
+                .toJobParameters();
+    }
+
+    public Job build(RunContext ctx) {
+        Step prepare = new StepBuilder("prepare", jobRepository)
+                .tasklet(
+                        new PrepareTasklet(ctx, sessions, tables, migrations, json, logger, properties),
+                        transactionManager)
+                .build();
+        Step finish = new StepBuilder("finalize", jobRepository)
+                .tasklet(
+                        new FinalizeTasklet(ctx, sessions, tables, migrations, json, logger, properties),
+                        transactionManager)
+                .build();
+
+        List<Flow> tableFlows = ctx.tables().stream()
+                .map(task -> (Flow) new FlowBuilder<SimpleFlow>("table-flow-" + task.id())
+                        .start(tableStep(ctx, task))
+                        .build())
+                .toList();
+        SimpleAsyncTaskExecutor parallel = new SimpleAsyncTaskExecutor("migration-" + ctx.migrationId() + "-table-");
+        parallel.setConcurrencyLimit(Math.max(1, ctx.options().getParallelism()));
+        Flow copy = new FlowBuilder<SimpleFlow>("tables")
+                .split(parallel)
+                .add(tableFlows.toArray(Flow[]::new))
+                .build();
+
+        Flow main = new FlowBuilder<SimpleFlow>("main")
+                .start(prepare)
+                .next(copy)
+                .next(finish)
+                .build();
+        return new JobBuilder(JOB_NAME, jobRepository)
+                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, clock))
+                .start(main)
+                .end()
+                .build();
+    }
+
+    private Step tableStep(RunContext ctx, TaskSnapshot task) {
+        int chunk = ctx.options().getChunkSize();
+        if (task.largeColumns()) chunk = Math.min(chunk, LARGE_COLUMN_CHUNK);
+        TableCopy copy = new TableCopy(ctx, task, sessions, tables, logger, properties, clock);
+        ChunkOrientedStepBuilder<Object[], Object[]> step = new StepBuilder("table-" + task.id(), jobRepository)
+                .<Object[], Object[]>chunk(chunk)
+                .reader(copy.reader())
+                .processor(copy.processor())
+                .writer(copy.writer())
+                .transactionManager(transactionManager)
+                .listener(copy);
+        long maxErrors = ctx.options().getMaxErrorRows();
+        if (maxErrors > 0) {
+            step.faultTolerant()
+                    .skip(TransformException.class, RowWriteException.class)
+                    .skipLimit(maxErrors)
+                    .skipListener(copy.skipListener());
+        }
+        return step.build();
+    }
+}

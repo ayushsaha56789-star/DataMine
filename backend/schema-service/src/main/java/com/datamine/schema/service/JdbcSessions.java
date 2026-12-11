@@ -1,8 +1,8 @@
 package com.datamine.schema.service;
 
+import com.datamine.common.client.ConnectionCredentials;
 import com.datamine.common.web.ApiException;
 import com.datamine.dialect.jdbc.ConnectionTester;
-import com.datamine.schema.client.RemoteConnection;
 import com.datamine.schema.config.SchemaProperties;
 
 import jakarta.annotation.PreDestroy;
@@ -38,10 +38,10 @@ public class JdbcSessions {
     /**
      * @param readOnly true for reading metadata (a hint to the driver), false for applying DDL
      */
-    public Connection open(RemoteConnection rc, boolean readOnly) {
+    public Connection open(ConnectionCredentials rc, boolean readOnly) {
         Connection c;
         try {
-            c = ConnectionTester.open(rc.spec(), properties.connectTimeoutSeconds());
+            c = ConnectionTester.open(Credentials.spec(rc), properties.connectTimeoutSeconds());
         } catch (SQLException e) {
             throw unreachable(rc, e);
         } catch (IllegalArgumentException e) {
@@ -61,7 +61,7 @@ public class JdbcSessions {
         return c;
     }
 
-    public static ApiException unreachable(RemoteConnection rc, SQLException e) {
+    public static ApiException unreachable(ConnectionCredentials rc, SQLException e) {
         return new ApiException(
                 HttpStatus.BAD_GATEWAY, "Could not work with " + rc.name() + ": " + ConnectionTester.describe(e));
     }

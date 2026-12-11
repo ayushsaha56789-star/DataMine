@@ -9,8 +9,8 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 2 | Platform: discovery server, API gateway, shared security, auth & admin service | ✅ Done |
 | 3 | Connection service: encrypted profiles, test, metadata explorer | ✅ Done |
 | 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ✅ Done |
-| 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ⏭ Next |
-| 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ⏸ Foundation built, paused for plan review |
+| 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ✅ Done |
+| 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ⏭ Next (foundation built) |
 | 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏳ Planned |
 | 8 | Hardening backlog (documented, not built yet) | ⏳ Planned |
 
@@ -142,9 +142,37 @@ Framework-free Java used by the connection, schema and migration services.
     stopped, planning answers 503 with a clear reason.
 
 ## Phase 5 — Migration service (:8084, Spring Batch)
-* Job per migration: prepare (create tables, truncate, count) → parallel table copy (reader → **transform processor** → writer, chunked, skip limits) → finalize (foreign keys, identity reset, row-count validation).
-* Live progress, logs, stop / restart (resume) / re-run, stats, transform catalogue and before/after preview.
-* **Verify:** real migration with transforms between two PostgreSQL databases; stop/restart.
+* One Spring Batch job per run, identified by (migration, run): **prepare** → **table copies in parallel** (a split
+  flow, at most `parallelism` at a time) → **finalize**. Each table is a chunk-oriented step: reader (rows in
+  primary-key order) → **transform processor** (the engine's 23 transforms, renames, drops, retypes, computed
+  columns) → writer (JDBC batches, one commit per chunk). Jobs launch in the background (`@BatchTaskExecutor`,
+  at most 4 migrations at a time, others QUEUED).
+* Prepare: checks tables, creates missing ones (column settings and schema sync's custom type rules applied),
+  removes foreign keys on or pointing to existing target tables (recorded first, restored at the end, kept across
+  failed runs and restored before a delete), empties targets (TRUNCATE, else DELETE, in passes), counts rows.
+* Finalize: indexes and foreign keys of created tables, removed keys restored, identity moved past the copied ids,
+  row-count check (MATCH/MISMATCH). Problems are warnings (`COMPLETED_WITH_WARNINGS`), not failures.
+* Stop (between chunks), restart (resume: finished tables kept, the others continue after the rows already
+  written), start (a fresh run). After a crash the migration becomes FAILED on the next start; resuming counts the
+  target table and continues after rows that were committed but not yet recorded, so nothing is copied twice.
+* Bad rows: skipped and logged up to `maxErrorRows` per table, otherwise the table fails with the row and reason.
+* API: create (checked against the databases first: tables, column settings, filters run on one row, target names),
+  list with filters, detail with per-table progress and rows/s, live logs, stats (14 days, success rate, by engine),
+  transform catalogue, before/after preview on real rows. Filters cannot contain `;` or comments.
+* Shared: the "credentials from connection-service" client moved to `datamine-common` (used by schema and migration
+  services); schema-service gained `GET /internal/mapping-rules`; the engine renames constraints with a renamed
+  table (`messy_pkey` → `messy_strict_pkey`).
+* **Verified:**
+  * 106 automated tests pass: engine 54, migration-service 8 (4 API tests; 4 live PostgreSQL tests: transforms +
+    created tables + keys + identity + fresh re-run with key removal/restore + delete; stop after part of 400,000
+    rows and resume including a simulated crash window; skipped vs failing bad rows; preview), schema-service 10,
+    connection 15, auth 9, gateway 6, common 3, discovery 1.
+  * Live run of all six services through the gateway (system health UP for all): preview, a migration with
+    transforms and a custom type rule, foreign key, identity reset and row checks; audit entries for every action.
+  * Real `kill -9` of migration-service in the middle of a 600,000-row copy: marked FAILED on restart, resumed,
+    exactly 600,000 rows, no duplicates. Found and fixed on the way: resuming after a crash (target ahead of the
+    saved position), loading existing tables with foreign keys in parallel, and constraint name clashes for renamed
+    tables. H2 keeps its default write delay: forcing a write per commit grew the file to 318 MB (52 KB now).
 
 ## Phase 6 — Frontend (`frontend/`, Angular 22)
 * Design system (glass, gradients, floating animated background, dark/light/system + accent colours), shell, command palette.
