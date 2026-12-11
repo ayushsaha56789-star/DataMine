@@ -1,7 +1,7 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.2, December 2026. Status: Phases 0 to 3 done; decisions confirmed (section 8); Phase 4 next.
+Version 1.3, December 2026. Status: Phases 0 to 4 done; decisions confirmed (section 8); Phase 5 next.
 
 ## 1. What we are building
 
@@ -28,8 +28,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 1 | Core engine: dialects, type mapping, DDL, value conversion, transforms | DONE | 4a05604 |
 | 2 | Platform: discovery, gateway, security, auth & admin service | DONE | fed870a |
 | 3 | Connection service | DONE | 144b511 |
-| 4 | Schema sync service | NEXT | — |
-| 5 | Migration service (Spring Batch) | PLANNED | — |
+| 4 | Schema sync service | DONE | c7db208 |
+| 5 | Migration service (Spring Batch) | NEXT | — |
 | 6 | Frontend (Angular 22) | FOUNDATION BUILT, PAUSED | — |
 | 7 | Integration, setup scripts, Docker, end-to-end test | PLANNED | — |
 | 8 | Hardening backlog | PLANNED | — |
@@ -171,11 +171,15 @@ credentials endpoint. The engine got a driver-option safety policy and strict ho
 Verified: 78 automated tests (including a live PostgreSQL explorer test); a live run of four services through the
 gateway against PostgreSQL 17.10, plus restart and changed-key checks.
 
-### Phase 4 — Schema sync service (NEXT, about 1 h)
-Dialect list, type matrix, custom rules, plan with compare, apply by phase, history.
-Verify: plan and apply between two real PostgreSQL databases.
+### Phase 4 — Schema sync service (DONE)
+schema-service: engines, type matrix, custom mapping rules (only type syntax accepted), plan with compare
+(create / add missing columns / recreate / skip / nothing, DDL and differences per table), foreign keys after the
+tables (including keys of other tables around a recreate), apply by phase with drop confirmation by table name,
+history and audit. The comparison and DDL logic lives in the engine (SyncPlanner) for reuse by migrations.
+Verified: 96 automated tests (planner tests for all four target engines; a live PostgreSQL plan-and-apply flow);
+a live run of five services through the gateway, with credentials fetched from connection-service via Eureka.
 
-### Phase 5 — Migration service (about 2 h)
+### Phase 5 — Migration service (NEXT, about 2 h)
 Spring Batch job (prepare → parallel copy with transform processor → finalize), progress and logs,
 stop/restart/re-run, stats, transform catalogue and preview endpoints.
 Verify: a real migration with transforms, a stop and a resume.
