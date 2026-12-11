@@ -7,8 +7,8 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 0 | Foundation: repo layout, build tooling, API contract | ✅ Done |
 | 1 | Core engine (`datamine-dialect`): dialects, metadata, type mapping, DDL, value conversion, transforms | ✅ Done |
 | 2 | Platform: discovery server, API gateway, shared security, auth & admin service | ✅ Done |
-| 3 | Connection service: encrypted profiles, test, metadata explorer | ⏭ Next |
-| 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ⏳ Planned |
+| 3 | Connection service: encrypted profiles, test, metadata explorer | ✅ Done |
+| 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ⏭ Next |
 | 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ⏳ Planned |
 | 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ⏸ Foundation built, paused for plan review |
 | 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏳ Planned |
@@ -70,10 +70,40 @@ Framework-free Java used by the connection, schema and migration services.
   * Restart keeps the data without re-seeding; the `postgres` profile creates its tables and signs in on PostgreSQL 17.
 
 ## Phase 3 — Connection service (:8082)
-* Connection profiles for Oracle / SQL Server / PostgreSQL / DB2 with AES-GCM encrypted passwords.
-* Test connection, metadata explorer, data preview, row counts, stats.
-* Internal credential endpoint for other services (internal key + user token relay).
-* **Verify:** against a real PostgreSQL instance.
+* Connection profiles for Oracle / SQL Server / PostgreSQL / Db2: create, edit, delete, search and filter by type
+  or environment, tags, statistics (by type, by environment, healthy / failing / untested).
+* Secrets: the password and sensitive driver properties are encrypted with AES-256-GCM (`DATAMINE_ENCRYPTION_KEY`,
+  a base64 32-byte key or a passphrase stretched with PBKDF2). Each value is bound to its profile and field, so a
+  value copied elsewhere does not decrypt. Secrets are never returned (`hasPassword`, `********`); the edit form
+  keeps them when left blank. A changed key gives a clear "enter the password again" message.
+* Test a saved profile (outcome and server version stored) or an unsaved form (the edit form reuses the stored
+  password). Editing how a connection opens clears the old test result. Every test is audited.
+* Metadata explorer: schemas (system schemas hidden), tables and views, columns with display types, primary key,
+  indexes, foreign keys, first rows (JSON-safe values: large numbers as text, long text cut, binary measured),
+  row counts. Names match ignoring case. Short read-only connections with statement and network timeouts.
+* Internal credentials endpoint for the schema and migration services: internal key **and** the relayed user
+  token with `CONNECTION_USE`; `Cache-Control: no-store`.
+* Safety added to the engine (`DriverPropertyPolicy`, `JdbcUrls`): driver options that can load classes, use JNDI
+  or write log/trace files are refused, in properties and in custom URLs; a custom URL must match the engine and
+  carry no credentials; host and database must be plain names so they cannot smuggle options into the URL. The
+  check runs when saving and again whenever a connection is opened.
+* Shared: `ApiException.invalid(errors)` so rules spanning several fields return the same `errors` map as
+  annotation checks.
+* **Verified:**
+  * 71 automated tests pass: engine 44 (5 new for the URL/property policy, plus the live PostgreSQL test),
+    connection-service 15 (11 API tests over real HTTP, 3 encryption tests, 1 live PostgreSQL explorer test),
+    auth-service 9, common 3.
+  * API tests cover: encryption at rest (checked in the database), masking, keeping secrets on edit, a ciphertext
+    copied to another profile failing to decrypt, field-by-field validation, unique names ignoring case, defaults,
+    permissions (VIEWER reads but cannot change, test or browse), failed tests stored and cleared on edit, the
+    internal endpoint's two checks, filters and stats, delete removing secrets.
+  * Live run of discovery + auth + connection + gateway as separate processes against PostgreSQL 17.10, all through
+    the gateway with a real login: create → test (stored SUCCESS and server version) → schemas, tables/views,
+    structure, preview, count → stats; refused dangerous input; Oracle driver error shown clearly; `/internal/**`
+    blocked at the gateway; VIEWER 200/403/403; system health shows connection-service UP; audit events from
+    connection-service stored by auth-service; Swagger UI up.
+  * On disk the password is only ciphertext; restart with a different key → clear 409; restart with the right key
+    → the saved connection works again.
 
 ## Phase 4 — Schema sync service (:8083)
 * Type-mapping matrix per engine pair, custom mapping rules.

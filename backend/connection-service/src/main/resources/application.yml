@@ -1,0 +1,35 @@
+server:
+  port: ${CONNECTION_PORT:8082}
+
+spring:
+  application:
+    name: connection-service
+  config:
+    import: classpath:datamine-common.yml
+  # Default: a file database under ./.runtime/data, nothing to install. Use the "postgres" profile for a shared setup.
+  datasource:
+    url: jdbc:h2:file:${DATAMINE_DATA_DIR:./.runtime/data}/connections;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+datamine:
+  connection:
+    # Encrypts saved database passwords (AES-256-GCM). Use a base64 32-byte key (openssl rand -base64 32) or a
+    # passphrase of 16+ characters. Keep it safe: if it changes, saved passwords must be entered again.
+    encryption-key: ${DATAMINE_ENCRYPTION_KEY:dev-only-encryption-key-change-me}
+    test-timeout: ${DATAMINE_CONNECTION_TEST_TIMEOUT:10s}
+    query-timeout: ${DATAMINE_CONNECTION_QUERY_TIMEOUT:60s}
+    preview-max-rows: 500
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: ${DATAMINE_CONNECTION_DB_URL:jdbc:postgresql://localhost:5432/datamine_connections}
+    username: ${DATAMINE_DB_USER:datamine}
+    password: ${DATAMINE_DB_PASSWORD:datamine}

@@ -14,6 +14,7 @@ public final class DataSources {
      * @param autoCommit false for readers that stream with cursors (PostgreSQL needs it for fetch size to work)
      */
     public static HikariDataSource create(ConnectionSpec spec, String poolName, int maxPoolSize, boolean autoCommit) {
+        DriverPropertyPolicy.enforce(spec);
         HikariConfig config = new HikariConfig();
         config.setPoolName(poolName);
         config.setJdbcUrl(JdbcUrls.build(spec));

@@ -59,27 +59,36 @@ cd backend
 ./mvnw spotless:apply      # format Java code
 ```
 
-## Run what is built so far (Phase 2)
+## Run what is built so far (Phases 2 and 3)
 
 Build once, then start each service in its own terminal from the `backend` folder, in this order:
 
 ```bash
 cd backend
-./mvnw -DskipTests -pl discovery-server,api-gateway,auth-service -am package
+./mvnw -DskipTests -pl discovery-server,api-gateway,auth-service,connection-service -am package
 
-java -jar discovery-server/target/discovery-server-1.0.0-SNAPSHOT.jar   # 1. registry   http://localhost:8761
-java -jar auth-service/target/auth-service-1.0.0-SNAPSHOT.jar           # 2. auth       http://localhost:8081
-java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar             # 3. gateway    http://localhost:8080
+java -jar discovery-server/target/discovery-server-1.0.0-SNAPSHOT.jar       # 1. registry     http://localhost:8761
+java -jar auth-service/target/auth-service-1.0.0-SNAPSHOT.jar               # 2. auth         http://localhost:8081
+java -jar connection-service/target/connection-service-1.0.0-SNAPSHOT.jar   # 3. connections  http://localhost:8082
+java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar                 # 4. gateway      http://localhost:8080
 ```
 
-Then sign in through the gateway (give auth-service about 10 seconds to register first):
+Then sign in through the gateway (give the services about 30 seconds to register first) and save a connection:
 
 ```bash
-curl -s -X POST http://localhost:8080/api/auth/login \
-     -H 'Content-Type: application/json' -d '{"username":"admin","password":"Admin@123"}'
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+     -H 'Content-Type: application/json' -d '{"username":"admin","password":"Admin@123"}' \
+     | python3 -c 'import sys, json; print(json.load(sys.stdin)["accessToken"])')
+
+curl -s -X POST http://localhost:8080/api/connections -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"name":"My PostgreSQL","type":"POSTGRESQL","host":"localhost",
+     "port":5432,"database":"postgres","username":"postgres","password":"secret"}'
+# then: POST /api/connections/{id}/test, GET /api/connections/{id}/schemas, .../tables?schema=public, ...
 ```
 
-* Eureka dashboard: http://localhost:8761 · Swagger UI of auth-service: http://localhost:8081/swagger-ui.html
+* Eureka dashboard: http://localhost:8761
+* Swagger UI (try every endpoint in the browser; click "Authorize" and paste the token):
+  auth http://localhost:8081/swagger-ui.html, connections http://localhost:8082/swagger-ui.html
 * Data is kept in `backend/.runtime/data` (H2 files, ignored by git). Delete that folder to start fresh.
 * The first start creates the `admin` user with the password `Admin@123`; change it after signing in.
 
@@ -89,12 +98,14 @@ Settings (environment variables, all optional on your own machine):
 |---|---|---|
 | `DATAMINE_JWT_SECRET` | all services and the gateway (same value everywhere, 32+ characters) | development value, logged as a warning |
 | `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls) | development value, logged as a warning |
+| `DATAMINE_ENCRYPTION_KEY` | connection-service: encrypts saved database passwords. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again. | development value, logged as a warning |
+| `DATAMINE_CONNECTION_TEST_TIMEOUT` / `DATAMINE_CONNECTION_QUERY_TIMEOUT` | connection-service | `10s` / `60s` |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |
 | `DATAMINE_TOKEN_TTL` | auth-service | `8h` |
 | `DATAMINE_DATA_DIR` | services using the H2 database | `./.runtime/data` |
-| `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth-service on PostgreSQL | off (H2) |
+| `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth-service / connection-service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
 | `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200` |
 
-Set real values for the two secrets anywhere other than your own machine.
+Set real values for the three secrets anywhere other than your own machine.
 One-command start scripts (Linux/macOS and Windows), Docker Compose and sample databases arrive in Phase 7.

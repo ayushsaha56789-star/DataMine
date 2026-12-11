@@ -172,18 +172,38 @@ sent for it is ignored).
 `environment` is `DEV | QA | STAGING | PROD`. `oracleConnectMode` is `SERVICE_NAME | SID` (Oracle only).
 `jdbcUrlOverride`, when set, replaces the generated URL.
 
+Rules (a broken rule → `400` with one `errors` entry per field):
+* `name` 1–100 characters, unique ignoring case (`409` when taken). `type` and `username` are required.
+* `host` and `database` are required unless `jdbcUrlOverride` is set. They go into the JDBC URL as they are, so
+  only plain names are accepted: host = DNS name, IPv4, `[IPv6]`, or `host\INSTANCE` for SQL Server; database =
+  letters, digits and `_ $ # . -`.
+* `jdbcUrlOverride` must start with the engine's prefix (`jdbc:oracle:thin:`, `jdbc:sqlserver:`,
+  `jdbc:postgresql:`, `jdbc:db2:`) and must not contain credentials.
+* Defaults: `port` = the engine's port, `environment` = `DEV`, `oracleConnectMode` = `SERVICE_NAME`.
+* `tags`: at most 20, each up to 30 characters, stored in lower case without duplicates.
+* `properties` (extra driver properties): at most 50. Refused: `user`/`password` (use the fields) and any name
+  containing `factory`, `jndi`, `class`, `callback`, `verifier`, `plugin`, `logger`, `logfile`, `logwriter` or
+  `trace`, because such options can load code or write files on the server. The same check runs on custom URLs
+  and again every time a connection is opened.
+* The password is encrypted with AES-256-GCM (`DATAMINE_ENCRYPTION_KEY`) and never returned. Properties whose name
+  contains `password`, `secret`, `passphrase`, `token` or `credential` are encrypted too and returned as
+  `********`; sending `********` back keeps the stored value.
+
 `ConnectionDto` = request without `password`, plus
 ```json
 { "id": "7d6c…uuid", "hasPassword": true, "jdbcUrl": "jdbc:oracle:thin:@//db.corp.io:1521/ORCLPDB1",
   "lastTestStatus": "SUCCESS", "lastTestMessage": "Connected in 182 ms", "lastTestedAt": "...",
   "serverVersion": "Oracle Database 23ai Free 23.0.0.0.0",
-  "createdBy": "admin", "createdAt": "...", "updatedAt": "..." }
+  "createdBy": "admin", "createdAt": "...", "updatedBy": "admin", "updatedAt": "..." }
 ```
-`lastTestStatus` is `SUCCESS | FAILED | null`.
+`lastTestStatus` is `SUCCESS | FAILED | null` (never tested). Changing anything that decides how the connection
+opens (type, host, port, database, user, password, SSL, Oracle mode, URL, properties) clears the last test.
+`properties` come back sorted by name, `tags` sorted.
 
 ### Testing
 * `POST /api/connections/test?connectionId={optionalId}` body `ConnectionRequest` → `TestResult` (`CONNECTION_WRITE`).
-  When `connectionId` is given and `password` is blank, the stored password is used (edit form).
+  `name` may be empty here. When `connectionId` is given, a blank `password` and `********` property values are
+  taken from the saved profile (edit form).
 * `POST /api/connections/{id}/test` → `TestResult` (`CONNECTION_USE`), also stores the outcome on the profile.
 
 `TestResult`
@@ -192,6 +212,8 @@ sent for it is ignored).
   "databaseProduct": "PostgreSQL", "databaseVersion": "17.2", "driverVersion": "42.7.14",
   "jdbcUrl": "jdbc:postgresql://localhost:5432/app" }
 ```
+A failed connection is still `200`, with `success: false` and the driver's message (e.g. "Connection to db:5432
+refused ..."). Tests time out after `DATAMINE_CONNECTION_TEST_TIMEOUT` (10 s). Every test is in the audit trail.
 
 ### Metadata explorer (`CONNECTION_USE`)
 * `GET /api/connections/{id}/schemas?includeSystem=false` → `string[]`
@@ -200,6 +222,17 @@ sent for it is ignored).
 * `GET /api/connections/{id}/tables/preview?schema=HR&table=EMPLOYEES&limit=50` →
   `{ "columns": ["ID", "NAME"], "rows": [[1, "Ann"], [2, "Bo"]], "truncated": true }` (values are JSON scalars; binary shows as `"<binary 16 bytes>"`)
 * `GET /api/connections/{id}/tables/count?schema=HR&table=EMPLOYEES` → `{ "rows": 10734 }`
+
+Explorer behaviour:
+* Schema and table names are matched as the database spells them, ignoring case (`hr` finds Oracle's `HR`).
+* Preview: `limit` defaults to 50 and is capped at 500. Rows come as the database returns them. Values are JSON
+  scalars; numbers JavaScript cannot hold exactly (more than 15 digits, or beyond ±2^53) come as text; text longer
+  than 1000 characters is cut with `…`; dates read `2024-01-02 03:04:05.678`.
+* Each call opens one short read-only connection; only SQL built by the service (quoted names from the database's
+  own metadata) runs. Queries stop after `DATAMINE_CONNECTION_QUERY_TIMEOUT` (60 s).
+* Errors: missing `schema`/`table` → `400`; unknown connection, schema or table → `404`; database unreachable or
+  failing → `502` with the driver's message; timeout → `504`; stored password unreadable (encryption key changed)
+  → `409` asking to enter the password again.
 
 `TableDetail`
 ```json
@@ -436,3 +469,8 @@ Paths under `/internal/**` are never routed by the gateway. Callers must send th
 * `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
   "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in
   `datamine-common`, in the background; a lost event never fails the user's action.
+* `GET /internal/connections/{id}` (connection-service) → full credentials for the schema and migration services:
+  `{ "id", "name", "type", "host", "port", "database", "username", "password", "defaultSchema", "ssl",
+  "oracleConnectMode", "jdbcUrlOverride", "properties", "jdbcUrl" }` with decrypted values and
+  `Cache-Control: no-store`. Besides the internal key it needs the relayed token of the user who asked, with
+  `CONNECTION_USE` (`401` without a token, `403` without the permission).

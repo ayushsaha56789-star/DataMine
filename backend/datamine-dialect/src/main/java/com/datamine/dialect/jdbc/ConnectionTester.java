@@ -28,6 +28,7 @@ public final class ConnectionTester {
         long start = System.nanoTime();
         String url;
         try {
+            DriverPropertyPolicy.enforce(spec);
             url = JdbcUrls.build(spec);
         } catch (IllegalArgumentException e) {
             return new Outcome(false, e.getMessage(), 0, null, null, null, null);
@@ -53,8 +54,13 @@ public final class ConnectionTester {
         }
     }
 
-    /** Opens an unpooled connection with timeouts applied. */
+    /**
+     * Opens an unpooled connection with timeouts applied.
+     *
+     * @throws IllegalArgumentException when the spec is incomplete or breaks {@link DriverPropertyPolicy}
+     */
     public static Connection open(ConnectionSpec spec, int timeoutSeconds) throws SQLException {
+        DriverPropertyPolicy.enforce(spec);
         String url = JdbcUrls.build(spec);
         Driver driver = loadDriver(spec);
         Properties props = DriverProperties.forSpec(spec, timeoutSeconds);

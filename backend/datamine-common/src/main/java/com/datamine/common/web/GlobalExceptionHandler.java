@@ -39,6 +39,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ProblemDetail handleApi(ApiException ex, HttpServletRequest request) {
+        if (!ex.errors().isEmpty()) return validationProblem(ex.errors(), request.getRequestURI());
         return problem(ex.status(), ex.getMessage(), request.getRequestURI());
     }
 
