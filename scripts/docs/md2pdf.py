@@ -170,7 +170,7 @@ def diagram_migration():
         fill=colors.HexColor("#dcfce7"), stroke=colors.HexColor("#15803d"), size=7.8)
     arrow(d, side, 122, cx, 122, color=ACCENT)
     arrow(d, cx + cw, 122, fx, 122, color=ACCENT)
-    box(d, 0, 4, w, 26, "Live UI: progress ring · per-table bars · rows/s · ETA · log console (polled every 1.5 s)", None,
+    box(d, 0, 4, w, 26, "Live UI: progress ring · per-table bars · rows/s · ETA · log console (polled every 2 s)", None,
         fill=colors.HexColor("#fafafa"), stroke=MUTED, size=7.6)
     return d
 

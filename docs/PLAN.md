@@ -1,7 +1,7 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.4, December 2026. Status: Phases 0 to 5 done (the whole backend); decisions confirmed (section 8); Phase 6 next.
+Version 1.5, December 2026. Status: Phases 0 to 6 done (backend and UI); decisions confirmed (section 8); Phase 7 next.
 
 ## 1. What we are building
 
@@ -30,8 +30,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 3 | Connection service | DONE | 144b511 |
 | 4 | Schema sync service | DONE | c7db208 |
 | 5 | Migration service (Spring Batch) | DONE | a720b7a |
-| 6 | Frontend (Angular 22) | NEXT (foundation built) | — |
-| 7 | Integration, setup scripts, Docker, end-to-end test | PLANNED | — |
+| 6 | Frontend (Angular 22) | DONE | 4cd2933 |
+| 7 | Integration, setup scripts, Docker, end-to-end test | NEXT | — |
 | 8 | Hardening backlog | PLANNED | — |
 
 ## 3. Architecture
@@ -115,7 +115,7 @@ Roles are editable in the permission matrix (12 permissions in 4 groups); new ro
      runs the **transform processor** (rename, drop, retype, transforms, computed columns) and writes in JDBC batches.
      Each chunk is one transaction on the target. Rows that fail are logged and skipped up to the limit.
    * **Finalize**: add foreign keys, move identity sequences past the copied values, compare source and target row counts.
-3. The detail page polls every 1.5 s: overall and per-table progress, rows per second, ETA, live log console.
+3. The detail page polls every 2 s: overall and per-table progress, rows per second, ETA, live log console.
 4. **Stop** finishes the current chunk and stops. **Restart** resumes from the last committed chunk. **Re-run** starts again from scratch.
 
 ### 4.5 Transforming data while migrating
@@ -187,11 +187,17 @@ a row twice, bad-row skipping, live logs, stats, transform catalogue and before/
 Verified: 106 automated tests (live PostgreSQL migrations incl. stop and resume of 400,000 rows); a live run of all
 six services through the gateway; a real kill -9 in the middle of a 600,000-row copy, resumed to exactly 600,000 rows.
 
-### Phase 6 — Frontend (NEXT, about 2–3 h; foundation already built)
-Done: project setup, design system (dark/light, 5 accents, glass, animations), core services, shared components.
-Remaining: shell and all screens, transform editor with preview, mock mode (demo without backend), screenshot review.
+### Phase 6 — Frontend (DONE)
+Angular 22 app on the design system: shell with command palette, sign-in, dashboard, connections (test before
+save), explorer, schema sync wizard (plan review, drop confirmation, apply, history), type mappings and rules,
+migrations (wizard, per-table transform editor with before/after preview on real rows, live detail with job log
+and stop / resume / run again), admin (users, roles and permission matrix, audit, system health), profile with
+theme and accent. Demo mode runs the whole app on a fake backend inside the browser.
+Verified: production and demo builds; screenshot review of every screen in dark, light and phone size; a browser
+end-to-end run against all six services and PostgreSQL (37 checks: connection, explorer, schema sync apply,
+migration with transforms checked in the database, user and role access).
 
-### Phase 7 — Integration & setup (about 1.5 h)
+### Phase 7 — Integration & setup (NEXT, about 1.5 h)
 Start/stop scripts for Linux/macOS and Windows, prerequisite check, Docker Compose for the whole platform,
 sample databases (Oracle, SQL Server, PostgreSQL, Db2) with seed data, a local test database on this PC, full
 end-to-end run through the UI, final README.

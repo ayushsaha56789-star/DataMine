@@ -57,7 +57,8 @@ releases when the project started (December 2026).
 | Prettier | 3.10.2 | Frontend code formatting |
 
 Charts, animations and the design system are written in-house (SVG + CSS), so no heavy UI kit is needed.
-Exact versions are pinned in `frontend/package.json` (committed with Phase 6).
+Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
+uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle.
 
 ## Quality & tooling
 
