@@ -1,0 +1,369 @@
+// Keyframes + classes used with Angular's `animate.enter` / `animate.leave`.
+// Keyframes always end on `transform: none` so finished elements never become
+// containing blocks for position: fixed descendants (drawers, dialogs).
+
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-down {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+}
+@keyframes slide-in-right {
+  from {
+    transform: translateX(104%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes slide-out-right {
+  to {
+    transform: translateX(104%);
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateX(40px) scale(0.96);
+  }
+}
+@keyframes expand-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes floaty {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -18px, 0) rotate(3deg);
+  }
+}
+@keyframes floaty-sm {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes blob-a {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    border-radius: 42% 58% 61% 39% / 45% 39% 61% 55%;
+  }
+  33% {
+    transform: translate3d(9vw, -7vh, 0) scale(1.14) rotate(40deg);
+    border-radius: 61% 39% 42% 58% / 57% 49% 51% 43%;
+  }
+  66% {
+    transform: translate3d(-6vw, 9vh, 0) scale(0.9) rotate(-25deg);
+    border-radius: 38% 62% 55% 45% / 41% 62% 38% 59%;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    border-radius: 42% 58% 61% 39% / 45% 39% 61% 55%;
+  }
+}
+@keyframes blob-b {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-10vw, 6vh, 0) scale(0.88) rotate(-60deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg);
+  }
+}
+@keyframes blob-c {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+  40% {
+    transform: translate3d(7vw, 10vh, 0) scale(1.18);
+  }
+  80% {
+    transform: translate3d(-4vw, -6vh, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+@keyframes stripes {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 28px 0;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+    opacity: 1;
+  }
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+@keyframes ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  80%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes shine {
+  from {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  to {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+@keyframes gradient-pan {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+@keyframes shake {
+  10%,
+  90% {
+    transform: translateX(-1px);
+  }
+  20%,
+  80% {
+    transform: translateX(3px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-6px);
+  }
+  40%,
+  60% {
+    transform: translateX(6px);
+  }
+}
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -40;
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes burst {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(-14px) rotate(6deg);
+  }
+}
+@keyframes flow-dot {
+  0% {
+    left: 0%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    left: 100%;
+    opacity: 0;
+  }
+}
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+// ── Classes for animate.enter / animate.leave ─────────────────
+.a-fade-in {
+  animation: fade-in 0.25s var(--ease-out) both;
+}
+.a-fade-out {
+  animation: fade-out 0.2s var(--ease-out) both;
+}
+.a-fade-up {
+  animation: fade-up 0.45s var(--ease-out) both;
+}
+.a-pop-in {
+  animation: pop-in 0.34s var(--ease-spring) both;
+}
+.a-pop-out {
+  animation: pop-out 0.18s var(--ease-out) both;
+}
+.a-slide-in {
+  animation: slide-in-right 0.42s var(--ease-out) both;
+}
+.a-slide-out {
+  animation: slide-out-right 0.28s var(--ease-in-out) both;
+}
+.a-toast-in {
+  animation: toast-in 0.42s var(--ease-spring) both;
+}
+.a-toast-out {
+  animation: toast-out 0.25s var(--ease-out) both;
+}
+.a-expand {
+  animation: expand-in 0.35s var(--ease-out) both;
+}
+.a-shake {
+  animation: shake 0.5s var(--ease-out) both;
+}
+
+// Staggered list entrances: set --i on each child.
+.stagger > * {
+  animation: fade-up 0.5s var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 14) * 45ms);
+}
+
+.floaty {
+  animation: floaty 6s ease-in-out infinite;
+}
+.floaty-sm {
+  animation: floaty-sm 4.5s ease-in-out infinite;
+}
+.bob {
+  animation: bob 5s ease-in-out infinite;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}

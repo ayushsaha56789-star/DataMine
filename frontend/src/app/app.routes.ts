@@ -1,0 +1,108 @@
+import { Routes } from '@angular/router';
+import { authGuard, guestGuard, permissionGuard } from './core/http';
+
+/** Every page is lazy-loaded; the shell (sidebar + top bar) wraps all signed-in pages. */
+export const routes: Routes = [
+  {
+    path: 'login',
+    canActivate: [guestGuard],
+    title: 'Sign in · DataMine',
+    loadComponent: () => import('./features/auth/login').then((m) => m.LoginPage),
+  },
+  {
+    path: '',
+    canActivate: [authGuard],
+    loadComponent: () => import('./layout/shell').then((m) => m.Shell),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        title: 'Dashboard · DataMine',
+        canActivate: [permissionGuard('DASHBOARD_VIEW')],
+        loadComponent: () => import('./features/dashboard/dashboard').then((m) => m.DashboardPage),
+      },
+      {
+        path: 'connections',
+        title: 'Connections · DataMine',
+        canActivate: [permissionGuard('CONNECTION_READ')],
+        loadComponent: () => import('./features/connections/connections').then((m) => m.ConnectionsPage),
+      },
+      {
+        path: 'explorer',
+        title: 'Explorer · DataMine',
+        canActivate: [permissionGuard('CONNECTION_USE')],
+        loadComponent: () => import('./features/explorer/explorer').then((m) => m.ExplorerPage),
+      },
+      {
+        path: 'schema-sync',
+        title: 'Schema sync · DataMine',
+        canActivate: [permissionGuard('SCHEMA_READ')],
+        loadComponent: () => import('./features/schema/schema-sync').then((m) => m.SchemaSyncPage),
+      },
+      {
+        path: 'schema-sync/history',
+        title: 'Sync history · DataMine',
+        canActivate: [permissionGuard('SCHEMA_READ')],
+        loadComponent: () => import('./features/schema/sync-history').then((m) => m.SyncHistoryPage),
+      },
+      {
+        path: 'type-mappings',
+        title: 'Type mappings · DataMine',
+        canActivate: [permissionGuard('SCHEMA_READ')],
+        loadComponent: () => import('./features/schema/type-mappings').then((m) => m.TypeMappingsPage),
+      },
+      {
+        path: 'migrations',
+        title: 'Migrations · DataMine',
+        canActivate: [permissionGuard('MIGRATION_READ')],
+        loadComponent: () => import('./features/migrations/migrations').then((m) => m.MigrationsPage),
+      },
+      {
+        path: 'migrations/new',
+        title: 'New migration · DataMine',
+        canActivate: [permissionGuard('MIGRATION_RUN')],
+        loadComponent: () => import('./features/migrations/migration-wizard').then((m) => m.MigrationWizardPage),
+      },
+      {
+        path: 'migrations/:id',
+        title: 'Migration · DataMine',
+        canActivate: [permissionGuard('MIGRATION_READ')],
+        loadComponent: () => import('./features/migrations/migration-detail').then((m) => m.MigrationDetailPage),
+      },
+      {
+        path: 'admin/users',
+        title: 'Users · DataMine',
+        canActivate: [permissionGuard('USER_MANAGE')],
+        loadComponent: () => import('./features/admin/users').then((m) => m.UsersPage),
+      },
+      {
+        path: 'admin/roles',
+        title: 'Roles · DataMine',
+        canActivate: [permissionGuard('ROLE_MANAGE')],
+        loadComponent: () => import('./features/admin/roles').then((m) => m.RolesPage),
+      },
+      {
+        path: 'admin/audit',
+        title: 'Audit trail · DataMine',
+        canActivate: [permissionGuard('AUDIT_READ')],
+        loadComponent: () => import('./features/admin/audit').then((m) => m.AuditPage),
+      },
+      {
+        path: 'admin/system',
+        title: 'System health · DataMine',
+        canActivate: [permissionGuard('SYSTEM_MONITOR')],
+        loadComponent: () => import('./features/admin/system').then((m) => m.SystemPage),
+      },
+      {
+        path: 'profile',
+        title: 'Profile · DataMine',
+        loadComponent: () => import('./features/profile/profile').then((m) => m.ProfilePage),
+      },
+      {
+        path: '**',
+        title: 'Not found · DataMine',
+        loadComponent: () => import('./features/not-found').then((m) => m.NotFoundPage),
+      },
+    ],
+  },
+];

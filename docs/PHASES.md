@@ -10,8 +10,8 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 3 | Connection service: encrypted profiles, test, metadata explorer | ✅ Done |
 | 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ✅ Done |
 | 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ✅ Done |
-| 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ⏭ Next (foundation built) |
-| 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏳ Planned |
+| 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ✅ Done |
+| 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏭ Next |
 | 8 | Hardening backlog (documented, not built yet) | ⏳ Planned |
 
 ---
@@ -175,10 +175,56 @@ Framework-free Java used by the connection, schema and migration services.
     tables. H2 keeps its default write delay: forcing a write per commit grew the file to 318 MB (52 KB now).
 
 ## Phase 6 — Frontend (`frontend/`, Angular 22)
-* Design system (glass, gradients, floating animated background, dark/light/system + accent colours), shell, command palette.
-* Login, dashboard, connections, explorer, schema sync, type mappings, migrations (wizard with transform editor + preview, live detail), admin (users, roles & permission matrix, audit, system health), profile, 404.
-* Mock mode to demo without the backend.
-* **Verify:** production build, screenshots reviewed.
+Standalone components, signals, zoneless change detection, strict TypeScript and templates, every page lazy-loaded.
+* **Design**: glass cards, gradients, floating animated background, dark / light / system theme with a circular
+  reveal, five accent colours saved to the profile, staggered entrances, confetti on success, command palette
+  (`Ctrl K`), responsive down to phones (the sidebar becomes a drawer).
+* **Shell**: sidebar filtered by permissions, live "N running" badge, accent picker, theme toggle, account menu.
+* **Sign in**: orbiting engine logos; server messages for wrong passwords, locked or disabled accounts; a clear hint
+  when the gateway refuses the browser's address (CORS).
+* **Dashboard**: KPIs, rows migrated per day, migrations by target engine, recent migrations with progress (auto
+  refresh while something runs), health ring, engines, recent activity, people, service status.
+* **Connections**: cards with environment, last test and server version; create/edit drawer with engine picker,
+  live JDBC URL, Oracle service name/SID, SSL, custom URL, driver properties (secret ones hidden), tags,
+  "test before save", field errors from the server; delete asks to type the name for PROD connections.
+* **Explorer**: connection pills, schemas (system ones optional), tables and views, columns with PK/FK/identity,
+  keys and indexes, sample rows (25–500) with NULLs and number styling, row count; jump to sync or migrate.
+* **Schema sync**: five-step wizard (source, target, tables, options, review); plan summary, per-table column
+  mapping with rule and warning markers, differences, SQL per table, foreign keys, full script download; apply
+  everything / tables / keys, "keep going after an error", and for tables that would be dropped a checklist plus
+  typing `DROP` (sent as `confirmDropTables`); result per statement; history with every statement.
+* **Type mappings**: matrix between any two engines (swap, lossy filter), custom rules with placeholder helpers,
+  client checks matching the server's rule.
+* **Migrations**: list with live progress and status filters; six-step wizard (source, target, tables, transform,
+  options, review) with suggested name, "start now" or draft, server errors mapped to table names, "duplicate"
+  from an existing migration; **transform editor** per table: target name, row filter, row limit, keep/drop,
+  rename, retype (portable types), transform chains built from the server's catalogue (search, parameters by kind
+  including value maps, reorder), computed columns with placeholder buttons, and a **before/after preview** on real
+  rows with changed values highlighted and failing rows explained; **live detail**: progress ring, speed, ETA,
+  per-table progress and validation, job log (level and table filters, follow, download), stop / resume / run
+  again / delete with explanations, confetti when it completes.
+* **Admin**: users (search, roles, lock state, reset password with generator and clipboard, delete with typed
+  confirmation), roles (cards, editable permission matrix with unsaved-change bar, role editor with colours),
+  audit trail (filters, details, CSV export of a page), system health (topology, per-instance status, auto refresh).
+* **Profile**: details, theme and accent, password change with strength meter, own permissions.
+* **Demo mode** (`npm run start:mock`): a fake backend inside the browser with sample Oracle, SQL Server, PostgreSQL
+  and Db2 databases, generated rows, plans and applies, a simulated live migration, the 23 transforms implemented in
+  TypeScript for the preview, users with different roles. Swapped in at build time, so the production bundle
+  does not contain it.
+* Gateway: the default allowed browser origins now include `http://127.0.0.1:4200` besides `http://localhost:4200`.
+* **Verified:**
+  * Production and demo builds pass with strict TypeScript and templates; initial bundle 428 kB (110 kB over the
+    network); Prettier check clean.
+  * Screenshot review of every screen in dark and light themes and on a phone-sized screen (demo mode, headless
+    Chrome), no console errors. Fixed on the way: the area chart never measured its width, lost spaces between
+    inline elements, labels' required markers, slider fill, a clipped chart label.
+  * End-to-end in a real browser against the real backend (six services + PostgreSQL 17), 37 checks, all passing:
+    wrong password refused, connection created with "test before save" and tested, explorer columns/rows/count,
+    schema sync plan (3 tables) and apply (tables and 2 foreign keys created on PostgreSQL), "already in sync"
+    afterwards, history; migration with TRIM + lower case + MASK previewed and run: 42,300 rows, every table MATCH,
+    data checked in PostgreSQL (trimmed lower-case emails, masked phones, keys restored); user created; roles,
+    audit and system pages; signing in as a viewer hides admin pages, the explorer and "New migration", and an
+    admin URL redirects.
 
 ## Phase 7 — Integration
 * Start scripts, full end-to-end run through the gateway with the UI, README with setup steps.

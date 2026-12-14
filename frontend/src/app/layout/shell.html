@@ -1,0 +1,140 @@
+<div class="shell" [class.collapsed]="collapsed()" [class.mobile-open]="mobileOpen()">
+  <aside class="sidebar glass" aria-label="Main navigation">
+    <a class="brand" routerLink="/" aria-label="DataMine home">
+      <dm-logo [size]="34" class="floaty-sm" />
+      <span class="word">Data<span class="grad-text">Mine</span></span>
+    </a>
+
+    <nav class="nav">
+      @for (g of nav(); track g.label) {
+        <div class="group">
+          <span class="group-label">{{ g.label }}</span>
+          @for (item of g.items; track item.path) {
+            <a
+              class="nav-item"
+              [routerLink]="item.path"
+              routerLinkActive="active"
+              [routerLinkActiveOptions]="{ exact: !!item.exact }"
+              [attr.data-tip]="collapsed() ? item.label : null"
+            >
+              <dm-icon [name]="item.icon" />
+              <span class="label">{{ item.label }}</span>
+              @if (item.path === '/migrations' && running() > 0) {
+                <span class="live-count" [attr.aria-label]="running() + ' running'">{{ running() }}</span>
+              }
+            </a>
+          }
+        </div>
+      }
+    </nav>
+
+    <div class="side-foot">
+      <a class="me" routerLink="/profile" [attr.data-tip]="collapsed() ? 'Profile' : null">
+        <dm-avatar [name]="auth.user()?.fullName || auth.user()?.username" size="sm" />
+        <span class="me-text">
+          <strong class="ellipsis">{{ auth.user()?.fullName || auth.user()?.username }}</strong>
+          <small class="ellipsis">{{ roleLabel() }}</small>
+        </span>
+      </a>
+      <button
+        class="icon-btn collapse-btn"
+        (click)="toggleCollapsed()"
+        [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
+      >
+        <dm-icon [name]="collapsed() ? 'left_panel_open' : 'left_panel_close'" />
+      </button>
+    </div>
+  </aside>
+
+  <div class="scrim" (click)="mobileOpen.set(false)"></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" (click)="mobileOpen.set(true)" aria-label="Open navigation">
+        <dm-icon name="menu" />
+      </button>
+
+      <button class="search-trigger" (click)="openPalette()">
+        <dm-icon name="search" />
+        <span class="hide-sm">Jump to anything…</span>
+        <span class="kbd hide-sm">{{ isMac ? '⌘' : 'Ctrl' }} K</span>
+      </button>
+
+      @if (mock) {
+        <span class="chip warning demo" data-tip="Every answer comes from an in-browser fake backend">
+          <dm-icon name="science" /> Demo data
+        </span>
+      }
+
+      <div class="grow"></div>
+
+      @if (running() > 0) {
+        <a class="chip accent lg running" routerLink="/migrations" [queryParams]="{ status: 'RUNNING' }">
+          <span class="dot live info" style="color: var(--accent-ink); background: var(--accent-ink)"></span>
+          {{ running() }} running
+        </a>
+      }
+
+      <div class="pop-anchor">
+        <button
+          class="icon-btn accent-btn"
+          (click)="accentOpen.set(!accentOpen())"
+          aria-label="Accent colour"
+          data-tip="Accent colour"
+        >
+          <span class="swatch" style="background: var(--grad)"></span>
+        </button>
+        @if (accentOpen()) {
+          <div class="popover glass" animate.enter="a-pop-in" animate.leave="a-pop-out">
+            <span class="stat-label">Pick your vibe</span>
+            @for (a of accents; track a.key) {
+              <button
+                class="accent-opt"
+                [class.on]="theme.accent() === a.key"
+                (click)="theme.setAccent(a.key); accentOpen.set(false)"
+              >
+                <span class="swatch" [style.background]="'linear-gradient(135deg,' + a.from + ',' + a.to + ')'"></span>
+                <span class="grow">
+                  <strong>{{ a.label }}</strong>
+                  <small>{{ a.vibe }}</small>
+                </span>
+                @if (theme.accent() === a.key) {
+                  <dm-icon name="check" />
+                }
+              </button>
+            }
+          </div>
+          <div class="pop-scrim" (click)="accentOpen.set(false)"></div>
+        }
+      </div>
+
+      <dm-theme-toggle />
+
+      <div class="pop-anchor">
+        <button class="avatar-btn" (click)="menuOpen.set(!menuOpen())" aria-label="Account menu">
+          <dm-avatar [name]="auth.user()?.fullName || auth.user()?.username" size="sm" />
+        </button>
+        @if (menuOpen()) {
+          <div class="popover glass menu" animate.enter="a-pop-in" animate.leave="a-pop-out">
+            <div class="menu-head">
+              <strong>{{ auth.user()?.fullName }}</strong>
+              <small class="mono">&#64;{{ auth.user()?.username }}</small>
+            </div>
+            <a class="menu-item" routerLink="/profile"><dm-icon name="person" /> Profile & password</a>
+            <button class="menu-item" (click)="openPalette(); menuOpen.set(false)">
+              <dm-icon name="bolt" /> Command palette
+            </button>
+            <button class="menu-item danger" (click)="signOut()"><dm-icon name="logout" /> Sign out</button>
+          </div>
+          <div class="pop-scrim" (click)="menuOpen.set(false)"></div>
+        }
+      </div>
+    </header>
+
+    <main class="content">
+      <router-outlet />
+    </main>
+  </div>
+</div>
+
+<dm-command-palette />

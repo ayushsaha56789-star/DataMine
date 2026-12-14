@@ -1,0 +1,192 @@
+:host {
+  position: relative;
+  z-index: 1;
+  display: block;
+}
+
+.login {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr);
+  align-items: center;
+  gap: 40px;
+  padding: 40px clamp(20px, 5vw, 72px);
+}
+
+.corner {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 5;
+}
+
+// ── Hero ──────────────────────────────────────────────────────
+.hero {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  animation: fade-up 0.7s var(--ease-out) both;
+
+  h1 {
+    font-size: clamp(2.4rem, 5vw, 4.2rem);
+    line-height: 1.02;
+    letter-spacing: -0.045em;
+  }
+}
+
+.lede {
+  max-width: 540px;
+  color: var(--text-2);
+  font-size: 1.05rem;
+  line-height: 1.6;
+}
+
+.orbit {
+  position: relative;
+  width: 300px;
+  height: 300px;
+  margin: 8px 0 4px 30px;
+}
+
+.core {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 12px 40px rgba(var(--a-rgb), 0.6));
+  animation: floaty-sm 5s ease-in-out infinite;
+}
+
+.ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px dashed var(--border-strong);
+
+  &.r1 {
+    inset: 18px;
+    animation: spin 40s linear infinite;
+  }
+  &.r2 {
+    inset: 80px;
+    border-style: solid;
+    border-color: rgba(var(--a-rgb), 0.25);
+    animation: spin 24s linear infinite reverse;
+  }
+}
+
+// Each engine orbits the logo; the inner wrapper spins back so badges stay upright.
+.planet {
+  position: absolute;
+  inset: 18px;
+  animation: spin 28s linear infinite;
+  animation-delay: calc(var(--i) * -7s);
+}
+
+.planet-inner {
+  position: absolute;
+  top: -23px;
+  left: calc(50% - 23px);
+  animation: spin 28s linear infinite reverse;
+  animation-delay: calc(var(--i) * -7s);
+}
+
+.features {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 620px;
+
+  li {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+  }
+  strong {
+    display: block;
+    font-size: 0.9rem;
+  }
+  small {
+    color: var(--text-3);
+    font-size: 0.78rem;
+  }
+}
+
+.fi {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--grad-soft);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+// ── Sign-in card ──────────────────────────────────────────────
+.panel {
+  display: grid;
+  place-items: center;
+  animation: fade-up 0.7s 0.12s var(--ease-out) both;
+}
+
+.login-card {
+  width: min(430px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: var(--shadow-lg);
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  margin-bottom: 4px;
+
+  h2 {
+    margin-top: 6px;
+    font-size: 1.6rem;
+  }
+}
+
+.demo {
+  width: 100%;
+  text-align: left;
+  border: 1px dashed rgba(var(--a-rgb), 0.5);
+  cursor: pointer;
+  color: var(--text);
+
+  code {
+    font-family: var(--font-mono);
+    color: var(--accent-ink);
+  }
+}
+
+.foot {
+  text-align: center;
+}
+
+@media (max-width: 1000px) {
+  .login {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  .orbit,
+  .features {
+    display: none;
+  }
+  .hero {
+    align-items: center;
+    text-align: center;
+  }
+}

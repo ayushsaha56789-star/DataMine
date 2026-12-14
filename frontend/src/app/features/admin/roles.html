@@ -1,0 +1,245 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="shield_person" /> Administration</span>
+      <h1>Roles & permissions</h1>
+      <p class="subtitle">
+        Twelve permissions, grouped by area. Tick cells in the matrix or open a role to edit it. ADMIN always has
+        everything.
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" (click)="openNew()"><dm-icon name="add_moderator" /> New role</button>
+    </div>
+  </header>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">{{ error() }}</div>
+    </div>
+  } @else if (roles() === null) {
+    <div class="skeleton" style="height: 160px; border-radius: var(--radius-lg)"></div>
+    <div class="skeleton" style="height: 420px; border-radius: var(--radius-lg)"></div>
+  } @else {
+    <section class="role-cards stagger">
+      @for (r of roles(); track r.id; let i = $index) {
+        <article class="role-card card card-hover" [style.--c]="r.color || 'var(--a1)'" [style.--i]="i">
+          <span class="stripe"></span>
+          <div class="row between gap-8">
+            <span class="role-chip">{{ r.name }}</span>
+            @if (r.system) {
+              <span class="chip outline" data-tip="Built in: the name cannot change"
+                ><dm-icon name="verified_user" /> system</span
+              >
+            }
+          </div>
+          <p class="small text-2 desc">{{ r.description || 'No description.' }}</p>
+          <div class="row gap-16 small">
+            <span
+              ><strong>{{ r.userCount }}</strong
+              ><span class="text-3">&nbsp;user{{ r.userCount === 1 ? '' : 's' }}</span></span
+            >
+            <span
+              ><strong>{{ r.name === 'ADMIN' ? permissions().length : r.permissions.length }}</strong
+              ><span class="text-3">&nbsp;permissions</span></span
+            >
+          </div>
+          <div class="row gap-6 mt-8">
+            <button class="btn btn-sm btn-outline" (click)="openEdit(r)"><dm-icon name="edit" /> Edit</button>
+            @if (!r.system) {
+              <button
+                class="icon-btn danger"
+                (click)="remove(r)"
+                [disabled]="r.userCount > 0"
+                aria-label="Delete role"
+                [attr.data-tip]="r.userCount > 0 ? 'Still assigned to users' : 'Delete'"
+              >
+                <dm-icon name="delete" />
+              </button>
+            }
+          </div>
+        </article>
+      }
+    </section>
+
+    <section class="card">
+      <div class="section-title">
+        <h3><dm-icon name="grid_view" /> Permission matrix</h3>
+        <span class="hint">click a cell to grant or remove</span>
+      </div>
+      <div class="table-wrap matrix">
+        <table class="table compact">
+          <thead>
+            <tr>
+              <th class="perm-col">Permission</th>
+              @for (r of roles(); track r.id) {
+                <th class="center-col">
+                  <span class="role-chip" [style.--c]="r.color || 'var(--a1)'">{{ r.name }}</span>
+                </th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (g of groups(); track g.name) {
+              <tr class="group-row">
+                <td [attr.colspan]="(roles()?.length ?? 0) + 1">{{ g.name }}</td>
+              </tr>
+              @for (p of g.items; track p.code) {
+                <tr>
+                  <td>
+                    <div class="semibold small">{{ p.label }}</div>
+                    <small class="text-3">{{ p.description }}</small>
+                  </td>
+                  @for (r of roles(); track r.id) {
+                    <td class="center-col">
+                      <button
+                        class="cell"
+                        [class.on]="has(r, p.code)"
+                        [class.dirty]="isDirty(r, p.code)"
+                        [class.locked]="r.name === 'ADMIN'"
+                        [style.--c]="r.color || 'var(--a1)'"
+                        (click)="toggleCell(r, p.code)"
+                        [attr.aria-label]="r.name + ': ' + p.label"
+                        [attr.aria-pressed]="has(r, p.code)"
+                      >
+                        <dm-icon [name]="has(r, p.code) ? 'check' : 'remove'" />
+                      </button>
+                    </td>
+                  }
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    @if (dirtyCount() > 0) {
+      <div class="save-bar" animate.enter="a-fade-up" animate.leave="a-fade-out">
+        <dm-icon name="edit_note" />
+        <span class="grow">Unsaved changes in {{ dirtyCount() }} role{{ dirtyCount() === 1 ? '' : 's' }}</span>
+        <button class="btn btn-ghost" (click)="discard()">Discard</button>
+        <button class="btn btn-primary" (click)="saveMatrix()" [disabled]="savingMatrix()">
+          @if (savingMatrix()) {
+            <span class="spinner"></span>
+          } @else {
+            <dm-icon name="save" />
+          }
+          Save
+        </button>
+      </div>
+    }
+  }
+</div>
+
+@if (formOpen()) {
+  <dm-drawer
+    [title]="editing() ? 'Edit ' + editing()!.name : 'New role'"
+    subtitle="Name, colour and what it may do"
+    icon="shield_person"
+    width="600px"
+    (closed)="formOpen.set(false)"
+  >
+    <form id="role-form" class="form-stack" (ngSubmit)="save()" novalidate>
+      <div class="field">
+        <label for="ro-name">Name <span class="req">*</span></label>
+        <input
+          id="ro-name"
+          class="input mono"
+          name="name"
+          [(ngModel)]="draft.name"
+          [disabled]="!!editing()?.system"
+          maxlength="40"
+        />
+        @if (errors()['name']) {
+          <span class="error-text">{{ errors()['name'] }}</span>
+        } @else if (!editing()?.system && draft.name.trim()) {
+          <span class="help"
+            >Saved as <span class="mono">{{ normalized() }}</span></span
+          >
+        }
+      </div>
+      <div class="field">
+        <label for="ro-desc">Description</label>
+        <input id="ro-desc" class="input" name="description" [(ngModel)]="draft.description" maxlength="255" />
+      </div>
+      <div class="field">
+        <span class="label">Colour</span>
+        <div class="row wrap gap-8 align-center">
+          @for (c of swatches; track c) {
+            <button
+              type="button"
+              class="swatch"
+              [class.on]="draft.color.toLowerCase() === c"
+              [style.background]="c"
+              (click)="draft.color = c"
+              [attr.aria-label]="'Colour ' + c"
+            ></button>
+          }
+          <input type="color" class="color-in" name="color" [(ngModel)]="draft.color" aria-label="Custom colour" />
+          <span class="role-chip" [style.--c]="draft.color">{{ normalized() || 'PREVIEW' }}</span>
+        </div>
+        @if (errors()['color']) {
+          <span class="error-text">{{ errors()['color'] }}</span>
+        }
+      </div>
+
+      <div class="field">
+        <span class="label"
+          >Permissions
+          <span class="opt">{{
+            editing()?.name === 'ADMIN' ? 'ADMIN always has all of them' : draft.permissions.length + ' selected'
+          }}</span></span
+        >
+        @for (g of groups(); track g.name) {
+          <div class="pgroup">
+            <label class="row gap-8 pg-head">
+              <input
+                type="checkbox"
+                class="check"
+                [checked]="groupAll(g.items)"
+                (change)="toggleGroup(g.items)"
+                [disabled]="editing()?.name === 'ADMIN'"
+              />
+              <strong>{{ g.name }}</strong>
+            </label>
+            @for (p of g.items; track p.code) {
+              <label class="perm">
+                <input
+                  type="checkbox"
+                  class="check"
+                  [checked]="editing()?.name === 'ADMIN' || draft.permissions.includes(p.code)"
+                  (change)="togglePerm(p.code)"
+                  [disabled]="editing()?.name === 'ADMIN'"
+                />
+                <span class="min0">
+                  <span class="small semibold">{{ p.label }}</span>
+                  <small class="text-3">{{ p.description }}</small>
+                </span>
+              </label>
+            }
+          </div>
+        }
+      </div>
+      @if (errors()['form'] || errors()['permissions']) {
+        <div class="callout danger">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ errors()['form'] || errors()['permissions'] }}</div>
+        </div>
+      }
+    </form>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost" (click)="formOpen.set(false)">Cancel</button>
+      <button type="submit" form="role-form" class="btn btn-primary" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="save" />
+        }
+        {{ editing() ? 'Save role' : 'Create role' }}
+      </button>
+    </div>
+  </dm-drawer>
+}

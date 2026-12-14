@@ -10,7 +10,8 @@
   stop/restart, row-count validation and **optional data transforms** (rename/drop/retype columns,
   trim, case, replace, mask, hash, value maps, date formats, computed columns, row filters).
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
-* **UI**: Angular 22 with dark/light themes and animations.
+* **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, plus a
+  demo mode that runs entirely in the browser.
 
 > Status: built in phases. See [docs/PHASES.md](docs/PHASES.md) for what is done and what is next.
 
@@ -59,7 +60,7 @@ cd backend
 ./mvnw spotless:apply      # format Java code
 ```
 
-## Run the backend (Phases 2 to 5)
+## Run the backend
 
 Build once, then start each service in its own terminal from the `backend` folder, in this order:
 
@@ -125,7 +126,19 @@ Settings (environment variables, all optional on your own machine):
 | `DATAMINE_DATA_DIR` | services using the H2 database | `./.runtime/data` |
 | `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL` / `DATAMINE_MIGRATION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema / migration service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
-| `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200` |
+| `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200,http://127.0.0.1:4200` |
 
 Set real values for the three secrets anywhere other than your own machine.
 One-command start scripts (Linux/macOS and Windows), Docker Compose and sample databases arrive in Phase 7.
+
+## Run the UI
+
+```bash
+cd frontend
+npm ci              # once
+npm start           # http://localhost:4200 (forwards /api to the gateway on :8080); sign in as admin / Admin@123
+```
+
+No backend at hand? `npm run start:mock` runs the whole app on fake data inside the browser (demo mode),
+with sample Oracle, SQL Server, PostgreSQL and Db2 databases, a live migration and every admin screen.
+More in [frontend/README.md](frontend/README.md): screens, permissions, code layout.

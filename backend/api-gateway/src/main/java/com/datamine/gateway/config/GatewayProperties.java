@@ -13,7 +13,8 @@ import java.util.List;
  */
 @ConfigurationProperties(prefix = "datamine.gateway")
 public record GatewayProperties(
-        @DefaultValue("http://localhost:4200") List<String> corsAllowedOrigins,
+        @DefaultValue({"http://localhost:4200", "http://127.0.0.1:4200"})
+        List<String> corsAllowedOrigins,
 
         @DefaultValue({
             "discovery-server",

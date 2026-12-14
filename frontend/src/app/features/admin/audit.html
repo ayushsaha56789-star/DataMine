@@ -1,0 +1,133 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="receipt_long" /> Administration</span>
+      <h1>Audit trail</h1>
+      <p class="subtitle">
+        Sign-ins, admin changes, tests, schema applies and migration runs from every service, newest first.
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-outline" (click)="exportCsv()" [disabled]="!page()?.content?.length">
+        <dm-icon name="download" /> Export page
+      </button>
+    </div>
+  </header>
+
+  <div class="card filters">
+    <div class="search-box grow">
+      <dm-icon name="search" />
+      <input
+        class="input sm"
+        placeholder="Search target or details…"
+        [(ngModel)]="search"
+        (ngModelChange)="changed(true)"
+      />
+    </div>
+    <select class="select sm" [(ngModel)]="action" (ngModelChange)="changed()" aria-label="Action">
+      <option value="">Every action</option>
+      @for (a of actions; track a) {
+        <option [value]="a">{{ label(a) }}</option>
+      }
+    </select>
+    <input
+      class="input sm user"
+      placeholder="Username"
+      [(ngModel)]="username"
+      (ngModelChange)="changed(true)"
+      aria-label="Username"
+    />
+    <div class="seg">
+      <button [class.active]="outcome === ''" (click)="setOutcome('')">All</button>
+      <button [class.active]="outcome === 'SUCCESS'" (click)="setOutcome('SUCCESS')">
+        <dm-icon name="check_circle" /> OK
+      </button>
+      <button [class.active]="outcome === 'FAILURE'" (click)="setOutcome('FAILURE')">
+        <dm-icon name="error" /> Failed
+      </button>
+    </div>
+    <div class="dates">
+      <input class="input sm" type="date" [(ngModel)]="from" (ngModelChange)="changed()" aria-label="From date" />
+      <span class="text-3">→</span>
+      <input class="input sm" type="date" [(ngModel)]="to" (ngModelChange)="changed()" aria-label="To date" />
+    </div>
+    @if (hasFilters()) {
+      <button class="btn btn-sm btn-ghost" (click)="clear()"><dm-icon name="filter_alt_off" /> Clear</button>
+    }
+  </div>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">{{ error() }}</div>
+    </div>
+  } @else if (page() === null) {
+    <div class="skeleton" style="height: 420px; border-radius: var(--radius-lg)"></div>
+  } @else if (page()!.content.length === 0) {
+    <div class="card">
+      <dm-empty icon="manage_search" title="Nothing recorded" text="No event matches these filters." />
+    </div>
+  } @else {
+    <div class="table-wrap" [class.dim]="loading()">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Who</th>
+            <th>Action</th>
+            <th>Target</th>
+            <th>Service</th>
+            <th>Outcome</th>
+            <th>IP</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (e of page()!.content; track e.id) {
+            <tr class="clickable" (click)="expanded.set(expanded() === e.id ? null : e.id)">
+              <td class="nowrap">
+                <div class="small">{{ e.timestamp | ago }}</div>
+                <small class="text-3">{{ e.timestamp | dt }}</small>
+              </td>
+              <td>
+                <div class="row gap-8 nowrap">
+                  <dm-avatar [name]="e.username || 'system'" size="sm" />
+                  <span class="small semibold">{{ e.username || 'system' }}</span>
+                </div>
+              </td>
+              <td>
+                <span [class]="'chip ' + tone(e.action)"
+                  ><dm-icon [name]="icon(e.action)" /> {{ label(e.action) }}</span
+                >
+              </td>
+              <td class="small">
+                <div class="ellipsis target">{{ e.target ?? '—' }}</div>
+                @if (e.details && expanded() !== e.id) {
+                  <small class="text-3 ellipsis target d">{{ e.details }}</small>
+                }
+                @if (expanded() === e.id && e.details) {
+                  <div class="details">{{ e.details }}</div>
+                }
+              </td>
+              <td class="small text-2 nowrap">{{ e.service }}</td>
+              <td>
+                @if (e.outcome === 'SUCCESS') {
+                  <span class="chip success"><dm-icon name="check" /> ok</span>
+                } @else {
+                  <span class="chip danger"><dm-icon name="close" /> failed</span>
+                }
+              </td>
+              <td class="mono xs text-3">{{ e.ip ?? '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <dm-pager
+      [page]="page()!.page"
+      [size]="page()!.size"
+      [totalPages]="page()!.totalPages"
+      [totalElements]="page()!.totalElements"
+      (pageChange)="load($event)"
+    />
+  }
+</div>

@@ -1,0 +1,6 @@
+# Build output & dependencies
+/dist
+/node_modules
+/.angular
+/coverage
+package-lock.json

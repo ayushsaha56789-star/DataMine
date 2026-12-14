@@ -1,0 +1,72 @@
+# DataMine UI (Angular 22)
+
+The browser app for DataMine: connections, explorer, schema sync, type mappings, migrations with a transform
+editor, and the admin area. It talks only to the API gateway (`/api/**`), as described in [`docs/API.md`](../docs/API.md).
+
+## Run it
+
+Needs Node.js 24 LTS (22.22+ also works).
+
+```bash
+cd frontend
+npm ci                 # install the pinned packages
+npm start              # http://localhost:4200 — the dev server forwards /api to the gateway on :8080
+npm run start:mock     # demo mode: no backend at all, believable fake data inside the browser
+npm run build          # production build → dist/datamine-ui/browser
+npm run build:mock     # the demo as static files (e.g. to show it anywhere)
+npm run format         # Prettier; npm run format:check only checks
+```
+
+* **Real backend**: start the six services first (see the main README), then `npm start` and sign in as
+  `admin` / `Admin@123` (or whatever `DATAMINE_ADMIN_PASSWORD` was on the first start).
+  Open the app at `http://localhost:4200` or `http://127.0.0.1:4200`: the gateway only accepts calls from the
+  addresses in `DATAMINE_CORS_ORIGINS`.
+* **Demo mode**: sign in as `admin` / `Admin@123`. Other demo users (`maya` data engineer, `omar` operator,
+  `lena` viewer, password `Demo@1234`) show how roles change the app. One migration runs live for about
+  six minutes; everything you change is kept until the browser tab is closed (sessionStorage).
+
+## Screens
+
+| Route | Screen | Permission |
+|---|---|---|
+| `/login` | Sign in | — |
+| `/` | Dashboard: KPIs, rows per day, targets, recent migrations, activity, services | `DASHBOARD_VIEW` |
+| `/connections` | Connection cards, create/edit drawer with live JDBC URL and "test before save" | `CONNECTION_READ` |
+| `/explorer` | Schemas → tables → columns, keys, indexes, sample rows, row count | `CONNECTION_USE` |
+| `/schema-sync` | Wizard: source → target → tables → options → plan (per-table SQL, warnings) → apply | `SCHEMA_READ` (apply: `SCHEMA_SYNC`) |
+| `/schema-sync/history` | Past applies with every statement | `SCHEMA_READ` |
+| `/type-mappings` | Type matrix between two engines, custom mapping rules | `SCHEMA_READ` (rules: `SCHEMA_SYNC`) |
+| `/migrations` | All migrations with live progress and filters | `MIGRATION_READ` |
+| `/migrations/new` | Wizard with the per-table transform editor and before/after preview | `MIGRATION_RUN` |
+| `/migrations/:id` | Live detail: progress ring, per-table status, job log, stop / resume / run again | `MIGRATION_READ` |
+| `/admin/users` · `/admin/roles` · `/admin/audit` · `/admin/system` | Users, roles & permission matrix, audit trail, service health | `USER_MANAGE` · `ROLE_MANAGE` · `AUDIT_READ` · `SYSTEM_MONITOR` |
+| `/profile` | Name, email, theme and accent, password, own permissions | — |
+
+Menu entries, buttons and routes follow the signed-in user's permissions; the services check them again.
+`Ctrl K` (`⌘ K`) opens the command palette.
+
+## Code layout
+
+```
+src/
+├── styles/            design system: tokens (dark/light, 5 accents), base, components, forms, animations, utilities
+├── environments/      environment.ts (real) / environment.mock.ts; backend.ts / backend.mock.ts (extra interceptors)
+└── app/
+    ├── core/          models (mirror docs/API.md), API services, auth + guards + error interceptor, theme, formatting
+    ├── shared/        UI building blocks: icons, badges, charts, pickers, drawer, dialogs, toasts, SQL viewer, palette
+    ├── layout/        the signed-in shell (sidebar, top bar)
+    ├── features/      one folder per area: auth, dashboard, connections, explorer, schema, migrations, admin, profile
+    └── mock/          the demo backend: sample catalogue, transforms in TypeScript, state, request router
+```
+
+Conventions:
+
+* Standalone components, `OnPush`, signals for state, no Zone.js (zoneless change detection).
+* Every page is lazy-loaded (`app.routes.ts`); guards check sign-in and permissions.
+* Server errors are RFC 7807 problems: field errors are shown next to the fields, other errors as toasts
+  (`core/http.ts`); background polling uses the `silent()` context so it never raises toasts.
+* Live screens poll: migration detail every 2 s while a run is active (logs with `afterId`), lists every 3 s while
+  something runs, system health every 15 s. Polling pauses while the tab is hidden.
+* The demo backend is swapped in at build time (`fileReplacements` in `angular.json`), so it is not part of the
+  production bundle.
+* Formatting: Prettier (`.prettierrc`: single quotes, 120 columns); TypeScript and templates are strict.

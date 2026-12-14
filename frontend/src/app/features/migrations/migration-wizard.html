@@ -1,0 +1,476 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="rocket_launch" /> New migration</span>
+      <h1>
+        @if (duplicateOf()) {
+          Copy of “{{ duplicateOf() }}”
+        } @else {
+          Move rows from A to B
+        }
+      </h1>
+      <p class="subtitle">
+        Missing tables are created for you. Transforms are optional and can be previewed on real rows.
+      </p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-ghost" routerLink="/migrations"><dm-icon name="close" /> Cancel</a>
+    </div>
+  </header>
+
+  <div class="card stepper-card">
+    <dm-stepper [steps]="steps" [current]="step()" (stepClick)="goTo($event)" />
+    @if (step() > 0 && source()) {
+      <div class="route-summary">
+        <dm-db-badge [type]="source()!.type" size="xs" />
+        <span class="mono small">{{ source()!.name }} · {{ sourceSchema() }}</span>
+        @if (step() > 1 && target()) {
+          <dm-icon name="arrow_forward" class="text-3" [size]="16" />
+          <dm-db-badge [type]="target()!.type" size="xs" />
+          <span class="mono small">{{ target()!.name }} · {{ targetSchema() }}</span>
+        }
+        @if (step() > 2) {
+          <span class="chip">{{ selected().length }} table{{ selected().length === 1 ? '' : 's' }}</span>
+          @if (customized()) {
+            <span class="chip accent"><dm-icon name="auto_fix_high" /> {{ customized() }} customized</span>
+          }
+        }
+      </div>
+    }
+  </div>
+
+  @switch (step()) {
+    @case (0) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="output" /> Copy from</h3>
+        </div>
+        <dm-conn-picker
+          [connections]="connections()"
+          [(connectionId)]="sourceId"
+          [(schema)]="sourceSchema"
+          [otherId]="targetId()"
+          otherLabel="target"
+        />
+      </section>
+    }
+    @case (1) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="input" /> Copy into</h3>
+          <span class="hint">any engine: Oracle ⇄ SQL Server ⇄ PostgreSQL ⇄ Db2</span>
+        </div>
+        <dm-conn-picker
+          [connections]="connections()"
+          [(connectionId)]="targetId"
+          [(schema)]="targetSchema"
+          [otherId]="sourceId()"
+          otherLabel="source"
+        />
+        @if (targetId() && targetId() === sourceId() && targetSchema() === sourceSchema()) {
+          <div class="callout warning mt-16">
+            <dm-icon name="warning" />
+            <div class="callout-body">Source and target are the same schema. Pick another schema or connection.</div>
+          </div>
+        }
+      </section>
+    }
+    @case (2) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="table" /> Tables to copy</h3>
+          <span class="hint">tables are copied in parallel, rows in primary-key order</span>
+        </div>
+        <dm-table-picker [connectionId]="sourceId()" [schema]="sourceSchema()" [(selected)]="selected" />
+      </section>
+    }
+    @case (3) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="auto_fix_high" /> Reshape the data <span class="chip">optional</span></h3>
+          <span class="hint">rename, drop, retype, mask, map, filter, compute</span>
+        </div>
+        <div class="tlist">
+          @for (s of tableSpecs(); track s.sourceTable; let i = $index) {
+            <div class="titem" [class.custom]="isCustom(s)" [style.--i]="i">
+              <dm-icon name="table" class="text-3" />
+              <div class="grow min0">
+                <div class="row gap-6 wrap">
+                  <span class="mono semibold">{{ s.sourceTable }}</span>
+                  <dm-icon name="arrow_forward" class="text-3" [size]="14" />
+                  <span class="mono text-accent">{{ targetName(s) }}</span>
+                </div>
+                @if (isCustom(s)) {
+                  <div class="row wrap gap-4 mt-4">
+                    @for (x of settingsOf(s); track x) {
+                      <span class="chip accent">{{ x }}</span>
+                    }
+                  </div>
+                } @else {
+                  <small class="text-3">Copied as it is</small>
+                }
+              </div>
+              @if (isCustom(s)) {
+                <button class="btn btn-sm btn-ghost" (click)="resetSpec(s.sourceTable)">Reset</button>
+              }
+              <button
+                class="btn btn-sm"
+                [class.btn-primary]="!isCustom(s)"
+                [class.btn-outline]="isCustom(s)"
+                (click)="editing.set(s.sourceTable)"
+              >
+                <dm-icon name="tune" /> {{ isCustom(s) ? 'Edit' : 'Customize' }}
+              </button>
+              <button
+                class="icon-btn"
+                (click)="removeTable(s.sourceTable)"
+                aria-label="Remove table"
+                data-tip="Remove from migration"
+              >
+                <dm-icon name="close" />
+              </button>
+            </div>
+          }
+        </div>
+      </section>
+    }
+    @case (4) {
+      <section class="grid grid-2" animate.enter="a-fade-up">
+        <div class="card card-pad-lg">
+          <div class="section-title">
+            <h3><dm-icon name="speed" /> Speed</h3>
+          </div>
+          <div class="form-stack">
+            <div class="field">
+              <div class="range-head">
+                <label for="o-par">Tables in parallel</label>
+                <span class="value">{{ options().parallelism }}</span>
+              </div>
+              <input
+                id="o-par"
+                type="range"
+                class="range"
+                min="1"
+                max="16"
+                [value]="options().parallelism"
+                [style.--pct]="((options().parallelism - 1) / 15) * 100 + '%'"
+                (input)="setNumber('parallelism', $any($event.target).value)"
+              />
+              <span class="help">How many tables are copied at the same time (1–16).</span>
+            </div>
+            <div class="field">
+              <label for="o-chunk">Rows per commit</label>
+              <div class="row gap-6 wrap">
+                @for (p of chunkPresets; track p) {
+                  <button
+                    class="chip clickable"
+                    [class.on]="options().chunkSize === p"
+                    (click)="setOption('chunkSize', p)"
+                  >
+                    {{ p | num }}
+                  </button>
+                }
+                <input
+                  id="o-chunk"
+                  class="input sm mono num-in"
+                  type="number"
+                  min="10"
+                  max="50000"
+                  [value]="options().chunkSize"
+                  (change)="setNumber('chunkSize', $any($event.target).value)"
+                />
+              </div>
+              <span class="help"
+                >One commit per chunk; a stop or crash resumes after the last one. Large columns use at most 100.</span
+              >
+            </div>
+            <div class="field">
+              <label for="o-fetch">Fetch size</label>
+              <input
+                id="o-fetch"
+                class="input sm mono num-in"
+                type="number"
+                min="10"
+                max="100000"
+                [value]="options().fetchSize"
+                (change)="setNumber('fetchSize', $any($event.target).value)"
+              />
+              <span class="help">Rows the driver reads per round trip (10–100,000).</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="col gap-16">
+          <div class="card card-pad-lg">
+            <div class="section-title">
+              <h3><dm-icon name="layers" /> Existing rows on the target</h3>
+            </div>
+            <div class="radio-cards">
+              <button
+                type="button"
+                class="radio-card"
+                [class.on]="options().loadMode === 'TRUNCATE_INSERT'"
+                (click)="setLoadMode('TRUNCATE_INSERT')"
+              >
+                <span class="rc-title"><dm-icon name="cleaning_services" /> Replace</span>
+                <span class="rc-desc">Empty each target table first (TRUNCATE, or DELETE when refused).</span>
+              </button>
+              <button
+                type="button"
+                class="radio-card"
+                [class.on]="options().loadMode === 'APPEND'"
+                (click)="setLoadMode('APPEND')"
+              >
+                <span class="rc-title"><dm-icon name="playlist_add" /> Append</span>
+                <span class="rc-desc">Keep what is there and add the rows.</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="card card-pad-lg">
+            <div class="section-title">
+              <h3><dm-icon name="error_med" /> Bad rows</h3>
+            </div>
+            <div class="field">
+              <div class="range-head">
+                <label for="o-err">Rows a table may skip</label>
+                <span class="value">{{ options().maxErrorRows === 0 ? 'none' : (options().maxErrorRows | num) }}</span>
+              </div>
+              <input
+                id="o-err"
+                class="input sm mono num-in"
+                type="number"
+                min="0"
+                max="1000000"
+                [value]="options().maxErrorRows"
+                (change)="setNumber('maxErrorRows', $any($event.target).value)"
+              />
+              <span class="help">
+                0 = strict: the first row a transform or the target refuses fails the table. Above 0, such rows are
+                skipped and logged, and the run ends “with warnings”.
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-pad-lg span-all">
+          <div class="section-title">
+            <h3><dm-icon name="construction" /> Structure</h3>
+          </div>
+          <div class="grid grid-2 gap-12">
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Create missing tables</strong
+                ><span>With your column settings and custom type rules</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().createMissingTables"
+                (change)="setOption('createMissingTables', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Indexes on created tables</strong><span>Built after the data, which is faster</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includeIndexes"
+                (change)="setOption('includeIndexes', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Foreign keys</strong><span>Added at the end; keys of existing tables come back too</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().applyForeignKeys"
+                (change)="setOption('applyForeignKeys', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Move identity counters</strong><span>New rows continue after the copied ids</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().resetIdentity"
+                (change)="setOption('resetIdentity', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Check row counts</strong><span>Target = rows before + rows written</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().validateRowCounts"
+                (change)="setOption('validateRowCounts', $any($event.target).checked)"
+              />
+            </label>
+            <div class="field">
+              <span class="label">Names of created tables and columns</span>
+              <div class="seg block">
+                @for (n of nameCases; track n.key) {
+                  <button [class.active]="options().nameCase === n.key" (click)="setOption('nameCase', n.key)">
+                    {{ n.label }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    }
+    @case (5) {
+      <section class="review" animate.enter="a-fade-up">
+        <div class="card card-pad-lg">
+          <div class="form-stack">
+            <div class="field">
+              <label for="m-name">Name <span class="req">*</span></label>
+              <input id="m-name" class="input" [(ngModel)]="name" maxlength="100" placeholder="e.g. HR to Postgres" />
+              @if (errors()['name']) {
+                <span class="error-text">{{ errors()['name'] }}</span>
+              }
+            </div>
+            <div class="field">
+              <label for="m-desc">Description <span class="opt">optional</span></label>
+              <textarea id="m-desc" class="textarea" [(ngModel)]="description" rows="2" maxlength="1000"></textarea>
+            </div>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Start right away</strong
+                ><span>Otherwise it is saved as a draft you can start later</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="startNow()"
+                (change)="startNow.set($any($event.target).checked)"
+              />
+            </label>
+
+            @if (tableErrors().length || otherErrors().length || formError()) {
+              <div class="callout danger" animate.enter="a-shake">
+                <dm-icon name="error" />
+                <div class="callout-body">
+                  <strong>The server found something to fix</strong>
+                  <ul>
+                    @for (e of tableErrors(); track e.table) {
+                      <li>
+                        <span class="mono">{{ e.table }}:</span> {{ e.message }}
+                      </li>
+                    }
+                    @for (e of otherErrors(); track e.field) {
+                      <li>{{ e.field }}: {{ e.message }}</li>
+                    }
+                    @if (formError()) {
+                      <li>{{ formError() }}</li>
+                    }
+                  </ul>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="card card-pad-lg summary">
+          <div class="sum-route">
+            @if (source(); as s) {
+              <div class="end">
+                <dm-db-badge [type]="s.type" size="lg" />
+                <strong class="ellipsis">{{ s.name }}</strong>
+                <span class="mono small text-3">{{ sourceSchema() }}</span>
+              </div>
+            }
+            <div class="beam"><i></i><i></i><i></i></div>
+            @if (target(); as t) {
+              <div class="end">
+                <dm-db-badge [type]="t.type" size="lg" />
+                <strong class="ellipsis">{{ t.name }}</strong>
+                <span class="mono small text-3">{{ targetSchema() }}</span>
+              </div>
+            }
+          </div>
+          <div class="facts">
+            <div>
+              <span class="stat-label">Tables</span><strong>{{ selected().length }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Customized</span><strong>{{ customized() }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Parallel</span><strong>{{ options().parallelism }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Chunk</span><strong>{{ options().chunkSize | num }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Mode</span
+              ><strong>{{ options().loadMode === 'APPEND' ? 'Append' : 'Replace' }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Bad rows</span
+              ><strong>{{ options().maxErrorRows ? (options().maxErrorRows | num) : 'strict' }}</strong>
+            </div>
+          </div>
+          <div class="ttags">
+            @for (s of tableSpecs(); track s.sourceTable) {
+              <span
+                class="chip mono"
+                [class.accent]="isCustom(s)"
+                [class.danger]="!!errors()['table:' + s.sourceTable]"
+                >{{ s.sourceTable }}</span
+              >
+            }
+          </div>
+        </div>
+      </section>
+    }
+  }
+
+  <div class="wizard-nav">
+    <button class="btn btn-ghost" (click)="back()" [disabled]="step() === 0"><dm-icon name="arrow_back" /> Back</button>
+    <span class="text-3 small hide-sm">
+      Step {{ step() + 1 }} of {{ steps.length }}
+      @if (step() === 3) {
+        · you can skip this step
+      }
+    </span>
+    @if (step() < 5) {
+      <button class="btn btn-primary" (click)="next()" [disabled]="!canNext()">
+        {{ step() === 3 && customized() === 0 ? 'Skip' : 'Next' }} <dm-icon name="arrow_forward" />
+      </button>
+    } @else {
+      <button class="btn btn-primary btn-lg" (click)="create()" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span> Checking tables…
+        } @else if (startNow()) {
+          <dm-icon name="rocket_launch" /> Create & start
+        } @else {
+          <dm-icon name="save" /> Save draft
+        }
+      </button>
+    }
+  </div>
+</div>
+
+@if (editing(); as table) {
+  <dm-transform-editor
+    [connectionId]="sourceId()!"
+    [schema]="sourceSchema()!"
+    [spec]="specFor(table)"
+    [targetType]="target()?.type ?? null"
+    [nameCase]="options().nameCase"
+    [catalogue]="catalogue()"
+    [takenNames]="takenNames(table)"
+    (closed)="editing.set(null)"
+    (saved)="saveSpec($event)"
+  />
+}

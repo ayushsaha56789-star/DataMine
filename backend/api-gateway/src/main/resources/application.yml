@@ -39,7 +39,7 @@ datamine:
     jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
     issuer: datamine
   gateway:
-    cors-allowed-origins: ${DATAMINE_CORS_ORIGINS:http://localhost:4200}
+    cors-allowed-origins: ${DATAMINE_CORS_ORIGINS:http://localhost:4200,http://127.0.0.1:4200}
 
 eureka:
   client:

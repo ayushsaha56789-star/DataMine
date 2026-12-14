@@ -1,0 +1,295 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="swap_horiz" /> Type mappings</span>
+      <h1>How types travel</h1>
+      <p class="subtitle">
+        Every native type goes through a portable type on its way to the target. Lossy steps are flagged; your own rules
+        win over the built-in choice.
+      </p>
+    </div>
+    <div class="actions">
+      <button *dmCan="'SCHEMA_SYNC'" class="btn btn-primary" (click)="openForm()">
+        <dm-icon name="add" /> New rule
+      </button>
+    </div>
+  </header>
+
+  <section class="card pickers">
+    <div class="side">
+      <span class="stat-label">From</span>
+      <div class="engines">
+        @for (t of types; track t) {
+          <button class="eng" [class.on]="source() === t" (click)="setSource(t)" [attr.data-tip]="dbMeta[t].label">
+            <dm-db-badge [type]="t" size="md" />
+          </button>
+        }
+      </div>
+    </div>
+    <button class="swap" (click)="swap()" aria-label="Swap source and target" data-tip="Swap">
+      <dm-icon name="swap_horiz" />
+    </button>
+    <div class="side">
+      <span class="stat-label">To</span>
+      <div class="engines">
+        @for (t of types; track t) {
+          <button class="eng" [class.on]="target() === t" (click)="setTarget(t)" [attr.data-tip]="dbMeta[t].label">
+            <dm-db-badge [type]="t" size="md" />
+          </button>
+        }
+      </div>
+    </div>
+    <div class="grow"></div>
+    <div class="mini-stats">
+      <div>
+        <span class="stat-label">Types</span><strong>{{ stats().total }}</strong>
+      </div>
+      <div>
+        <span class="stat-label">Lossy</span><strong class="text-warning">{{ stats().lossy }}</strong>
+      </div>
+      <div>
+        <span class="stat-label">By rule</span><strong class="text-accent">{{ stats().rules }}</strong>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="toolbar mb-12">
+      <div class="search-box grow">
+        <dm-icon name="search" />
+        <input
+          class="input sm"
+          placeholder="Filter types…"
+          [value]="search()"
+          (input)="search.set($any($event.target).value)"
+        />
+      </div>
+      <label class="row gap-8 small text-2 pointer">
+        <input
+          type="checkbox"
+          class="switch"
+          [checked]="onlyLossy()"
+          (change)="onlyLossy.set($any($event.target).checked)"
+        />
+        Only lossy
+      </label>
+    </div>
+
+    @if (error()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body">{{ error() }}</div>
+      </div>
+    } @else if (rows() === null) {
+      @for (s of [1, 2, 3, 4, 5, 6, 7, 8]; track s) {
+        <div class="skeleton" style="height: 38px; margin-bottom: 6px"></div>
+      }
+    } @else {
+      <div class="table-wrap matrix">
+        <table class="table compact">
+          <thead>
+            <tr>
+              <th>{{ dbMeta[source()].label }}</th>
+              <th>Portable</th>
+              <th></th>
+              <th>{{ dbMeta[target()].label }}</th>
+              <th>Notes</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of filtered(); track r.sourceType) {
+              <tr [class.lossy]="r.lossy">
+                <td>
+                  <span class="chip mono">{{ r.sourceType }}</span>
+                </td>
+                <td class="mono small text-3">{{ r.canonical }}</td>
+                <td class="text-3"><dm-icon name="arrow_forward" [size]="16" /></td>
+                <td>
+                  <span class="chip mono accent">{{ r.targetType }}</span>
+                  @if (r.ruleApplied) {
+                    <span class="chip info">rule</span>
+                  }
+                </td>
+                <td class="small">
+                  @if (r.lossy) {
+                    <span class="chip warning"><dm-icon name="warning" /> lossy</span>
+                  }
+                  @if (r.note) {
+                    <span class="text-2"> {{ r.note }}</span>
+                  }
+                </td>
+                <td class="right">
+                  <button
+                    *dmCan="'SCHEMA_SYNC'"
+                    class="icon-btn"
+                    (click)="openForm(r)"
+                    data-tip="Override with a rule"
+                    aria-label="Override with a rule"
+                  >
+                    <dm-icon name="edit_note" />
+                  </button>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="text-3">Nothing matches.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+
+  <section class="card">
+    <div class="section-title">
+      <h3><dm-icon name="rule" /> Custom rules</h3>
+      <span class="hint">the most specific rule wins: both engines named, then one, then any → any</span>
+    </div>
+    @if (rules() === null) {
+      <div class="skeleton" style="height: 120px"></div>
+    } @else {
+      <div class="rules stagger">
+        @for (r of rules(); track r.id; let i = $index) {
+          <div class="rule" [style.--i]="i">
+            <div class="rule-route">
+              @if (r.sourceDb) {
+                <dm-db-badge [type]="r.sourceDb" size="sm" />
+              } @else {
+                <span class="any">any</span>
+              }
+              <span class="chip mono">{{ r.sourceTypeName }}</span>
+              <dm-icon name="arrow_forward" class="text-3" [size]="16" />
+              @if (r.targetDb) {
+                <dm-db-badge [type]="r.targetDb" size="sm" />
+              } @else {
+                <span class="any">any</span>
+              }
+              <span class="chip mono accent">{{ r.targetDefinition }}</span>
+            </div>
+            <div class="grow small text-2 min0">
+              {{ r.description }}
+              <div class="xs text-3">by {{ r.createdBy }} · {{ r.createdAt | ago }}</div>
+            </div>
+            <button
+              *dmCan="'SCHEMA_SYNC'"
+              class="icon-btn"
+              (click)="remove(r)"
+              aria-label="Delete rule"
+              data-tip="Delete"
+            >
+              <dm-icon name="delete" />
+            </button>
+          </div>
+        } @empty {
+          <dm-empty
+            icon="rule"
+            title="No custom rules"
+            text="The built-in mapping is used everywhere. Add a rule to force a type, e.g. NUMBER → NUMERIC({precision},{scale})."
+          />
+        }
+      </div>
+    }
+  </section>
+</div>
+
+@if (formOpen()) {
+  <dm-drawer
+    title="New mapping rule"
+    subtitle="Force how a native type is written on a target"
+    icon="rule"
+    (closed)="formOpen.set(false)"
+  >
+    <form id="rule-form" class="form-stack" (ngSubmit)="save()" novalidate>
+      <div class="form-grid">
+        <div class="field">
+          <label for="r-sdb">Source engine</label>
+          <select id="r-sdb" class="select" name="sourceDb" [(ngModel)]="draft.sourceDb">
+            <option value="">Any engine</option>
+            @for (t of types; track t) {
+              <option [value]="t">{{ dbMeta[t].label }}</option>
+            }
+          </select>
+        </div>
+        <div class="field">
+          <label for="r-tdb">Target engine</label>
+          <select id="r-tdb" class="select" name="targetDb" [(ngModel)]="draft.targetDb">
+            <option value="">Any engine</option>
+            @for (t of types; track t) {
+              <option [value]="t">{{ dbMeta[t].label }}</option>
+            }
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="r-src">Source type name <span class="req">*</span></label>
+        <input
+          id="r-src"
+          class="input mono"
+          name="sourceTypeName"
+          [(ngModel)]="draft.sourceTypeName"
+          placeholder="NUMBER"
+          spellcheck="false"
+        />
+        @if (errors()['sourceTypeName']) {
+          <span class="error-text">{{ errors()['sourceTypeName'] }}</span>
+        } @else {
+          <span class="help">The native name only, without size (stored in upper case).</span>
+        }
+      </div>
+      <div class="field">
+        <label for="r-def">Target type <span class="req">*</span></label>
+        <input
+          id="r-def"
+          class="input mono"
+          name="targetDefinition"
+          [(ngModel)]="draft.targetDefinition"
+          placeholder="NUMERIC({precision},{scale})"
+          spellcheck="false"
+        />
+        <div class="row wrap gap-6">
+          @for (p of placeholders; track p) {
+            <button type="button" class="chip clickable mono" (click)="addPlaceholder(p)">+ {{ p }}</button>
+          }
+        </div>
+        @if (errors()['targetDefinition']) {
+          <span class="error-text">{{ errors()['targetDefinition'] }}</span>
+        } @else if (draft.targetDefinition) {
+          <span class="help"
+            >Example: <span class="mono text-accent">{{ preview() }}</span></span
+          >
+        }
+      </div>
+      <div class="field">
+        <label for="r-desc">Why <span class="opt">optional</span></label>
+        <textarea
+          id="r-desc"
+          class="textarea"
+          name="description"
+          [(ngModel)]="draft.description"
+          rows="2"
+          maxlength="500"
+        ></textarea>
+      </div>
+      @if (errors()['form']) {
+        <div class="callout danger">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ errors()['form'] }}</div>
+        </div>
+      }
+    </form>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost" (click)="formOpen.set(false)">Cancel</button>
+      <button type="submit" form="rule-form" class="btn btn-primary" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="save" />
+        }
+        Save rule
+      </button>
+    </div>
+  </dm-drawer>
+}

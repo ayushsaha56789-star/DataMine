@@ -1,0 +1,101 @@
+.filters {
+  padding: 12px;
+}
+
+.env {
+  width: 190px;
+}
+
+.cards {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+
+.conn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+
+  h3 {
+    font-size: 1.02rem;
+  }
+}
+
+// Soft engine-coloured glow in the corner of each card.
+.glow {
+  position: absolute;
+  top: -60px;
+  right: -60px;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  filter: blur(46px);
+  opacity: 0.22;
+  pointer-events: none;
+  transition: opacity 0.4s;
+
+  .conn:hover & {
+    opacity: 0.4;
+  }
+}
+
+.min0 {
+  min-width: 0;
+}
+
+.addr {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-2);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 0.82rem;
+  color: var(--text-2);
+
+  span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  dm-icon {
+    color: var(--text-3);
+  }
+}
+
+.health {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  background: var(--surface-hover);
+  color: var(--text-2);
+
+  &.success {
+    background: var(--success-bg);
+  }
+  &.danger {
+    background: var(--danger-bg);
+  }
+}
+
+footer {
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.icon-btn.danger:hover {
+  color: var(--danger);
+  background: var(--danger-bg);
+}

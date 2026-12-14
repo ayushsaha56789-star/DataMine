@@ -1,0 +1,53 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+
+  .search-box {
+    min-width: 240px;
+  }
+
+  .select {
+    width: 210px;
+  }
+  .user {
+    width: 150px;
+  }
+}
+
+.dates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  .input {
+    width: 150px;
+  }
+}
+
+.target {
+  display: block;
+  max-width: 320px;
+
+  &.d {
+    font-size: 0.74rem;
+  }
+}
+
+.details {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-width: 480px;
+}
+
+.dim {
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}

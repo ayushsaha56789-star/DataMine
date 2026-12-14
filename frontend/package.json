@@ -1,0 +1,40 @@
+{
+  "name": "datamine-ui",
+  "version": "1.0.0",
+  "description": "DataMine \u2014 cross-database schema sync & data migration studio (Angular UI)",
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "start:mock": "ng serve --configuration mock",
+    "build": "ng build",
+    "build:mock": "ng build --configuration mock-build",
+    "watch": "ng build --watch --configuration development",
+    "format": "prettier --write \"src/**/*.{ts,html,scss,json}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,html,scss,json}\""
+  },
+  "private": true,
+  "packageManager": "npm@11.21.3",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+  },
+  "dependencies": {
+    "@angular/common": "22.3.3",
+    "@angular/compiler": "22.3.3",
+    "@angular/core": "22.3.3",
+    "@angular/forms": "22.3.3",
+    "@angular/platform-browser": "22.3.3",
+    "@angular/router": "22.3.3",
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/space-grotesk": "5.3.1",
+    "material-symbols": "0.50.0",
+    "rxjs": "7.8.2",
+    "tslib": "2.9.1"
+  },
+  "devDependencies": {
+    "@angular/build": "22.3.1",
+    "@angular/cli": "22.3.1",
+    "@angular/compiler-cli": "22.3.3",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3"
+  }
+}

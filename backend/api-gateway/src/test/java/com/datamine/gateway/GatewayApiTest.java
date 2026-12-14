@@ -89,15 +89,18 @@ class GatewayApiTest {
 
     @Test
     void corsPreflightFromTheUiIsAllowed() throws Exception {
-        HttpRequest preflight = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/users"))
-                .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
-                .header("Origin", "http://localhost:4200")
-                .header("Access-Control-Request-Method", "POST")
-                .header("Access-Control-Request-Headers", "authorization,content-type")
-                .build();
-        HttpResponse<String> r = send(preflight);
-        assertThat(r.statusCode()).isEqualTo(200);
-        assertThat(r.headers().firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:4200");
+        // The dev server can be opened as localhost or 127.0.0.1; both are allowed by default.
+        for (String origin : new String[] {"http://localhost:4200", "http://127.0.0.1:4200"}) {
+            HttpRequest preflight = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/users"))
+                    .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                    .header("Origin", origin)
+                    .header("Access-Control-Request-Method", "POST")
+                    .header("Access-Control-Request-Headers", "authorization,content-type")
+                    .build();
+            HttpResponse<String> r = send(preflight);
+            assertThat(r.statusCode()).isEqualTo(200);
+            assertThat(r.headers().firstValue("Access-Control-Allow-Origin")).hasValue(origin);
+        }
 
         HttpRequest evil = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/users"))
                 .method("OPTIONS", HttpRequest.BodyPublishers.noBody())

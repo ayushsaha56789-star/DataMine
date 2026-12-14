@@ -1,0 +1,208 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="cable" /> Connections</span>
+      <h1>Your databases</h1>
+      <p class="subtitle">
+        Saved profiles with encrypted passwords. Test them, browse them, use them in sync and migrations.
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-ghost" (click)="load()" aria-label="Reload"><dm-icon name="refresh" /></button>
+      <button *dmCan="'CONNECTION_WRITE'" class="btn btn-primary" (click)="openNew()">
+        <dm-icon name="add_link" /> New connection
+      </button>
+    </div>
+  </header>
+
+  <section class="grid grid-4 stagger">
+    <dm-stat style="--i: 0" label="Total" icon="database" [value]="stats()?.total" hint="saved profiles" />
+    <dm-stat
+      style="--i: 1"
+      label="Healthy"
+      icon="check_circle"
+      tone="success"
+      [value]="stats()?.healthy"
+      hint="last test passed"
+    />
+    <dm-stat
+      style="--i: 2"
+      label="Failing"
+      icon="error"
+      tone="danger"
+      [value]="stats()?.failing"
+      hint="last test failed"
+    />
+    <dm-stat
+      style="--i: 3"
+      label="Untested"
+      icon="help"
+      tone="warning"
+      [value]="stats()?.untested"
+      hint="never tested"
+    />
+  </section>
+
+  <div class="toolbar card filters">
+    <div class="search-box grow">
+      <dm-icon name="search" />
+      <input
+        class="input"
+        placeholder="Search name, host, user, tag…"
+        [value]="search()"
+        (input)="search.set($any($event.target).value)"
+      />
+    </div>
+    <div class="seg">
+      <button [class.active]="!typeFilter()" (click)="typeFilter.set(null)">All</button>
+      @for (t of dbTypes; track t) {
+        <button [class.active]="typeFilter() === t" (click)="typeFilter.set(typeFilter() === t ? null : t)">
+          {{ dbMeta[t].short }}
+          @if (countByType()[t]) {
+            <span class="count">{{ countByType()[t] }}</span>
+          }
+        </button>
+      }
+    </div>
+    <select
+      class="select env"
+      [value]="envFilter() ?? ''"
+      (change)="envFilter.set($any($event.target).value || null)"
+      aria-label="Environment"
+    >
+      <option value="">Every environment</option>
+      @for (e of envs; track e) {
+        <option [value]="e">{{ envMeta[e].label }}</option>
+      }
+    </select>
+  </div>
+
+  @if (connections() === null) {
+    <div class="cards">
+      @for (s of [1, 2, 3, 4, 5, 6]; track s) {
+        <div class="skeleton" style="height: 210px; border-radius: var(--radius-lg)"></div>
+      }
+    </div>
+  } @else if (loadError()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">
+        <strong>Connections are not available</strong>
+        {{ loadError() }}
+      </div>
+      <button class="btn btn-sm btn-outline" (click)="load()">Retry</button>
+    </div>
+  } @else if (filtered().length === 0) {
+    <div class="card">
+      @if ((connections() ?? []).length === 0) {
+        <dm-empty
+          icon="cable"
+          title="No connections yet"
+          text="Add your first Oracle, SQL Server, PostgreSQL or Db2 database."
+        >
+          <button *dmCan="'CONNECTION_WRITE'" class="btn btn-primary" (click)="openNew()">
+            <dm-icon name="add_link" /> New connection
+          </button>
+        </dm-empty>
+      } @else {
+        <dm-empty icon="search_off" title="Nothing matches" text="Try another search or clear the filters." />
+      }
+    </div>
+  } @else {
+    <div class="cards stagger">
+      @for (c of filtered(); track c.id; let i = $index) {
+        <article class="conn card card-hover" [style.--i]="i">
+          <span
+            class="glow"
+            [style.background]="'linear-gradient(135deg,' + dbMeta[c.type].from + ',' + dbMeta[c.type].to + ')'"
+          ></span>
+          <header class="row gap-12">
+            <dm-db-badge [type]="c.type" size="lg" />
+            <div class="grow min0">
+              <h3 class="ellipsis" [attr.title]="c.name">{{ c.name }}</h3>
+              <span class="text-3 small">{{ dbMeta[c.type].label }}</span>
+            </div>
+            <span class="chip {{ envMeta[c.environment].cls }}">
+              <dm-icon [name]="envMeta[c.environment].icon" /> {{ envMeta[c.environment].label }}
+            </span>
+          </header>
+
+          <div class="addr mono ellipsis" [attr.title]="c.jdbcUrl">
+            @if (c.jdbcUrlOverride) {
+              {{ c.jdbcUrlOverride }}
+            } @else {
+              {{ c.host }}:{{ c.port }}/{{ c.database }}
+            }
+          </div>
+
+          <div class="meta">
+            <span><dm-icon name="person" [size]="16" /> {{ c.username }}</span>
+            @if (c.defaultSchema) {
+              <span><dm-icon name="folder" [size]="16" /> {{ c.defaultSchema }}</span>
+            }
+            @if (c.ssl) {
+              <span><dm-icon name="lock" [size]="16" /> SSL</span>
+            }
+          </div>
+
+          @if (c.tags.length) {
+            <div class="row wrap gap-4">
+              @for (t of c.tags; track t) {
+                <span class="chip outline">#{{ t }}</span>
+              }
+            </div>
+          }
+
+          <div class="health" [class]="'health ' + testTone(c)">
+            <span
+              class="dot"
+              [class.success]="c.lastTestStatus === 'SUCCESS'"
+              [class.danger]="c.lastTestStatus === 'FAILED'"
+            ></span>
+            <span class="grow min0 ellipsis" [attr.title]="c.lastTestMessage">
+              @if (c.lastTestStatus) {
+                {{ c.lastTestStatus === 'SUCCESS' ? c.serverVersion || c.lastTestMessage : c.lastTestMessage }}
+              } @else {
+                Never tested
+              }
+            </span>
+            @if (c.lastTestedAt) {
+              <small class="text-3 nowrap">{{ c.lastTestedAt | ago }}</small>
+            }
+          </div>
+
+          <footer class="row gap-6">
+            <button
+              *dmCan="'CONNECTION_USE'"
+              class="btn btn-sm btn-outline"
+              (click)="test(c)"
+              [disabled]="isTesting(c.id)"
+            >
+              @if (isTesting(c.id)) {
+                <span class="spinner"></span> Testing
+              } @else {
+                <dm-icon name="network_check" /> Test
+              }
+            </button>
+            <button *dmCan="'CONNECTION_USE'" class="btn btn-sm btn-ghost" (click)="explore(c)">
+              <dm-icon name="travel_explore" /> Explore
+            </button>
+            <span class="grow"></span>
+            <ng-container *dmCan="'CONNECTION_WRITE'">
+              <button class="icon-btn" (click)="openEdit(c)" data-tip="Edit" aria-label="Edit connection">
+                <dm-icon name="edit" />
+              </button>
+              <button class="icon-btn danger" (click)="remove(c)" data-tip="Delete" aria-label="Delete connection">
+                <dm-icon name="delete" />
+              </button>
+            </ng-container>
+          </footer>
+        </article>
+      }
+    </div>
+  }
+</div>
+
+@if (formOpen()) {
+  <dm-connection-form [connection]="editing()" [types]="types()" (closed)="closeForm()" (saved)="onSaved($event)" />
+}

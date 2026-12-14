@@ -1,0 +1,357 @@
+<dm-drawer
+  [title]="isEdit() ? 'Edit connection' : 'New connection'"
+  [subtitle]="isEdit() ? connection()!.name : 'Plug in a database: Oracle, SQL Server, PostgreSQL or Db2'"
+  [icon]="isEdit() ? 'edit' : 'add_link'"
+  width="640px"
+  (closed)="closed.emit()"
+>
+  <form class="form-stack" (ngSubmit)="save()" novalidate id="conn-form">
+    <div class="field">
+      <span class="label">Engine</span>
+      <div class="engines">
+        @for (t of types(); track t.type) {
+          <button type="button" class="engine" [class.on]="d.type === t.type" (click)="pickType(t.type)">
+            <dm-db-badge [type]="t.type" size="md" />
+            <span class="ellipsis">{{ dbMeta[t.type].vendor }}</span>
+          </button>
+        }
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="cf-name">Name <span class="req">*</span></label>
+      <input
+        id="cf-name"
+        class="input"
+        name="name"
+        [(ngModel)]="d.name"
+        placeholder="e.g. HR prod (Oracle)"
+        maxlength="100"
+      />
+      @if (err('name')) {
+        <span class="error-text">{{ err('name') }}</span>
+      }
+    </div>
+
+    <div class="form-grid host-grid">
+      <div class="field span-2">
+        <label for="cf-host">Host <span class="req">*</span></label>
+        <input
+          id="cf-host"
+          class="input mono"
+          name="host"
+          [(ngModel)]="d.host"
+          placeholder="db.example.com"
+          [disabled]="!!d.jdbcUrlOverride.trim()"
+          spellcheck="false"
+        />
+        @if (err('host')) {
+          <span class="error-text">{{ err('host') }}</span>
+        } @else if (d.type === 'SQLSERVER') {
+          <span class="help">A named instance works too: host\INSTANCE</span>
+        }
+      </div>
+      <div class="field">
+        <label for="cf-port">Port</label>
+        <input
+          id="cf-port"
+          class="input mono"
+          name="port"
+          type="number"
+          min="1"
+          max="65535"
+          [(ngModel)]="d.port"
+          [placeholder]="info(d.type)?.defaultPort ?? ''"
+          [disabled]="!!d.jdbcUrlOverride.trim()"
+        />
+        @if (err('port')) {
+          <span class="error-text">{{ err('port') }}</span>
+        }
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="cf-db">{{ info(d.type)?.databaseLabel ?? 'Database' }} <span class="req">*</span></label>
+        <input
+          id="cf-db"
+          class="input mono"
+          name="database"
+          [(ngModel)]="d.database"
+          [placeholder]="info(d.type)?.defaultDatabase ?? ''"
+          [disabled]="!!d.jdbcUrlOverride.trim()"
+          spellcheck="false"
+        />
+        @if (err('database')) {
+          <span class="error-text">{{ err('database') }}</span>
+        }
+      </div>
+      @if (d.type === 'ORACLE') {
+        <div class="field">
+          <span class="label">Connect with</span>
+          <div class="seg block">
+            <button
+              type="button"
+              [class.active]="d.oracleConnectMode === 'SERVICE_NAME'"
+              (click)="d.oracleConnectMode = 'SERVICE_NAME'"
+            >
+              Service name
+            </button>
+            <button type="button" [class.active]="d.oracleConnectMode === 'SID'" (click)="d.oracleConnectMode = 'SID'">
+              SID
+            </button>
+          </div>
+        </div>
+      } @else {
+        <div class="field">
+          <label for="cf-schema">Default schema <span class="opt">optional</span></label>
+          <input
+            id="cf-schema"
+            class="input mono"
+            name="defaultSchema"
+            [(ngModel)]="d.defaultSchema"
+            spellcheck="false"
+          />
+          <span class="help">{{ info(d.type)?.defaultSchemaHint }}</span>
+        </div>
+      }
+    </div>
+
+    @if (d.type === 'ORACLE') {
+      <div class="field">
+        <label for="cf-schema2">Default schema <span class="opt">optional</span></label>
+        <input
+          id="cf-schema2"
+          class="input mono"
+          name="defaultSchema2"
+          [(ngModel)]="d.defaultSchema"
+          spellcheck="false"
+        />
+        <span class="help">{{ info(d.type)?.defaultSchemaHint }}</span>
+      </div>
+    }
+
+    <div class="form-grid">
+      <div class="field">
+        <label for="cf-user">User <span class="req">*</span></label>
+        <input
+          id="cf-user"
+          class="input mono"
+          name="username"
+          [(ngModel)]="d.username"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        @if (err('username')) {
+          <span class="error-text">{{ err('username') }}</span>
+        }
+      </div>
+      <div class="field">
+        <label for="cf-pass">Password</label>
+        <div class="input-icon">
+          <dm-icon name="key" />
+          <input
+            id="cf-pass"
+            class="input"
+            name="password"
+            [type]="showPassword() ? 'text' : 'password'"
+            [(ngModel)]="d.password"
+            autocomplete="new-password"
+            [placeholder]="isEdit() && connection()!.hasPassword ? 'Saved (leave empty to keep)' : ''"
+          />
+          <span class="trail">
+            <button
+              type="button"
+              class="icon-btn"
+              (click)="showPassword.set(!showPassword())"
+              aria-label="Show password"
+            >
+              <dm-icon [name]="showPassword() ? 'visibility_off' : 'visibility'" />
+            </button>
+          </span>
+        </div>
+        <span class="help">Encrypted with AES-256-GCM, never sent back to the browser.</span>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="label">Environment</span>
+      <div class="seg block">
+        @for (e of environments; track e) {
+          <button type="button" [class.active]="d.environment === e" (click)="d.environment = e">
+            <dm-icon [name]="envMeta[e].icon" /> {{ envMeta[e].label }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <label class="switch-row">
+      <span class="sr-text">
+        <strong>Encrypted connection (SSL/TLS)</strong>
+        <span>{{
+          d.type === 'SQLSERVER'
+            ? 'encrypt=true, trusting the server certificate'
+            : d.type === 'POSTGRESQL'
+              ? 'sslmode=require'
+              : d.type === 'ORACLE'
+                ? 'TCPS protocol'
+                : 'sslConnection=true'
+        }}</span>
+      </span>
+      <input type="checkbox" class="switch" name="ssl" [(ngModel)]="d.ssl" />
+    </label>
+
+    <div class="url">
+      <span class="stat-label">JDBC URL</span>
+      <code class="mono">{{ jdbcUrl() }}</code>
+    </div>
+
+    <button type="button" class="adv-toggle" (click)="advanced.set(!advanced())" [attr.aria-expanded]="advanced()">
+      <dm-icon [name]="advanced() ? 'expand_less' : 'expand_more'" /> Advanced: custom URL, driver properties, notes,
+      tags
+    </button>
+
+    @if (advanced()) {
+      <div class="form-stack" animate.enter="a-fade-up">
+        <div class="field">
+          <label for="cf-url">Custom JDBC URL <span class="opt">replaces host, port and database</span></label>
+          <input
+            id="cf-url"
+            class="input mono"
+            name="jdbcUrlOverride"
+            [(ngModel)]="d.jdbcUrlOverride"
+            [placeholder]="prefix(d.type) + '…'"
+            spellcheck="false"
+          />
+          @if (err('jdbcUrlOverride')) {
+            <span class="error-text">{{ err('jdbcUrlOverride') }}</span>
+          } @else {
+            <span class="help">No user or password in the URL: use the fields above.</span>
+          }
+        </div>
+
+        <div class="field">
+          <span class="label">
+            Driver properties
+            <button type="button" class="btn btn-sm btn-ghost" (click)="addProperty()">
+              <dm-icon name="add" /> Add
+            </button>
+          </span>
+          @for (p of d.properties; track $index; let i = $index) {
+            <div class="prop">
+              <input
+                class="input sm mono"
+                [name]="'pk' + i"
+                [(ngModel)]="p.key"
+                placeholder="name"
+                spellcheck="false"
+              />
+              <input
+                class="input sm mono"
+                [name]="'pv' + i"
+                [(ngModel)]="p.value"
+                placeholder="value"
+                [type]="isSecretKey(p.key) ? 'password' : 'text'"
+                spellcheck="false"
+              />
+              <button type="button" class="icon-btn" (click)="removeProperty(i)" aria-label="Remove property">
+                <dm-icon name="delete" />
+              </button>
+            </div>
+          } @empty {
+            <span class="help">None. Example: connectTimeout = 10</span>
+          }
+          @if (err('properties')) {
+            <span class="error-text">{{ err('properties') }}</span>
+          } @else if (d.properties.length) {
+            <span class="help"
+              >Options that load code or write files on the server are refused. Secret-looking values are
+              encrypted.</span
+            >
+          }
+        </div>
+
+        <div class="field">
+          <label for="cf-desc">Description <span class="opt">optional</span></label>
+          <textarea
+            id="cf-desc"
+            class="textarea"
+            name="description"
+            [(ngModel)]="d.description"
+            maxlength="1000"
+            rows="2"
+          ></textarea>
+        </div>
+
+        <div class="field">
+          <label for="cf-tags">Tags <span class="opt">Enter or comma to add</span></label>
+          <div class="tags input">
+            @for (t of d.tags; track t; let i = $index) {
+              <span class="chip accent">
+                #{{ t }}
+                <button type="button" class="x" (click)="d.tags.splice(i, 1)" [attr.aria-label]="'Remove tag ' + t">
+                  ×
+                </button>
+              </span>
+            }
+            <input
+              id="cf-tags"
+              name="tagInput"
+              [(ngModel)]="tagInput"
+              (keydown)="tagKey($event)"
+              (blur)="addTag()"
+              placeholder="hr, core…"
+            />
+          </div>
+          @if (err('tags')) {
+            <span class="error-text">{{ err('tags') }}</span>
+          }
+        </div>
+      </div>
+    }
+
+    @if (test(); as t) {
+      <div class="callout" [class.success]="t.success" [class.danger]="!t.success" animate.enter="a-fade-up">
+        <dm-icon [name]="t.success ? 'check_circle' : 'error'" [fill]="true" />
+        <div class="callout-body">
+          <strong>{{ t.success ? 'Connected in ' + t.latencyMs + ' ms' : 'Could not connect' }}</strong>
+          @if (t.success) {
+            {{ t.databaseProduct }} {{ t.databaseVersion }}
+            @if (t.driverVersion) {
+              <span class="text-3"> · driver {{ t.driverVersion }}</span>
+            }
+          } @else {
+            <span class="break">{{ t.message }}</span>
+          }
+        </div>
+      </div>
+    }
+
+    @if (formError()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body">{{ formError() }}</div>
+      </div>
+    }
+  </form>
+
+  <div drawer-foot>
+    <button type="button" class="btn btn-outline" (click)="runTest()" [disabled]="testing()">
+      @if (testing()) {
+        <span class="spinner"></span> Testing…
+      } @else {
+        <dm-icon name="network_check" /> Test
+      }
+    </button>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-ghost" (click)="closed.emit()">Cancel</button>
+    <button type="submit" form="conn-form" class="btn btn-primary" [disabled]="saving()">
+      @if (saving()) {
+        <span class="spinner"></span>
+      } @else {
+        <dm-icon name="save" />
+      }
+      {{ isEdit() ? 'Save changes' : 'Save connection' }}
+    </button>
+  </div>
+</dm-drawer>

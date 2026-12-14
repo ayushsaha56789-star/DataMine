@@ -1,0 +1,120 @@
+<div class="login">
+  <div class="corner">
+    <dm-theme-toggle />
+  </div>
+
+  <section class="hero">
+    <span class="eyebrow"><dm-icon name="bolt" /> Cross-database data studio</span>
+    <h1>
+      Move data<br />
+      <span class="grad-text">between worlds.</span>
+    </h1>
+    <p class="lede">
+      Oracle, SQL Server, PostgreSQL and Db2, in any direction. Sync structures, copy millions of rows in parallel and
+      reshape them on the way.
+    </p>
+
+    <div class="orbit" aria-hidden="true">
+      <div class="core">
+        <dm-logo [size]="72" />
+      </div>
+      <div class="ring r1"></div>
+      <div class="ring r2"></div>
+      @for (e of engines; track e; let i = $index) {
+        <div class="planet" [style.--i]="i">
+          <div class="planet-inner"><dm-db-badge [type]="e" size="lg" /></div>
+        </div>
+      }
+    </div>
+
+    <ul class="features stagger">
+      @for (f of features; track f.title; let i = $index) {
+        <li [style.--i]="i">
+          <span class="fi"><dm-icon [name]="f.icon" /></span>
+          <span>
+            <strong>{{ f.title }}</strong>
+            <small>{{ f.text }}</small>
+          </span>
+        </li>
+      }
+    </ul>
+  </section>
+
+  <section class="panel">
+    <form class="card card-pad-lg login-card grad-border" [class.a-shake]="shaking()" (ngSubmit)="submit()" novalidate>
+      <div class="head">
+        <dm-logo [size]="46" class="floaty-sm" />
+        <h2>Welcome back</h2>
+        <p class="text-2">Sign in to your DataMine workspace.</p>
+      </div>
+
+      @if (mock) {
+        <button type="button" class="callout demo" (click)="fillDemo()">
+          <dm-icon name="science" />
+          <span class="callout-body">
+            <strong>Demo mode</strong>
+            Sign in as <code>admin</code> / <code>Admin&#64;123</code>. Tap here to fill it in.
+          </span>
+        </button>
+      }
+
+      <div class="field">
+        <label for="username">Username</label>
+        <div class="input-icon">
+          <dm-icon name="person" />
+          <input
+            id="username"
+            class="input"
+            name="username"
+            autocomplete="username"
+            [(ngModel)]="username"
+            dmAutofocus
+            spellcheck="false"
+          />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="input-icon">
+          <dm-icon name="lock" />
+          <input
+            id="password"
+            class="input"
+            name="password"
+            autocomplete="current-password"
+            [type]="showPassword() ? 'text' : 'password'"
+            [(ngModel)]="password"
+          />
+          <span class="trail">
+            <button
+              type="button"
+              class="icon-btn"
+              (click)="showPassword.set(!showPassword())"
+              [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+            >
+              <dm-icon [name]="showPassword() ? 'visibility_off' : 'visibility'" />
+            </button>
+          </span>
+        </div>
+      </div>
+
+      @if (error()) {
+        <div class="callout danger" role="alert" animate.enter="a-fade-up">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ error() }}</div>
+        </div>
+      }
+
+      <button class="btn btn-primary btn-lg btn-block" type="submit" [disabled]="busy()">
+        @if (busy()) {
+          <span class="spinner"></span> Signing in…
+        } @else {
+          Sign in <dm-icon name="arrow_forward" />
+        }
+      </button>
+
+      <p class="foot text-3 xs">Five wrong passwords in a row lock the account for 15 minutes.</p>
+    </form>
+  </section>
+</div>

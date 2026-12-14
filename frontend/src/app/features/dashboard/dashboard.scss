@@ -1,0 +1,245 @@
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  overflow: hidden;
+
+  h1 {
+    font-size: clamp(1.7rem, 3vw, 2.4rem);
+    letter-spacing: -0.035em;
+    margin: 6px 0 8px;
+  }
+}
+
+.hero-text {
+  flex: 1;
+  min-width: 0;
+  max-width: 680px;
+}
+
+// Four engines exchanging data through the DataMine gem.
+.flow {
+  position: relative;
+  width: 300px;
+  height: 170px;
+  flex-shrink: 0;
+}
+
+.node {
+  position: absolute;
+  z-index: 2;
+  animation: floaty-sm 5s ease-in-out infinite;
+
+  &.a {
+    left: 0;
+    top: 6px;
+  }
+  &.b {
+    right: 0;
+    top: 6px;
+    animation-delay: -1.2s;
+  }
+  &.c {
+    left: 0;
+    bottom: 6px;
+    animation-delay: -2.4s;
+  }
+  &.d {
+    right: 0;
+    bottom: 6px;
+    animation-delay: -3.6s;
+  }
+}
+
+.hub {
+  position: absolute;
+  left: calc(50% - 30px);
+  top: calc(50% - 30px);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 20px;
+  background: var(--grad);
+  color: var(--on-accent);
+  box-shadow: var(--glow-strong);
+
+  dm-icon {
+    font-size: 30px;
+  }
+}
+
+.lane {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+
+  &.l1 {
+    top: 50%;
+    transform: rotate(31deg);
+  }
+  &.l2 {
+    top: 50%;
+    transform: rotate(-31deg);
+  }
+  i {
+    position: absolute;
+    top: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--a1);
+    box-shadow: 0 0 12px var(--a1);
+    animation: flow-dot 2.6s linear infinite;
+
+    &:nth-child(2) {
+      animation-delay: -0.87s;
+      background: var(--a2);
+      box-shadow: 0 0 12px var(--a2);
+    }
+    &:nth-child(3) {
+      animation-delay: -1.74s;
+    }
+  }
+  &.l2 i {
+    animation-direction: reverse;
+  }
+}
+
+.two-one {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+
+.sw {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.mig {
+  color: var(--text);
+  text-decoration: none;
+  animation: fade-up 0.45s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+}
+
+.route {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mig-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.live {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+
+  p {
+    margin: 4px 0 2px;
+  }
+}
+
+.ring-pct {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+}
+
+.engine-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 0.88rem;
+  border-bottom: 1px dashed var(--border);
+}
+
+.activity {
+  padding: 9px 8px;
+}
+
+.min0 {
+  min-width: 0;
+}
+
+.act-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(var(--a-rgb), 0.14);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+
+  &.fail {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+}
+
+.services {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.svc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 0.76rem;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+}
+
+.stat-value small {
+  font-size: 0.9rem;
+}
+
+@media (max-width: 1100px) {
+  .two-one {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow {
+    display: none;
+  }
+}

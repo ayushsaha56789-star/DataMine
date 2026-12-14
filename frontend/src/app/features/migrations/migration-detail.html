@@ -1,0 +1,372 @@
+<div class="page">
+  <a class="back" routerLink="/migrations"><dm-icon name="arrow_back" [size]="18" /> Migrations</a>
+
+  @if (error()) {
+    <div class="card">
+      <dm-empty icon="search_off" title="Not available" [text]="error()">
+        <a class="btn btn-primary" routerLink="/migrations">Back to migrations</a>
+      </dm-empty>
+    </div>
+  } @else if (!m()) {
+    <div class="skeleton" style="height: 90px; border-radius: var(--radius-lg)"></div>
+    <div class="skeleton" style="height: 220px; border-radius: var(--radius-lg)"></div>
+    <div class="skeleton" style="height: 320px; border-radius: var(--radius-lg)"></div>
+  } @else {
+    @let mig = m()!;
+    <header class="page-head">
+      <div class="titles">
+        <div class="row gap-8 wrap">
+          <dm-status [status]="mig.status" [lg]="true" />
+          <span class="chip outline">run {{ mig.run }}{{ mig.attempt > 1 ? ' · attempt ' + mig.attempt : '' }}</span>
+        </div>
+        <h1>{{ mig.name }}</h1>
+        @if (mig.description) {
+          <p class="subtitle">{{ mig.description }}</p>
+        }
+      </div>
+      <div class="actions" *dmCan="'MIGRATION_RUN'">
+        @if (active()) {
+          <button class="btn btn-danger" (click)="stop()" [disabled]="busy() !== null || mig.status === 'STOPPING'">
+            @if (busy() === 'stop' || mig.status === 'STOPPING') {
+              <span class="spinner"></span> Stopping…
+            } @else {
+              <dm-icon name="stop_circle" /> Stop
+            }
+          </button>
+        } @else {
+          @if (resumable()) {
+            <button
+              class="btn btn-primary"
+              (click)="resume()"
+              [disabled]="busy() !== null"
+              data-tip="Continue after the rows already written"
+            >
+              @if (busy() === 'restart') {
+                <span class="spinner"></span>
+              } @else {
+                <dm-icon name="play_circle" />
+              }
+              Resume
+            </button>
+          }
+          <button
+            class="btn"
+            [class.btn-primary]="mig.status === 'DRAFT'"
+            [class.btn-outline]="mig.status !== 'DRAFT'"
+            (click)="start()"
+            [disabled]="busy() !== null"
+          >
+            @if (busy() === 'start') {
+              <span class="spinner"></span>
+            } @else {
+              <dm-icon [name]="mig.status === 'DRAFT' ? 'rocket_launch' : 'replay'" />
+            }
+            {{ mig.status === 'DRAFT' ? 'Start' : 'Run again' }}
+          </button>
+          <button class="btn btn-ghost" (click)="duplicate()" data-tip="New migration with the same settings">
+            <dm-icon name="content_copy" /> Duplicate
+          </button>
+          <button
+            class="icon-btn danger"
+            (click)="remove()"
+            [disabled]="busy() !== null"
+            aria-label="Delete migration"
+            data-tip="Delete"
+          >
+            <dm-icon name="delete" />
+          </button>
+        }
+      </div>
+    </header>
+
+    <section class="hero card card-pad-lg" [class.running]="mig.status === 'RUNNING'">
+      <div class="ring-wrap">
+        <dm-ring
+          [value]="mig.progress"
+          [size]="168"
+          [stroke]="14"
+          [tone]="ringTone()"
+          [spinning]="mig.status === 'QUEUED'"
+        >
+          <div class="ring-in">
+            <span class="pct"
+              >{{ mig.progress.toFixed(mig.progress > 0 && mig.progress < 10 ? 1 : 0) }}<small>%</small></span
+            >
+            <span class="stat-label">{{ statusMeta[mig.status].label }}</span>
+          </div>
+        </dm-ring>
+      </div>
+      <div class="hero-main">
+        <div class="route">
+          <div class="end">
+            <dm-db-badge [type]="mig.sourceType" size="md" />
+            <div class="min0">
+              <strong class="ellipsis">{{ mig.sourceConnectionName }}</strong>
+              <small class="mono text-3">{{ mig.sourceSchema }}</small>
+            </div>
+          </div>
+          <div class="beam" [class.moving]="mig.status === 'RUNNING'"><i></i><i></i><i></i><i></i></div>
+          <div class="end">
+            <dm-db-badge [type]="mig.targetType" size="md" />
+            <div class="min0">
+              <strong class="ellipsis">{{ mig.targetConnectionName }}</strong>
+              <small class="mono text-3">{{ mig.targetSchema }}</small>
+            </div>
+          </div>
+        </div>
+        <div class="kpis">
+          <div>
+            <span class="stat-label">Rows written</span>
+            <span class="stat-value">{{ mig.rowsWritten | num }}</span>
+            <small class="text-3">of {{ mig.rowsTotal | num }}</small>
+          </div>
+          <div>
+            <span class="stat-label">Speed</span>
+            <span class="stat-value">{{ mig.rowsPerSecond ? (mig.rowsPerSecond | num) : '—' }}</span>
+            <small class="text-3">rows / second</small>
+          </div>
+          <div>
+            <span class="stat-label">Tables</span>
+            <span class="stat-value"
+              >{{ mig.tablesCompleted }}<small class="text-3">/{{ mig.tableCount }}</small></span
+            >
+            <small class="text-3">finished</small>
+          </div>
+          <div>
+            <span class="stat-label">{{ active() ? 'Elapsed' : 'Took' }}</span>
+            <span class="stat-value">{{ elapsed() | duration }}</span>
+            <small class="text-3">
+              @if (eta(); as e) {
+                about {{ e | duration }} left
+              } @else if (mig.startedAt) {
+                started {{ mig.startedAt | ago }}
+              } @else {
+                not started
+              }
+            </small>
+          </div>
+          <div>
+            <span class="stat-label">Skipped</span>
+            <span class="stat-value" [class.text-warning]="mig.rowsSkipped > 0">{{ mig.rowsSkipped | num }}</span>
+            <small class="text-3">bad rows</small>
+          </div>
+          <div>
+            <span class="stat-label">Warnings</span>
+            <span class="stat-value" [class.text-warning]="mig.warnings > 0">{{ mig.warnings }}</span>
+            <small class="text-3">at finish</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    @if (mig.status === 'FAILED' && mig.errorMessage) {
+      <div class="callout danger" animate.enter="a-fade-up">
+        <dm-icon name="error" />
+        <div class="callout-body">
+          <strong>The run failed</strong>
+          <span class="break">{{ mig.errorMessage }}</span>
+          <div class="small text-2 mt-4">
+            Fix the cause, then press Resume: finished tables stay finished and the rest continues after the rows
+            already written.
+          </div>
+        </div>
+      </div>
+    } @else if (mig.status === 'STOPPED') {
+      <div class="callout warning">
+        <dm-icon name="pause_circle" />
+        <div class="callout-body">
+          <strong>Stopped</strong>
+          {{ mig.rowsWritten | num }} rows are on the target. Resume continues from there; Run again starts from zero.
+        </div>
+      </div>
+    } @else if (mig.status === 'COMPLETED_WITH_WARNINGS') {
+      <div class="callout warning">
+        <dm-icon name="warning" />
+        <div class="callout-body">
+          <strong>Finished with warnings</strong>
+          The data is copied, but something needs a look: skipped rows, a row count that does not match, or an index or
+          key that could not be created. The log below has the details.
+        </div>
+      </div>
+    } @else if (mig.status === 'DRAFT') {
+      <div class="callout">
+        <dm-icon name="edit_note" />
+        <div class="callout-body"><strong>Draft</strong>Nothing has run yet. Press Start when you are ready.</div>
+      </div>
+    }
+
+    <div class="split">
+      <section class="card">
+        <div class="section-title">
+          <h3><dm-icon name="table" /> Tables</h3>
+          <span class="hint">{{ mig.tablesCompleted }} of {{ mig.tableCount }} done</span>
+        </div>
+        <div class="tasks">
+          @for (t of mig.tables; track t.id) {
+            <article class="task" [class.open]="isOpen(t)" [class.run]="t.status === 'RUNNING'">
+              <button class="task-head" (click)="toggleTable(t)" [attr.aria-expanded]="isOpen(t)">
+                <dm-task-status [status]="t.status" />
+                <span class="names min0">
+                  <span class="mono semibold ellipsis">{{ t.sourceTable }}</span>
+                  <span class="mono small text-3 ellipsis">→ {{ t.targetTable }}</span>
+                </span>
+                <span class="bar">
+                  <dm-progress
+                    [value]="t.progress"
+                    [tone]="taskTone(t)"
+                    [striped]="t.status === 'RUNNING'"
+                    height="thin"
+                  />
+                  <small class="text-3">
+                    {{ t.rowsWritten | num }} / {{ t.rowsTotal | num }}
+                    @if (t.status === 'RUNNING' && t.rowsPerSecond) {
+                      · {{ t.rowsPerSecond | num }}/s
+                    }
+                  </small>
+                </span>
+                <span class="flags">
+                  @if (t.rowsSkipped > 0) {
+                    <span class="chip warning" data-tip="Rows skipped and logged">{{ t.rowsSkipped }} skipped</span>
+                  }
+                  @if (t.validation === 'MATCH') {
+                    <span class="chip success" data-tip="Row count checked"
+                      ><dm-icon name="verified" [fill]="true" /> match</span
+                    >
+                  } @else if (t.validation === 'MISMATCH') {
+                    <span class="chip danger" [attr.data-tip]="'Target holds ' + t.targetRowCount + ' rows'"
+                      ><dm-icon name="rule" /> mismatch</span
+                    >
+                  }
+                </span>
+                <dm-icon [name]="isOpen(t) ? 'expand_less' : 'expand_more'" class="text-3" />
+              </button>
+              @if (isOpen(t)) {
+                <div class="task-body" animate.enter="a-fade-in">
+                  @if (t.errorMessage) {
+                    <div class="callout danger">
+                      <dm-icon name="error" />
+                      <div class="callout-body break">{{ t.errorMessage }}</div>
+                    </div>
+                  }
+                  <div class="facts">
+                    <div><span class="stat-label">Read</span>{{ t.rowsRead | num }}</div>
+                    <div><span class="stat-label">Written</span>{{ t.rowsWritten | num }}</div>
+                    <div><span class="stat-label">Skipped</span>{{ t.rowsSkipped | num }}</div>
+                    <div><span class="stat-label">Took</span>{{ t.durationMs | duration }}</div>
+                    <div><span class="stat-label">Started</span>{{ t.startedAt ? (t.startedAt | dt) : '—' }}</div>
+                    <div>
+                      <span class="stat-label">Target rows</span
+                      >{{ t.targetRowCount === null ? '—' : (t.targetRowCount | num) }}
+                    </div>
+                  </div>
+                  @if (t.whereClause) {
+                    <div class="small">
+                      <span class="stat-label">Filter</span>&nbsp;<code class="mono">{{ t.whereClause }}</code>
+                    </div>
+                  }
+                  @if (settingsOf(t).length) {
+                    <div class="row wrap gap-4">
+                      @for (s of settingsOf(t); track s) {
+                        <span class="chip accent">{{ s }}</span>
+                      }
+                    </div>
+                  }
+                  <button class="btn btn-sm btn-ghost self-start" (click)="tableFilter.set(t.sourceTable)">
+                    <dm-icon name="filter_list" /> Show its log lines
+                  </button>
+                </div>
+              }
+            </article>
+          }
+        </div>
+      </section>
+
+      <section class="card logs-card">
+        <div class="section-title">
+          <h3>
+            <dm-icon name="terminal" /> Log
+            @if (active()) {
+              <span class="dot live info" style="color: var(--success); background: var(--success)"></span>
+            }
+          </h3>
+          <div class="row gap-4">
+            <button
+              class="icon-btn"
+              (click)="downloadLogs()"
+              [disabled]="logs().length === 0"
+              aria-label="Download log"
+              data-tip="Download"
+            >
+              <dm-icon name="download" />
+            </button>
+          </div>
+        </div>
+        <div class="row wrap gap-6 mb-8">
+          <div class="seg">
+            <button [class.active]="!levelFilter()" (click)="levelFilter.set(null)">All</button>
+            <button [class.active]="levelFilter() === 'INFO'" (click)="levelFilter.set('INFO')">
+              Info <span class="count">{{ logCounts().INFO }}</span>
+            </button>
+            <button [class.active]="levelFilter() === 'WARN'" (click)="levelFilter.set('WARN')">
+              Warn <span class="count">{{ logCounts().WARN }}</span>
+            </button>
+            <button [class.active]="levelFilter() === 'ERROR'" (click)="levelFilter.set('ERROR')">
+              Error <span class="count">{{ logCounts().ERROR }}</span>
+            </button>
+          </div>
+          <select
+            class="select sm tsel"
+            [value]="tableFilter() ?? ''"
+            (change)="tableFilter.set($any($event.target).value || null)"
+            aria-label="Table"
+          >
+            <option value="">All tables</option>
+            @for (n of tableNames(); track n) {
+              <option [value]="n">{{ n }}</option>
+            }
+          </select>
+        </div>
+        <div class="term" #logBox (scroll)="onLogScroll()">
+          @for (l of visibleLogs(); track l.id) {
+            <div class="line" [class]="'line ' + l.level.toLowerCase()">
+              <span class="t">{{ time(l.timestamp) }}</span>
+              <span class="lv">{{ l.level }}</span>
+              @if (l.table) {
+                <span class="tb">{{ l.table }}</span>
+              }
+              <span class="msg">{{ l.message }}</span>
+            </div>
+          } @empty {
+            <div class="line muted">{{ logs().length ? 'No line matches the filter.' : 'No log lines yet.' }}</div>
+          }
+          @if (active()) {
+            <div class="line muted caret">▍</div>
+          }
+        </div>
+        @if (!follow()) {
+          <button class="btn btn-sm btn-outline follow" (click)="setFollow(true)">
+            <dm-icon name="vertical_align_bottom" /> Follow
+          </button>
+        }
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="section-title">
+        <h3><dm-icon name="tune" /> Settings</h3>
+        <span class="hint"
+          >created by {{ mig.createdBy }} {{ mig.createdAt | ago
+          }}{{ mig.startedBy ? ' · last started by ' + mig.startedBy : '' }}</span
+        >
+      </div>
+      <div class="opts">
+        @for (o of optionRows(mig); track o.label) {
+          <div>
+            <span class="stat-label">{{ o.label }}</span>
+            <strong>{{ o.value }}</strong>
+          </div>
+        }
+      </div>
+    </section>
+  }
+</div>

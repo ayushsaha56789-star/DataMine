@@ -1,0 +1,299 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="group" /> Administration</span>
+      <h1>Users</h1>
+      <p class="subtitle">
+        Who can sign in, and with which roles. Five wrong passwords lock an account for 15 minutes.
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" (click)="openNew()"><dm-icon name="person_add" /> New user</button>
+    </div>
+  </header>
+
+  <div class="card toolbar pad12">
+    <div class="search-box grow">
+      <dm-icon name="search" />
+      <input
+        class="input sm"
+        placeholder="Search username, name or email…"
+        [value]="search()"
+        (input)="onSearch($any($event.target).value)"
+      />
+    </div>
+    @if (page()) {
+      <span class="text-3 small">{{ page()!.totalElements }} user{{ page()!.totalElements === 1 ? '' : 's' }}</span>
+    }
+  </div>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">{{ error() }}</div>
+    </div>
+  } @else if (page() === null) {
+    <div class="skeleton" style="height: 360px; border-radius: var(--radius-lg)"></div>
+  } @else if (page()!.content.length === 0) {
+    <div class="card"><dm-empty icon="person_search" title="No user found" /></div>
+  } @else {
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>User</th>
+            <th>Roles</th>
+            <th>Status</th>
+            <th>Last sign-in</th>
+            <th class="right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (u of page()!.content; track u.id) {
+            <tr>
+              <td>
+                <div class="row gap-12">
+                  <dm-avatar [name]="u.fullName || u.username" />
+                  <div class="min0">
+                    <div class="semibold">
+                      {{ u.fullName }}
+                      @if (u.username === me()) {
+                        <span class="chip accent">you</span>
+                      }
+                    </div>
+                    <small class="text-3"
+                      ><span class="mono">&#64;{{ u.username }}</span
+                      >{{ u.email ? ' · ' + u.email : '' }}</small
+                    >
+                  </div>
+                </div>
+              </td>
+              <td>
+                <div class="row wrap gap-4">
+                  @for (r of u.roles; track r.id) {
+                    <span class="role-chip" [style.--c]="r.color || 'var(--a1)'">{{ r.name }}</span>
+                  } @empty {
+                    <span class="text-3 small">no role</span>
+                  }
+                </div>
+              </td>
+              <td>
+                @if (u.locked) {
+                  <span class="chip danger"><dm-icon name="lock" [fill]="true" /> Locked</span>
+                } @else if (u.enabled) {
+                  <span class="chip success"><span class="dot success"></span> Active</span>
+                } @else {
+                  <span class="chip"><dm-icon name="block" /> Disabled</span>
+                }
+              </td>
+              <td class="small text-2">{{ u.lastLoginAt ? (u.lastLoginAt | ago) : 'never' }}</td>
+              <td class="right nowrap">
+                <button class="icon-btn" (click)="openEdit(u)" aria-label="Edit user" data-tip="Edit">
+                  <dm-icon name="edit" />
+                </button>
+                <button
+                  class="icon-btn"
+                  (click)="openReset(u)"
+                  aria-label="Reset password"
+                  [attr.data-tip]="u.locked ? 'Reset & unlock' : 'Reset password'"
+                >
+                  <dm-icon [name]="u.locked ? 'lock_open' : 'key'" />
+                </button>
+                <button
+                  class="icon-btn danger"
+                  (click)="remove(u)"
+                  [disabled]="u.username === me()"
+                  aria-label="Delete user"
+                  data-tip="Delete"
+                >
+                  <dm-icon name="delete" />
+                </button>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <dm-pager
+      [page]="page()!.page"
+      [size]="page()!.size"
+      [totalPages]="page()!.totalPages"
+      [totalElements]="page()!.totalElements"
+      (pageChange)="load($event)"
+    />
+  }
+</div>
+
+@if (formOpen()) {
+  <dm-drawer
+    [title]="editing() ? 'Edit ' + editing()!.username : 'New user'"
+    [subtitle]="editing() ? 'Change the name, email, roles or status' : 'They can sign in right away'"
+    [icon]="editing() ? 'manage_accounts' : 'person_add'"
+    (closed)="formOpen.set(false)"
+  >
+    <form id="user-form" class="form-stack" (ngSubmit)="save()" novalidate>
+      @if (!editing()) {
+        <div class="field">
+          <label for="u-name">Username <span class="req">*</span></label>
+          <div class="input-icon">
+            <dm-icon name="alternate_email" />
+            <input
+              id="u-name"
+              class="input mono"
+              name="username"
+              [(ngModel)]="draft.username"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          @if (errors()['username']) {
+            <span class="error-text">{{ errors()['username'] }}</span>
+          } @else {
+            <span class="help">Stored in lower case; sign-in ignores case.</span>
+          }
+        </div>
+      }
+      <div class="form-grid">
+        <div class="field">
+          <label for="u-full">Full name <span class="req">*</span></label>
+          <input id="u-full" class="input" name="fullName" [(ngModel)]="draft.fullName" maxlength="100" />
+          @if (errors()['fullName']) {
+            <span class="error-text">{{ errors()['fullName'] }}</span>
+          }
+        </div>
+        <div class="field">
+          <label for="u-mail">Email <span class="opt">optional</span></label>
+          <input id="u-mail" class="input" name="email" type="email" [(ngModel)]="draft.email" maxlength="254" />
+          @if (errors()['email']) {
+            <span class="error-text">{{ errors()['email'] }}</span>
+          }
+        </div>
+      </div>
+      @if (!editing()) {
+        <div class="field">
+          <label for="u-pass">
+            Password <span class="req">*</span>
+            <button type="button" class="btn btn-sm btn-ghost" (click)="generate()">
+              <dm-icon name="casino" /> Generate
+            </button>
+          </label>
+          <div class="input-icon">
+            <dm-icon name="key" />
+            <input
+              id="u-pass"
+              class="input"
+              name="password"
+              [type]="showPassword() ? 'text' : 'password'"
+              [(ngModel)]="draft.password"
+              autocomplete="new-password"
+            />
+            <span class="trail">
+              <button
+                type="button"
+                class="icon-btn"
+                (click)="showPassword.set(!showPassword())"
+                aria-label="Show password"
+              >
+                <dm-icon [name]="showPassword() ? 'visibility_off' : 'visibility'" />
+              </button>
+            </span>
+          </div>
+          <dm-strength [value]="draft.password" />
+          @if (errors()['password']) {
+            <span class="error-text">{{ errors()['password'] }}</span>
+          } @else {
+            <span class="help">8 to 128 characters with letters and numbers.</span>
+          }
+        </div>
+      }
+      <div class="field">
+        <span class="label">Roles</span>
+        <div class="role-picks">
+          @for (r of roles(); track r.id) {
+            <button
+              type="button"
+              class="role-pick"
+              [class.on]="draft.roleIds.includes(r.id)"
+              [style.--c]="r.color || 'var(--a1)'"
+              (click)="toggleRole(r.id)"
+            >
+              <span class="sw"></span>
+              <span class="grow min0">
+                <strong>{{ r.name }}</strong>
+                <small class="ellipsis">{{ r.description }}</small>
+              </span>
+              <dm-icon
+                [name]="draft.roleIds.includes(r.id) ? 'check_circle' : 'radio_button_unchecked'"
+                [fill]="draft.roleIds.includes(r.id)"
+              />
+            </button>
+          }
+        </div>
+        @if (errors()['roleIds']) {
+          <span class="error-text">{{ errors()['roleIds'] }}</span>
+        }
+      </div>
+      <label class="switch-row">
+        <span class="sr-text"><strong>Account enabled</strong><span>Disabled accounts cannot sign in</span></span>
+        <input
+          type="checkbox"
+          class="switch"
+          name="enabled"
+          [(ngModel)]="draft.enabled"
+          [disabled]="editing()?.username === me()"
+        />
+      </label>
+      @if (errors()['form']) {
+        <div class="callout danger">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ errors()['form'] }}</div>
+        </div>
+      }
+    </form>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost" (click)="formOpen.set(false)">Cancel</button>
+      <button type="submit" form="user-form" class="btn btn-primary" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="save" />
+        }
+        {{ editing() ? 'Save changes' : 'Create user' }}
+      </button>
+    </div>
+  </dm-drawer>
+}
+
+@if (resetFor(); as u) {
+  <dm-drawer
+    [title]="'Reset password'"
+    [subtitle]="'For ' + u.username + (u.locked ? ' · also unlocks the account' : '')"
+    icon="key"
+    width="460px"
+    (closed)="resetFor.set(null)"
+  >
+    <div class="form-stack">
+      <div class="field">
+        <label for="r-pass">
+          New password
+          <button type="button" class="btn btn-sm btn-ghost" (click)="regenerate()">
+            <dm-icon name="casino" /> New one
+          </button>
+        </label>
+        <input id="r-pass" class="input mono" [(ngModel)]="resetPassword" autocomplete="new-password" />
+        <dm-strength [value]="resetPassword" />
+        @if (resetError()) {
+          <span class="error-text">{{ resetError() }}</span>
+        } @else {
+          <span class="help">It is copied to your clipboard when you save. Share it over a safe channel.</span>
+        }
+      </div>
+    </div>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button class="btn btn-ghost" (click)="resetFor.set(null)">Cancel</button>
+      <button class="btn btn-primary" (click)="doReset()"><dm-icon name="key" /> Reset password</button>
+    </div>
+  </dm-drawer>
+}

@@ -1,0 +1,364 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  input,
+  OnInit,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Router, RouterLink } from '@angular/router';
+import { MigrationsApi } from '../../core/api.services';
+import { AuthService, silent } from '../../core/auth.service';
+import { DB_META, STATUS_META } from '../../core/db-meta';
+import { downloadText, num, problemMessage, prettyEnum } from '../../core/format';
+import {
+  ACTIVE_STATUSES,
+  LogLevel,
+  MigrationDetail,
+  MigrationLog,
+  MigrationStatus,
+  RESUMABLE_STATUSES,
+  TableTask,
+} from '../../core/models';
+import { ConfettiService, ConfirmService, ToastService } from '../../core/ui.services';
+import { ProgressBar, ProgressRing } from '../../shared/charts';
+import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
+import { DbBadge, EmptyState, Icon, StatusChip, TaskStatusChip } from '../../shared/ui';
+
+const MAX_LOG_LINES = 3000;
+
+/** One migration: live progress, per-table status, the job log and the run controls. */
+@Component({
+  selector: 'dm-migration-detail',
+  imports: [
+    RouterLink,
+    Icon,
+    DbBadge,
+    EmptyState,
+    StatusChip,
+    TaskStatusChip,
+    ProgressBar,
+    ProgressRing,
+    CanDirective,
+    AgoPipe,
+    NumPipe,
+    DurationPipe,
+    DateTimePipe,
+  ],
+  templateUrl: './migration-detail.html',
+  styleUrl: './migration-detail.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class MigrationDetailPage implements OnInit {
+  /** Route parameter (component input binding). */
+  readonly id = input.required<string>();
+
+  protected readonly auth = inject(AuthService);
+  private readonly api = inject(MigrationsApi);
+  private readonly toast = inject(ToastService);
+  private readonly confirm = inject(ConfirmService);
+  private readonly confetti = inject(ConfettiService);
+  private readonly router = inject(Router);
+
+  protected readonly dbMeta = DB_META;
+  protected readonly statusMeta = STATUS_META;
+
+  protected readonly m = signal<MigrationDetail | null>(null);
+  protected readonly error = signal<string | null>(null);
+  protected readonly logs = signal<MigrationLog[]>([]);
+  protected readonly levelFilter = signal<LogLevel | null>(null);
+  protected readonly tableFilter = signal<string | null>(null);
+  protected readonly follow = signal(true);
+  protected readonly busy = signal<string | null>(null);
+  protected readonly open = signal<Set<number>>(new Set());
+  protected readonly now = signal(Date.now());
+
+  private readonly logBox = viewChild<ElementRef<HTMLElement>>('logBox');
+  private lastLogId = 0;
+  private loadingLogs = false;
+  private previousStatus: MigrationStatus | null = null;
+
+  protected readonly active = computed(() => !!this.m() && ACTIVE_STATUSES.includes(this.m()!.status));
+  protected readonly resumable = computed(() => !!this.m() && RESUMABLE_STATUSES.includes(this.m()!.status));
+  protected readonly elapsed = computed(() => {
+    const m = this.m();
+    if (!m?.startedAt) return null;
+    if (m.endedAt || !this.active()) return m.durationMs;
+    return Math.max(0, this.now() - new Date(m.startedAt).getTime());
+  });
+  protected readonly visibleLogs = computed(() => {
+    const lvl = this.levelFilter();
+    const table = this.tableFilter();
+    return this.logs().filter((l) => (!lvl || l.level === lvl) && (!table || l.table === table));
+  });
+  protected readonly logCounts = computed(() => {
+    const c = { INFO: 0, WARN: 0, ERROR: 0 };
+    for (const l of this.logs()) c[l.level]++;
+    return c;
+  });
+  protected readonly tableNames = computed(() => (this.m()?.tables ?? []).map((t) => t.sourceTable));
+  protected readonly ringTone = computed(() => {
+    const s = this.m()?.status;
+    return s === 'COMPLETED'
+      ? 'success'
+      : s === 'FAILED'
+        ? 'danger'
+        : s === 'STOPPED' || s === 'COMPLETED_WITH_WARNINGS'
+          ? 'warning'
+          : 'accent';
+  });
+  protected readonly eta = computed(() => {
+    const m = this.m();
+    if (!m || m.status !== 'RUNNING' || !m.rowsPerSecond || m.rowsPerSecond <= 0) return null;
+    const left = m.rowsTotal - m.rowsWritten;
+    return left > 0 ? (left / m.rowsPerSecond) * 1000 : null;
+  });
+
+  constructor() {
+    const destroy = inject(DestroyRef);
+    const poll = setInterval(() => {
+      if (document.hidden) return;
+      if (this.active()) {
+        this.reload(true);
+        this.loadLogs();
+      }
+    }, 2000);
+    const tick = setInterval(() => this.active() && this.now.set(Date.now()), 1000);
+    destroy.onDestroy(() => {
+      clearInterval(poll);
+      clearInterval(tick);
+    });
+  }
+
+  ngOnInit(): void {
+    this.reload(false);
+    this.loadLogs();
+  }
+
+  reload(quiet: boolean): void {
+    this.api.get(this.id(), quiet ? { context: silent() } : {}).subscribe({
+      next: (m) => {
+        const before = this.previousStatus;
+        this.previousStatus = m.status;
+        this.m.set(m);
+        this.error.set(null);
+        if (before && ACTIVE_STATUSES.includes(before) && !ACTIVE_STATUSES.includes(m.status)) {
+          this.loadLogs();
+          if (m.status === 'COMPLETED') {
+            this.confetti.burst();
+            this.toast.success('Migration completed', `${num(m.rowsWritten)} rows copied`);
+          } else if (m.status === 'COMPLETED_WITH_WARNINGS') {
+            this.toast.warn('Completed with warnings', m.name);
+          } else if (m.status === 'FAILED') {
+            this.toast.error('Migration failed', m.errorMessage ?? m.name);
+          }
+        }
+      },
+      error: (e) => {
+        if (!quiet)
+          this.error.set(
+            e instanceof HttpErrorResponse && e.status === 404
+              ? 'This migration does not exist (any more).'
+              : problemMessage(e),
+          );
+      },
+    });
+  }
+
+  loadLogs(): void {
+    if (this.loadingLogs) return;
+    this.loadingLogs = true;
+    this.api.logs(Number(this.id()), this.lastLogId, { context: silent() }).subscribe({
+      next: (batch) => {
+        this.loadingLogs = false;
+        if (!batch.length) return;
+        this.lastLogId = batch[batch.length - 1].id;
+        this.logs.update((l) => [...l, ...batch].slice(-MAX_LOG_LINES));
+        if (this.follow()) setTimeout(() => this.scrollLogs(), 20);
+        // A full page means there is more to read.
+        if (batch.length >= 500) this.loadLogs();
+      },
+      error: () => (this.loadingLogs = false),
+    });
+  }
+
+  toggleTable(t: TableTask): void {
+    this.open.update((s) => {
+      const n = new Set(s);
+      if (n.has(t.id)) n.delete(t.id);
+      else n.add(t.id);
+      return n;
+    });
+  }
+
+  isOpen(t: TableTask): boolean {
+    return this.open().has(t.id);
+  }
+
+  // ── Actions ─────────────────────────────────────────────────
+  async start(): Promise<void> {
+    const m = this.m();
+    if (!m) return;
+    if (m.status !== 'DRAFT') {
+      const ok = await this.confirm.ask({
+        title: 'Run it again from zero?',
+        message:
+          m.options.loadMode === 'TRUNCATE_INSERT'
+            ? `Run ${m.run + 1} empties the target tables and copies every row again.`
+            : `Run ${m.run + 1} appends every row again: the target may end up with duplicates.`,
+        confirmText: 'Run again',
+        icon: 'replay',
+        danger: m.options.loadMode === 'APPEND',
+      });
+      if (!ok) return;
+    }
+    this.act('start', this.api.start(m.id), 'Migration started');
+  }
+
+  async stop(): Promise<void> {
+    const m = this.m();
+    if (!m) return;
+    const ok = await this.confirm.ask({
+      title: 'Stop this migration?',
+      message:
+        'Running tables finish their current chunk and stop. Everything written stays; Resume continues from there.',
+      confirmText: 'Stop',
+      icon: 'stop_circle',
+      danger: true,
+    });
+    if (ok) this.act('stop', this.api.stop(m.id), 'Stopping after the current chunks');
+  }
+
+  resume(): void {
+    const m = this.m();
+    if (m) this.act('restart', this.api.restart(m.id), 'Resuming where it left off');
+  }
+
+  duplicate(): void {
+    this.router.navigate(['/migrations/new'], { queryParams: { from: this.id() } });
+  }
+
+  async remove(): Promise<void> {
+    const m = this.m();
+    if (!m) return;
+    const ok = await this.confirm.ask({
+      title: `Delete “${m.name}”?`,
+      message:
+        'The migration, its tables, logs and history are removed. Data already copied stays on the target. Foreign keys removed for the load are added back first.',
+      confirmText: 'Delete',
+      icon: 'delete',
+      danger: true,
+    });
+    if (!ok) return;
+    this.busy.set('delete');
+    this.api.delete(m.id).subscribe({
+      next: () => {
+        this.busy.set(null);
+        this.toast.success('Migration deleted', m.name);
+        this.router.navigate(['/migrations']);
+      },
+      error: () => this.busy.set(null),
+    });
+  }
+
+  private act(kind: string, call: ReturnType<MigrationsApi['start']>, message: string): void {
+    this.busy.set(kind);
+    call.subscribe({
+      next: (m) => {
+        this.busy.set(null);
+        this.previousStatus = m.status;
+        this.m.set(m);
+        this.toast.success(message, m.name);
+        this.loadLogs();
+      },
+      error: () => {
+        this.busy.set(null);
+        this.reload(true);
+      },
+    });
+  }
+
+  // ── Logs ────────────────────────────────────────────────────
+  setFollow(on: boolean): void {
+    this.follow.set(on);
+    if (on) this.scrollLogs();
+  }
+
+  onLogScroll(): void {
+    const el = this.logBox()?.nativeElement;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+    if (atBottom !== this.follow()) this.follow.set(atBottom);
+  }
+
+  downloadLogs(): void {
+    const m = this.m();
+    const text = this.logs()
+      .map((l) => `${l.timestamp}  ${l.level.padEnd(5)}  ${l.table ?? '-'}  ${l.message}`)
+      .join('\n');
+    downloadText(`migration_${m?.id ?? this.id()}_log.txt`, text + '\n');
+  }
+
+  protected time(iso: string): string {
+    return new Date(iso).toLocaleTimeString('en', { hour12: false });
+  }
+
+  protected taskTone(t: TableTask): 'accent' | 'success' | 'danger' | 'warning' | 'muted' {
+    switch (t.status) {
+      case 'COMPLETED':
+        return t.rowsSkipped > 0 || t.validation === 'MISMATCH' ? 'warning' : 'success';
+      case 'FAILED':
+        return 'danger';
+      case 'STOPPED':
+        return 'warning';
+      case 'PENDING':
+      case 'SKIPPED':
+        return 'muted';
+      default:
+        return 'accent';
+    }
+  }
+
+  protected settingsOf(t: TableTask): string[] {
+    const out: string[] = [];
+    const cols = t.columns ?? [];
+    if (t.whereClause) out.push('filter');
+    if (t.rowLimit) out.push(`first ${num(t.rowLimit)} rows`);
+    const dropped = cols.filter((c) => c.include === false).length;
+    const renamed = cols.filter((c) => c.target).length;
+    const transforms = cols.reduce((n, c) => n + (c.transforms?.length ?? 0), 0);
+    if (renamed) out.push(`${renamed} renamed`);
+    if (dropped) out.push(`${dropped} dropped`);
+    if (transforms) out.push(`${transforms} transforms`);
+    if (t.computedColumns?.length) out.push(`${t.computedColumns.length} computed`);
+    return out;
+  }
+
+  protected optionRows(m: MigrationDetail): { label: string; value: string }[] {
+    const o = m.options;
+    const yes = (b: boolean) => (b ? 'yes' : 'no');
+    return [
+      { label: 'Load mode', value: o.loadMode === 'APPEND' ? 'Append' : 'Replace (empty first)' },
+      { label: 'Tables in parallel', value: String(o.parallelism) },
+      { label: 'Rows per commit', value: num(o.chunkSize) },
+      { label: 'Fetch size', value: num(o.fetchSize) },
+      { label: 'Create missing tables', value: yes(o.createMissingTables) },
+      { label: 'Name case', value: prettyEnum(o.nameCase) },
+      { label: 'Indexes', value: yes(o.includeIndexes) },
+      { label: 'Foreign keys', value: yes(o.applyForeignKeys) },
+      { label: 'Move identity', value: yes(o.resetIdentity) },
+      { label: 'Check row counts', value: yes(o.validateRowCounts) },
+      { label: 'Bad rows allowed', value: o.maxErrorRows ? `${num(o.maxErrorRows)} per table` : 'none (strict)' },
+    ];
+  }
+
+  private scrollLogs(): void {
+    const el = this.logBox()?.nativeElement;
+    if (el) el.scrollTop = el.scrollHeight;
+  }
+}

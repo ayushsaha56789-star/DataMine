@@ -1,0 +1,237 @@
+import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
+import { inject, Injectable } from '@angular/core';
+import { Observable } from 'rxjs';
+import { environment } from '../../environments/environment';
+import {
+  AdminStats,
+  ApplyRequest,
+  ApplyResult,
+  AuditEventDto,
+  AuditQuery,
+  ConnectionDto,
+  ConnectionRequest,
+  ConnectionStats,
+  ConnectionTypeInfo,
+  DatabaseType,
+  DialectInfo,
+  MappingRuleDto,
+  MappingRuleRequest,
+  MigrationDetail,
+  MigrationLog,
+  MigrationRequest,
+  MigrationStats,
+  MigrationSummary,
+  Page,
+  PermissionDto,
+  PreviewData,
+  PreviewRequest,
+  RoleDto,
+  RoleRequest,
+  SyncPlan,
+  SyncRequest,
+  SyncRun,
+  SystemHealth,
+  TableDetail,
+  TableSummary,
+  TestResult,
+  TransformPreview,
+  TransformType,
+  UserCreate,
+  UserDto,
+  UserUpdate,
+} from './models';
+
+type Params = Record<string, string | number | boolean | null | undefined>;
+
+function toParams(p: Params = {}): HttpParams {
+  let params = new HttpParams();
+  for (const [k, v] of Object.entries(p)) {
+    if (v !== null && v !== undefined && v !== '') params = params.set(k, String(v));
+  }
+  return params;
+}
+
+interface Opts {
+  context?: HttpContext;
+}
+
+@Injectable({ providedIn: 'root' })
+export class ConnectionsApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/connections`;
+
+  types(o: Opts = {}): Observable<ConnectionTypeInfo[]> {
+    return this.http.get<ConnectionTypeInfo[]>(`${this.base}/types`, o);
+  }
+  list(p: { search?: string; type?: string; environment?: string } = {}, o: Opts = {}): Observable<ConnectionDto[]> {
+    return this.http.get<ConnectionDto[]>(this.base, { params: toParams(p), ...o });
+  }
+  get(id: string): Observable<ConnectionDto> {
+    return this.http.get<ConnectionDto>(`${this.base}/${id}`);
+  }
+  create(req: ConnectionRequest): Observable<ConnectionDto> {
+    return this.http.post<ConnectionDto>(this.base, req);
+  }
+  update(id: string, req: ConnectionRequest): Observable<ConnectionDto> {
+    return this.http.put<ConnectionDto>(`${this.base}/${id}`, req);
+  }
+  delete(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${id}`);
+  }
+  testDraft(req: ConnectionRequest, connectionId?: string | null, o: Opts = {}): Observable<TestResult> {
+    return this.http.post<TestResult>(`${this.base}/test`, req, { params: toParams({ connectionId }), ...o });
+  }
+  test(id: string, o: Opts = {}): Observable<TestResult> {
+    return this.http.post<TestResult>(`${this.base}/${id}/test`, {}, o);
+  }
+  schemas(id: string, includeSystem = false): Observable<string[]> {
+    return this.http.get<string[]>(`${this.base}/${id}/schemas`, { params: toParams({ includeSystem }) });
+  }
+  tables(id: string, schema: string): Observable<TableSummary[]> {
+    return this.http.get<TableSummary[]>(`${this.base}/${id}/tables`, { params: toParams({ schema }) });
+  }
+  tableDetail(id: string, schema: string, table: string): Observable<TableDetail> {
+    return this.http.get<TableDetail>(`${this.base}/${id}/tables/detail`, { params: toParams({ schema, table }) });
+  }
+  preview(id: string, schema: string, table: string, limit = 50): Observable<PreviewData> {
+    return this.http.get<PreviewData>(`${this.base}/${id}/tables/preview`, {
+      params: toParams({ schema, table, limit }),
+    });
+  }
+  count(id: string, schema: string, table: string): Observable<{ rows: number }> {
+    return this.http.get<{ rows: number }>(`${this.base}/${id}/tables/count`, { params: toParams({ schema, table }) });
+  }
+  stats(o: Opts = {}): Observable<ConnectionStats> {
+    return this.http.get<ConnectionStats>(`${this.base}/stats`, o);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class SchemaApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/schema`;
+
+  dialects(o: Opts = {}): Observable<DialectInfo[]> {
+    return this.http.get<DialectInfo[]>(`${this.base}/dialects`, o);
+  }
+  typeMappings(source: DatabaseType, target: DatabaseType): Observable<import('./models').TypeMappingRow[]> {
+    return this.http.get<import('./models').TypeMappingRow[]>(`${this.base}/type-mappings`, {
+      params: toParams({ source, target }),
+    });
+  }
+  rules(): Observable<MappingRuleDto[]> {
+    return this.http.get<MappingRuleDto[]>(`${this.base}/mapping-rules`);
+  }
+  createRule(r: MappingRuleRequest): Observable<MappingRuleDto> {
+    return this.http.post<MappingRuleDto>(`${this.base}/mapping-rules`, r);
+  }
+  deleteRule(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/mapping-rules/${id}`);
+  }
+  plan(req: SyncRequest): Observable<SyncPlan> {
+    return this.http.post<SyncPlan>(`${this.base}/plan`, req);
+  }
+  apply(req: ApplyRequest): Observable<ApplyResult> {
+    return this.http.post<ApplyResult>(`${this.base}/apply`, req);
+  }
+  history(page = 0, size = 20): Observable<Page<SyncRun>> {
+    return this.http.get<Page<SyncRun>>(`${this.base}/history`, { params: toParams({ page, size }) });
+  }
+  historyDetail(id: number): Observable<SyncRun> {
+    return this.http.get<SyncRun>(`${this.base}/history/${id}`);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class MigrationsApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/migrations`;
+
+  list(
+    p: { status?: string; search?: string; page?: number; size?: number } = {},
+    o: Opts = {},
+  ): Observable<Page<MigrationSummary>> {
+    return this.http.get<Page<MigrationSummary>>(this.base, { params: toParams(p), ...o });
+  }
+  get(id: number | string, o: Opts = {}): Observable<MigrationDetail> {
+    return this.http.get<MigrationDetail>(`${this.base}/${id}`, o);
+  }
+  create(req: MigrationRequest): Observable<MigrationDetail> {
+    return this.http.post<MigrationDetail>(this.base, req);
+  }
+  start(id: number): Observable<MigrationDetail> {
+    return this.http.post<MigrationDetail>(`${this.base}/${id}/start`, {});
+  }
+  stop(id: number): Observable<MigrationDetail> {
+    return this.http.post<MigrationDetail>(`${this.base}/${id}/stop`, {});
+  }
+  restart(id: number): Observable<MigrationDetail> {
+    return this.http.post<MigrationDetail>(`${this.base}/${id}/restart`, {});
+  }
+  delete(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${id}`);
+  }
+  logs(id: number, afterId = 0, o: Opts = {}): Observable<MigrationLog[]> {
+    return this.http.get<MigrationLog[]>(`${this.base}/${id}/logs`, { params: toParams({ afterId }), ...o });
+  }
+  stats(o: Opts = {}): Observable<MigrationStats> {
+    return this.http.get<MigrationStats>(`${this.base}/stats`, o);
+  }
+  transforms(o: Opts = {}): Observable<TransformType[]> {
+    return this.http.get<TransformType[]>(`${this.base}/transforms`, o);
+  }
+  preview(req: PreviewRequest, o: Opts = {}): Observable<TransformPreview> {
+    return this.http.post<TransformPreview>(`${this.base}/preview`, req, o);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class AdminApi {
+  private readonly http = inject(HttpClient);
+  private readonly api = environment.apiBase;
+
+  users(p: { search?: string; page?: number; size?: number } = {}): Observable<Page<UserDto>> {
+    return this.http.get<Page<UserDto>>(`${this.api}/users`, { params: toParams(p) });
+  }
+  createUser(u: UserCreate): Observable<UserDto> {
+    return this.http.post<UserDto>(`${this.api}/users`, u);
+  }
+  updateUser(id: number, u: UserUpdate): Observable<UserDto> {
+    return this.http.put<UserDto>(`${this.api}/users/${id}`, u);
+  }
+  resetPassword(id: number, newPassword: string): Observable<void> {
+    return this.http.post<void>(`${this.api}/users/${id}/reset-password`, { newPassword });
+  }
+  deleteUser(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.api}/users/${id}`);
+  }
+  permissions(): Observable<PermissionDto[]> {
+    return this.http.get<PermissionDto[]>(`${this.api}/permissions`);
+  }
+  roles(o: Opts = {}): Observable<RoleDto[]> {
+    return this.http.get<RoleDto[]>(`${this.api}/roles`, o);
+  }
+  createRole(r: RoleRequest): Observable<RoleDto> {
+    return this.http.post<RoleDto>(`${this.api}/roles`, r);
+  }
+  updateRole(id: number, r: RoleRequest): Observable<RoleDto> {
+    return this.http.put<RoleDto>(`${this.api}/roles/${id}`, r);
+  }
+  deleteRole(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.api}/roles/${id}`);
+  }
+  audit(q: AuditQuery = {}): Observable<Page<AuditEventDto>> {
+    return this.http.get<Page<AuditEventDto>>(`${this.api}/audit`, { params: toParams({ ...q }) });
+  }
+  stats(o: Opts = {}): Observable<AdminStats> {
+    return this.http.get<AdminStats>(`${this.api}/admin/stats`, o);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class SystemApi {
+  private readonly http = inject(HttpClient);
+  health(o: Opts = {}): Observable<SystemHealth> {
+    return this.http.get<SystemHealth>(`${environment.apiBase}/system/health`, o);
+  }
+}

@@ -1,0 +1,160 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="rocket_launch" /> Migrations</span>
+      <h1>Data on the move</h1>
+      <p class="subtitle">
+        Parallel Spring Batch jobs with live progress. Stop, resume where they left off, or run again from zero.
+      </p>
+    </div>
+    <div class="actions">
+      <a *dmCan="'MIGRATION_RUN'" class="btn btn-primary" routerLink="/migrations/new"
+        ><dm-icon name="add" /> New migration</a
+      >
+    </div>
+  </header>
+
+  <section class="grid grid-4 stagger">
+    <dm-stat style="--i: 0" label="Running" icon="sync" [value]="stats()?.running" hint="right now" />
+    <dm-stat
+      style="--i: 1"
+      label="Completed"
+      icon="check_circle"
+      tone="success"
+      [value]="stats()?.completed"
+      [hint]="stats() ? stats()!.total + ' in total' : null"
+    />
+    <dm-stat
+      style="--i: 2"
+      label="Rows moved"
+      icon="dataset"
+      tone="info"
+      format="compact"
+      [value]="stats()?.rowsMigrated"
+      hint="all time"
+    />
+    <dm-stat
+      style="--i: 3"
+      label="Success rate"
+      icon="verified"
+      tone="warning"
+      format="percent"
+      [value]="stats()?.successRate"
+      [hint]="stats() ? stats()!.failed + ' failed · ' + stats()!.stopped + ' stopped' : null"
+    />
+  </section>
+
+  <div class="card toolbar filters">
+    <div class="seg">
+      @for (f of filters; track $index) {
+        <button [class.active]="status() === f" (click)="setStatus(f)">
+          @if (f) {
+            <dm-icon [name]="statusMeta[f].icon" />
+          }
+          {{ label(f) }}
+        </button>
+      }
+    </div>
+    <div class="search-box grow">
+      <dm-icon name="search" />
+      <input
+        class="input sm"
+        placeholder="Search by name…"
+        [value]="search()"
+        (input)="onSearch($any($event.target).value)"
+      />
+    </div>
+  </div>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body"><strong>Migrations are not available</strong>{{ error() }}</div>
+      <button class="btn btn-sm btn-outline" (click)="load(0)">Retry</button>
+    </div>
+  } @else if (page() === null) {
+    @for (s of [1, 2, 3, 4]; track s) {
+      <div class="skeleton" style="height: 96px; border-radius: var(--radius-lg)"></div>
+    }
+  } @else if (page()!.content.length === 0) {
+    <div class="card">
+      @if (status() || search()) {
+        <dm-empty icon="search_off" title="Nothing here" text="No migration matches this filter." />
+      } @else {
+        <dm-empty
+          icon="rocket_launch"
+          title="No migrations yet"
+          text="Pick a source, a target and the tables. DataMine does the rest."
+        >
+          <a *dmCan="'MIGRATION_RUN'" class="btn btn-primary" routerLink="/migrations/new"
+            ><dm-icon name="add" /> New migration</a
+          >
+        </dm-empty>
+      }
+    </div>
+  } @else {
+    <div class="list stagger">
+      @for (m of page()!.content; track m.id; let i = $index) {
+        <a
+          class="mig card card-hover"
+          [routerLink]="['/migrations', m.id]"
+          [style.--i]="i"
+          [class.active]="m.status === 'RUNNING'"
+        >
+          <div class="route">
+            <dm-db-badge [type]="m.sourceType" size="md" />
+            <span class="arrow" [class.moving]="m.status === 'RUNNING'"><i></i><i></i><i></i></span>
+            <dm-db-badge [type]="m.targetType" size="md" />
+          </div>
+
+          <div class="main">
+            <div class="row gap-8 wrap">
+              <strong class="name ellipsis">{{ m.name }}</strong>
+              <dm-status [status]="m.status" />
+              @if (m.attempt > 1) {
+                <span class="chip outline" data-tip="Resumed after a stop or failure">attempt {{ m.attempt }}</span>
+              }
+            </div>
+            <span class="small text-3 ellipsis">
+              {{ m.sourceConnectionName }}.<span class="mono">{{ m.sourceSchema }}</span> →
+              {{ m.targetConnectionName }}.<span class="mono">{{ m.targetSchema }}</span>
+            </span>
+            <dm-progress
+              [value]="m.progress"
+              [tone]="tone(m.status)"
+              [striped]="m.status === 'RUNNING'"
+              height="thin"
+            />
+          </div>
+
+          <div class="nums">
+            <div>
+              <span class="stat-label">Rows</span>
+              <strong>{{ m.rowsWritten | num }}</strong>
+              <small class="text-3">of {{ m.rowsTotal | num }}</small>
+            </div>
+            <div>
+              <span class="stat-label">Tables</span>
+              <strong>{{ m.tablesCompleted }}/{{ m.tableCount }}</strong>
+            </div>
+            <div class="hide-sm">
+              <span class="stat-label">{{ m.startedAt ? 'Started' : 'Created' }}</span>
+              <strong class="small">{{ m.startedAt ?? m.createdAt | ago }}</strong>
+              @if (m.durationMs) {
+                <small class="text-3">{{ m.durationMs | duration }}</small>
+              }
+            </div>
+            <div class="pct">{{ m.progress.toFixed(0) }}%</div>
+          </div>
+        </a>
+      }
+    </div>
+    <dm-pager
+      [page]="page()!.page"
+      [size]="page()!.size"
+      [totalPages]="page()!.totalPages"
+      [totalElements]="page()!.totalElements"
+      (pageChange)="load($event)"
+    />
+  }
+</div>

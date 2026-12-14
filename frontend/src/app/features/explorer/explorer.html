@@ -1,0 +1,341 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="travel_explore" /> Explorer</span>
+      <h1>Look inside a database</h1>
+      <p class="subtitle">Schemas, tables, columns, keys and live sample rows. Read-only, nothing is changed.</p>
+    </div>
+  </header>
+
+  @if (connections() === null) {
+    <div class="skeleton" style="height: 120px; border-radius: var(--radius-lg)"></div>
+  } @else if (connections()!.length === 0) {
+    <div class="card">
+      <dm-empty icon="cable" title="No connections to explore" [text]="error() ?? 'Add a connection first.'">
+        <a *dmCan="'CONNECTION_WRITE'" class="btn btn-primary" routerLink="/connections" [queryParams]="{ new: 1 }">
+          <dm-icon name="add_link" /> New connection
+        </a>
+      </dm-empty>
+    </div>
+  } @else {
+    <div class="card bar">
+      <div class="conns">
+        @for (c of connections(); track c.id) {
+          <button class="conn-pill" [class.on]="c.id === connectionId()" (click)="pickConnection(c.id)">
+            <dm-db-badge [type]="c.type" size="xs" />
+            <span class="ellipsis">{{ c.name }}</span>
+          </button>
+        }
+      </div>
+      @if (connectionId()) {
+        <div class="schema-row">
+          <span class="stat-label">Schema</span>
+          @if (schemas() === null) {
+            <span class="row gap-6 text-3 small"><span class="spinner"></span> reading schemas…</span>
+          } @else {
+            <select
+              class="select sm schema-select"
+              [value]="schema() ?? ''"
+              (change)="pickSchema($any($event.target).value)"
+              aria-label="Schema"
+            >
+              <option value="" disabled>Choose a schema ({{ schemas()!.length }})</option>
+              @for (s of schemas(); track s) {
+                <option [value]="s">{{ s }}</option>
+              }
+            </select>
+          }
+          <label class="row gap-8 small text-2 sys">
+            <input
+              type="checkbox"
+              class="switch"
+              [checked]="includeSystem()"
+              (change)="toggleSystem($any($event.target).checked)"
+            />
+            System schemas
+          </label>
+        </div>
+      }
+    </div>
+
+    @if (error()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body"><strong>The database answered with an error</strong>{{ error() }}</div>
+      </div>
+    }
+
+    <div class="split">
+      <aside class="card tables">
+        <div class="search-box">
+          <dm-icon name="search" />
+          <input
+            class="input sm"
+            [placeholder]="tables() ? 'Filter ' + tables()!.length + ' objects…' : 'Filter…'"
+            [value]="tableSearch()"
+            (input)="tableSearch.set($any($event.target).value)"
+            [disabled]="!tables()"
+          />
+        </div>
+        @if (tables(); as list) {
+          <div class="xs text-3 counts">{{ tableCounts().tables }} tables · {{ tableCounts().views }} views</div>
+          <div class="tlist">
+            @for (t of filteredTables(); track t.name) {
+              <button
+                class="titem"
+                [class.on]="t.name === table()"
+                (click)="pickTable(t.name)"
+                [attr.title]="t.remarks"
+              >
+                <dm-icon [name]="t.type === 'VIEW' ? 'visibility' : 'table'" [size]="18" />
+                <span class="ellipsis mono">{{ t.name }}</span>
+              </button>
+            } @empty {
+              <p class="text-3 small pad">{{ list.length ? 'Nothing matches.' : 'This schema is empty.' }}</p>
+            }
+          </div>
+        } @else if (schema()) {
+          @for (s of [1, 2, 3, 4, 5, 6, 7]; track s) {
+            <div class="skeleton" style="height: 34px; margin-top: 6px"></div>
+          }
+        } @else {
+          <p class="text-3 small pad">Pick a connection and a schema.</p>
+        }
+      </aside>
+
+      <section class="card detail">
+        @if (!table()) {
+          <dm-empty
+            icon="table_view"
+            title="Pick a table"
+            text="Its columns, keys and a sample of rows show up here."
+          />
+        } @else {
+          <header class="dhead">
+            <div class="min0">
+              <span class="text-3 small mono">{{ schema() }}.</span>
+              <h2 class="mono ellipsis">{{ table() }}</h2>
+              @if (detail()?.remarks) {
+                <p class="text-2 small">{{ detail()!.remarks }}</p>
+              }
+            </div>
+            <div class="row wrap gap-8">
+              <button class="btn btn-sm btn-outline" (click)="count()" [disabled]="counting()">
+                @if (counting()) {
+                  <span class="spinner"></span>
+                } @else {
+                  <dm-icon name="tag" />
+                }
+                @if (rowCount() !== null) {
+                  {{ rowCount() | num }} rows
+                } @else {
+                  Count rows
+                }
+              </button>
+              <button *dmCan="'SCHEMA_READ'" class="btn btn-sm btn-ghost" (click)="sync()">
+                <dm-icon name="account_tree" /> Sync structure
+              </button>
+              <button *dmCan="'MIGRATION_RUN'" class="btn btn-sm btn-primary" (click)="migrate()">
+                <dm-icon name="rocket_launch" /> Migrate
+              </button>
+            </div>
+          </header>
+
+          <div class="seg accent">
+            <button [class.active]="tab() === 'columns'" (click)="setTab('columns')">
+              <dm-icon name="view_column" /> Columns
+              @if (detail()) {
+                <span class="count">{{ detail()!.columns.length }}</span>
+              }
+            </button>
+            <button [class.active]="tab() === 'keys'" (click)="setTab('keys')">
+              <dm-icon name="key" /> Keys & indexes
+            </button>
+            <button [class.active]="tab() === 'data'" (click)="setTab('data')"><dm-icon name="grid_on" /> Data</button>
+          </div>
+
+          @if (tab() === 'columns') {
+            @if (detail(); as d) {
+              <div class="table-wrap">
+                <table class="table compact">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Column</th>
+                      <th>Type</th>
+                      <th>Null</th>
+                      <th>Default</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (c of d.columns; track c.name) {
+                      <tr>
+                        <td class="text-3">{{ c.position }}</td>
+                        <td>
+                          <span class="mono semibold">{{ c.name }}</span>
+                          @if (c.remarks) {
+                            <div class="xs text-3">{{ c.remarks }}</div>
+                          }
+                        </td>
+                        <td>
+                          <span class="chip mono">{{ c.displayType }}</span>
+                        </td>
+                        <td>
+                          @if (c.nullable) {
+                            <span class="text-3 small">null</span>
+                          } @else {
+                            <span class="small semibold">not null</span>
+                          }
+                        </td>
+                        <td class="mono small text-2">{{ c.defaultValue ?? '' }}</td>
+                        <td class="nowrap">
+                          @if (pkSet().has(c.name)) {
+                            <span class="chip warning"><dm-icon name="key" [fill]="true" /> PK</span>
+                          }
+                          @if (fkSet().has(c.name)) {
+                            <span class="chip info"><dm-icon name="link" /> FK</span>
+                          }
+                          @if (c.autoIncrement) {
+                            <span class="chip accent"><dm-icon name="exposure_plus_1" /> identity</span>
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            } @else if (loadingDetail()) {
+              <div class="skeleton" style="height: 260px"></div>
+            }
+          }
+
+          @if (tab() === 'keys') {
+            @if (detail(); as d) {
+              <div class="keys">
+                <div class="kcard">
+                  <span class="stat-label"><dm-icon name="key" /> Primary key</span>
+                  @if (d.primaryKey) {
+                    <strong class="mono">{{ d.primaryKey.name ?? '(unnamed)' }}</strong>
+                    <div class="row wrap gap-4">
+                      @for (c of d.primaryKey.columns; track c) {
+                        <span class="chip warning mono">{{ c }}</span>
+                      }
+                    </div>
+                  } @else {
+                    <p class="text-3 small">
+                      No primary key. Migrations copy it in the order the database returns rows.
+                    </p>
+                  }
+                </div>
+
+                <div class="kcard">
+                  <span class="stat-label"><dm-icon name="link" /> Foreign keys ({{ d.foreignKeys.length }})</span>
+                  @for (f of d.foreignKeys; track f.name) {
+                    <div class="fk">
+                      <strong class="mono small">{{ f.name }}</strong>
+                      <div class="mono small">
+                        ({{ f.columns.join(', ') }}) <dm-icon name="arrow_forward" [size]="14" /> {{ f.refSchema }}.{{
+                          f.refTable
+                        }}({{ f.refColumns.join(', ') }})
+                      </div>
+                      <span class="chip">on delete {{ f.onDelete.replace('_', ' ').toLowerCase() }}</span>
+                    </div>
+                  } @empty {
+                    <p class="text-3 small">None.</p>
+                  }
+                </div>
+
+                <div class="kcard">
+                  <span class="stat-label"><dm-icon name="bolt" /> Indexes ({{ d.indexes.length }})</span>
+                  @for (i of d.indexes; track i.name) {
+                    <div class="fk">
+                      <div class="row gap-8">
+                        <strong class="mono small">{{ i.name }}</strong>
+                        @if (i.unique) {
+                          <span class="chip accent">unique</span>
+                        }
+                      </div>
+                      <div class="row wrap gap-4">
+                        @for (c of i.columns; track c) {
+                          <span class="chip mono">{{ c }}</span>
+                        }
+                      </div>
+                    </div>
+                  } @empty {
+                    <p class="text-3 small">None.</p>
+                  }
+                </div>
+              </div>
+            } @else if (loadingDetail()) {
+              <div class="skeleton" style="height: 200px"></div>
+            }
+          }
+
+          @if (tab() === 'data') {
+            <div class="row between wrap gap-8">
+              <div class="seg">
+                @for (l of limits; track l) {
+                  <button [class.active]="limit() === l" (click)="setLimit(l)">{{ l }}</button>
+                }
+              </div>
+              <button class="btn btn-sm btn-ghost" (click)="loadPreview()" [disabled]="loadingPreview()">
+                <dm-icon name="refresh" /> Reload
+              </button>
+            </div>
+            @if (previewError()) {
+              <div class="callout danger">
+                <dm-icon name="error" />
+                <div class="callout-body">{{ previewError() }}</div>
+              </div>
+            } @else if (preview(); as p) {
+              <div class="table-wrap grid-data">
+                <table class="table compact">
+                  <thead>
+                    <tr>
+                      <th class="rn">#</th>
+                      @for (c of p.columns; track c) {
+                        <th>
+                          @if (pkSet().has(c)) {
+                            <dm-icon name="key" [size]="13" />
+                          }
+                          {{ c }}
+                        </th>
+                      }
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (r of p.rows; track $index; let i = $index) {
+                      <tr>
+                        <td class="rn">{{ i + 1 }}</td>
+                        @for (v of r; track $index) {
+                          <td [class]="typeOf(v)">
+                            @if (isNull(v)) {
+                              <span class="null-cell">NULL</span>
+                            } @else {
+                              {{ cell(v) }}
+                            }
+                          </td>
+                        }
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td [attr.colspan]="p.columns.length + 1" class="text-3">The table is empty.</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <span class="xs text-3">
+                {{ p.rows.length }} rows shown{{ p.truncated ? ', more in the table' : '' }}. Long text is cut at 1000
+                characters.
+              </span>
+            } @else {
+              <div class="skeleton" style="height: 280px"></div>
+            }
+          }
+        }
+      </section>
+    </div>
+  }
+</div>

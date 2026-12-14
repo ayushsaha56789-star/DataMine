@@ -1,0 +1,697 @@
+// Types mirroring docs/API.md (the REST contract shared with the backend).
+
+export type DatabaseType = 'ORACLE' | 'SQLSERVER' | 'POSTGRESQL' | 'DB2';
+export const DATABASE_TYPES: DatabaseType[] = ['ORACLE', 'SQLSERVER', 'POSTGRESQL', 'DB2'];
+
+export type Environment = 'DEV' | 'QA' | 'STAGING' | 'PROD';
+export const ENVIRONMENTS: Environment[] = ['DEV', 'QA', 'STAGING', 'PROD'];
+
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type Accent = 'violet' | 'lime' | 'sunset' | 'ocean' | 'mint';
+
+export type PermissionCode =
+  | 'DASHBOARD_VIEW'
+  | 'CONNECTION_READ'
+  | 'CONNECTION_WRITE'
+  | 'CONNECTION_USE'
+  | 'SCHEMA_READ'
+  | 'SCHEMA_SYNC'
+  | 'MIGRATION_READ'
+  | 'MIGRATION_RUN'
+  | 'USER_MANAGE'
+  | 'ROLE_MANAGE'
+  | 'AUDIT_READ'
+  | 'SYSTEM_MONITOR';
+
+export interface Page<T> {
+  content: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface ProblemDetail {
+  type?: string;
+  title?: string;
+  status?: number;
+  detail?: string;
+  instance?: string;
+  errors?: Record<string, string>;
+}
+
+// ── Auth ──────────────────────────────────────────────────────
+export interface UserProfile {
+  id: number;
+  username: string;
+  fullName: string;
+  email: string | null;
+  roles: string[];
+  permissions: string[];
+  theme: ThemeMode | null;
+  accent: string | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: UserProfile;
+}
+
+export interface ProfileUpdate {
+  fullName: string;
+  email: string | null;
+  theme: ThemeMode;
+  accent: string;
+}
+
+// ── Users / roles / audit ─────────────────────────────────────
+export interface RoleRef {
+  id: number;
+  name: string;
+  color: string | null;
+}
+
+export interface UserDto {
+  id: number;
+  username: string;
+  fullName: string;
+  email: string | null;
+  enabled: boolean;
+  /** True while the account is locked after too many wrong passwords. */
+  locked: boolean;
+  roles: RoleRef[];
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface UserCreate {
+  username: string;
+  fullName: string;
+  email: string | null;
+  password: string;
+  roleIds: number[];
+  enabled: boolean;
+}
+
+export interface UserUpdate {
+  fullName: string;
+  email: string | null;
+  roleIds: number[];
+  enabled: boolean;
+}
+
+export interface PermissionDto {
+  code: string;
+  group: string;
+  label: string;
+  description: string;
+}
+
+export interface RoleDto {
+  id: number;
+  name: string;
+  description: string | null;
+  color: string | null;
+  system: boolean;
+  permissions: string[];
+  userCount: number;
+  createdAt: string;
+}
+
+export interface RoleRequest {
+  name: string;
+  description: string;
+  color: string;
+  permissions: string[];
+}
+
+export type Outcome = 'SUCCESS' | 'FAILURE';
+
+export interface AuditEventDto {
+  id: number;
+  timestamp: string;
+  username: string;
+  service: string;
+  action: string;
+  target: string | null;
+  details: string | null;
+  outcome: Outcome;
+  ip: string | null;
+}
+
+export interface AuditQuery {
+  search?: string;
+  action?: string;
+  username?: string;
+  outcome?: Outcome | '';
+  from?: string;
+  to?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface AdminStats {
+  users: number;
+  enabledUsers: number;
+  roles: number;
+  logins24h: number;
+  failedLogins24h: number;
+  recentActivity: AuditEventDto[];
+}
+
+// ── Connections ───────────────────────────────────────────────
+export interface ConnectionTypeInfo {
+  type: DatabaseType;
+  label: string;
+  defaultPort: number;
+  databaseLabel: string;
+  defaultDatabase: string;
+  defaultSchemaHint: string;
+  urlTemplate: string;
+}
+
+export type OracleConnectMode = 'SERVICE_NAME' | 'SID';
+
+export interface ConnectionRequest {
+  name: string;
+  type: DatabaseType;
+  host: string;
+  port: number | null;
+  database: string;
+  username: string;
+  password?: string | null;
+  defaultSchema: string | null;
+  environment: Environment;
+  ssl: boolean;
+  oracleConnectMode: OracleConnectMode | null;
+  jdbcUrlOverride: string | null;
+  properties: Record<string, string>;
+  description: string | null;
+  tags: string[];
+}
+
+export type TestStatus = 'SUCCESS' | 'FAILED';
+
+export interface ConnectionDto extends Omit<ConnectionRequest, 'password'> {
+  id: string;
+  hasPassword: boolean;
+  jdbcUrl: string;
+  lastTestStatus: TestStatus | null;
+  lastTestMessage: string | null;
+  lastTestedAt: string | null;
+  serverVersion: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface TestResult {
+  success: boolean;
+  message: string;
+  latencyMs: number;
+  databaseProduct: string | null;
+  databaseVersion: string | null;
+  driverVersion: string | null;
+  jdbcUrl: string;
+}
+
+export interface TableSummary {
+  schema: string;
+  name: string;
+  type: 'TABLE' | 'VIEW';
+  remarks: string | null;
+}
+
+export interface ColumnInfo {
+  name: string;
+  position: number;
+  typeName: string;
+  size: number | null;
+  scale: number | null;
+  nullable: boolean;
+  defaultValue: string | null;
+  autoIncrement: boolean;
+  remarks: string | null;
+  displayType: string;
+}
+
+export type FkRule = 'NO_ACTION' | 'CASCADE' | 'SET_NULL' | 'RESTRICT' | 'SET_DEFAULT';
+
+export interface TableDetail {
+  schema: string;
+  name: string;
+  type: 'TABLE' | 'VIEW';
+  remarks: string | null;
+  columns: ColumnInfo[];
+  primaryKey: { name: string | null; columns: string[] } | null;
+  indexes: { name: string; unique: boolean; columns: string[] }[];
+  foreignKeys: {
+    name: string;
+    columns: string[];
+    refSchema: string;
+    refTable: string;
+    refColumns: string[];
+    onDelete: FkRule;
+  }[];
+}
+
+export type CellValue = string | number | boolean | null;
+
+export interface PreviewData {
+  columns: string[];
+  rows: CellValue[][];
+  truncated: boolean;
+}
+
+export interface ConnectionStats {
+  total: number;
+  byType: Partial<Record<DatabaseType, number>>;
+  byEnvironment: Partial<Record<Environment, number>>;
+  healthy: number;
+  failing: number;
+  untested: number;
+}
+
+// ── Schema sync ───────────────────────────────────────────────
+export type IdentifierCase = 'UPPER' | 'LOWER' | 'PRESERVE';
+export type NameCase = 'TARGET_DEFAULT' | 'PRESERVE' | 'UPPER' | 'LOWER';
+export type ExistingTableStrategy = 'SKIP' | 'ALTER_ADD_COLUMNS' | 'DROP_AND_CREATE';
+
+export interface DialectInfo {
+  type: DatabaseType;
+  label: string;
+  maxIdentifierLength: number;
+  identifierCase: IdentifierCase;
+}
+
+export interface TypeMappingRow {
+  sourceType: string;
+  canonical: string;
+  targetType: string;
+  lossy: boolean;
+  note: string | null;
+  ruleApplied: boolean;
+}
+
+export interface MappingRuleDto {
+  id: number;
+  sourceDb: DatabaseType | null;
+  sourceTypeName: string;
+  targetDb: DatabaseType | null;
+  targetDefinition: string;
+  description: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface MappingRuleRequest {
+  sourceDb: DatabaseType | null;
+  sourceTypeName: string;
+  targetDb: DatabaseType | null;
+  targetDefinition: string;
+  description: string | null;
+}
+
+export interface SyncOptions {
+  nameCase: NameCase;
+  includePrimaryKeys: boolean;
+  includeIndexes: boolean;
+  includeForeignKeys: boolean;
+  includeDefaults: boolean;
+  includeIdentity: boolean;
+  existingTableStrategy: ExistingTableStrategy;
+}
+
+export interface SyncRequest {
+  sourceConnectionId: string;
+  sourceSchema: string;
+  targetConnectionId: string;
+  targetSchema: string;
+  tables: string[];
+  options: SyncOptions;
+}
+
+export type ApplyPhase = 'ALL' | 'TABLES' | 'FOREIGN_KEYS';
+
+export interface ApplyRequest extends SyncRequest {
+  phase: ApplyPhase;
+  continueOnError: boolean;
+  /** Target names of every table the plan recreates (drop + create); required to run a plan that drops tables. */
+  confirmDropTables: string[];
+}
+
+export interface EndpointRef {
+  connectionId: string;
+  connectionName: string;
+  type: DatabaseType;
+  schema: string;
+}
+
+export type TargetStatus = 'MISSING' | 'EXISTS_MATCH' | 'EXISTS_DIFF';
+export type PlanAction = 'CREATE' | 'ALTER' | 'RECREATE' | 'SKIP' | 'NONE';
+
+export interface ColumnMapping {
+  sourceName: string;
+  targetName: string;
+  sourceType: string;
+  targetType: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  identity: boolean;
+  defaultValue: string | null;
+  warning: string | null;
+  ruleApplied: boolean;
+}
+
+export interface TablePlan {
+  sourceTable: string;
+  targetTable: string;
+  targetStatus: TargetStatus;
+  action: PlanAction;
+  columns: ColumnMapping[];
+  statements: string[];
+  warnings: string[];
+  differences: string[];
+}
+
+export interface SyncPlan {
+  source: EndpointRef;
+  target: EndpointRef;
+  generatedAt: string;
+  summary: {
+    tables: number;
+    create: number;
+    alter: number;
+    recreate: number;
+    skip: number;
+    unchanged: number;
+    warnings: number;
+    statements: number;
+  };
+  tables: TablePlan[];
+  /** Foreign keys of other tables that point to a recreated table; dropped before the tables run. */
+  foreignKeyDropStatements: string[];
+  foreignKeyStatements: string[];
+}
+
+export type RunStatus = 'SUCCESS' | 'PARTIAL' | 'FAILED';
+
+export interface StatementResult {
+  table: string | null;
+  sql: string;
+  success: boolean;
+  error: string | null;
+  durationMs: number;
+}
+
+export interface ApplyResult {
+  runId: number;
+  status: RunStatus;
+  executed: number;
+  failed: number;
+  skipped: number;
+  durationMs: number;
+  statements: StatementResult[];
+}
+
+export interface SyncRun {
+  id: number;
+  sourceConnectionName: string;
+  sourceType: DatabaseType;
+  sourceSchema: string;
+  targetConnectionName: string;
+  targetType: DatabaseType;
+  targetSchema: string;
+  phase: ApplyPhase;
+  strategy: ExistingTableStrategy | null;
+  tables: number;
+  executed: number;
+  failed: number;
+  skipped: number;
+  status: RunStatus;
+  startedBy: string;
+  startedAt: string;
+  durationMs: number;
+  statements?: StatementResult[];
+}
+
+// ── Migrations ────────────────────────────────────────────────
+export type MigrationStatus =
+  'DRAFT' | 'QUEUED' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'COMPLETED' | 'COMPLETED_WITH_WARNINGS' | 'FAILED';
+
+export const ACTIVE_STATUSES: MigrationStatus[] = ['QUEUED', 'RUNNING', 'STOPPING'];
+/** `restart` resumes these where they stopped. */
+export const RESUMABLE_STATUSES: MigrationStatus[] = ['FAILED', 'STOPPED'];
+
+export type TableTaskStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'STOPPED' | 'SKIPPED';
+export type LoadMode = 'APPEND' | 'TRUNCATE_INSERT';
+
+export interface MigrationOptions {
+  chunkSize: number;
+  fetchSize: number;
+  parallelism: number;
+  loadMode: LoadMode;
+  createMissingTables: boolean;
+  nameCase: NameCase;
+  includeIndexes: boolean;
+  applyForeignKeys: boolean;
+  resetIdentity: boolean;
+  validateRowCounts: boolean;
+  maxErrorRows: number;
+}
+
+// Transformations (per table, optional) ────────────────────────
+/** Flat transform object: `{ type: 'MASK', keepLast: 4, maskChar: '*' }` */
+export interface TransformSpec {
+  type: string;
+  [param: string]: unknown;
+}
+
+export interface ColumnSpec {
+  source: string;
+  target?: string | null;
+  include?: boolean;
+  targetDataType?: string | null;
+  transforms?: TransformSpec[];
+}
+
+export type ComputedKind = 'CONSTANT' | 'NOW' | 'UUID' | 'TEMPLATE';
+export const COMPUTED_KINDS: ComputedKind[] = ['CONSTANT', 'NOW', 'UUID', 'TEMPLATE'];
+
+export interface ComputedColumnSpec {
+  target: string;
+  dataType: string;
+  kind: ComputedKind;
+  value?: string | null;
+}
+
+export interface TableSpec {
+  sourceTable: string;
+  targetTable?: string | null;
+  whereClause?: string | null;
+  rowLimit?: number | null;
+  columns?: ColumnSpec[];
+  computedColumns?: ComputedColumnSpec[];
+}
+
+export const PORTABLE_TYPES = [
+  'BOOLEAN',
+  'SMALLINT',
+  'INTEGER',
+  'BIGINT',
+  'DECIMAL(p,s)',
+  'DECIMAL',
+  'REAL',
+  'DOUBLE',
+  'CHAR(n)',
+  'VARCHAR(n)',
+  'NCHAR(n)',
+  'NVARCHAR(n)',
+  'CLOB',
+  'NCLOB',
+  'BINARY(n)',
+  'VARBINARY(n)',
+  'BLOB',
+  'DATE',
+  'TIME',
+  'TIMESTAMP',
+  'TIMESTAMP_TZ',
+  'UUID',
+  'JSON',
+  'XML',
+];
+
+export type TransformParamKind = 'text' | 'number' | 'boolean' | 'select' | 'mapping';
+
+export interface TransformParam {
+  name: string;
+  label: string;
+  kind: TransformParamKind;
+  required: boolean;
+  defaultValue: string | null;
+  options: string[] | null;
+}
+
+export interface TransformType {
+  type: string;
+  label: string;
+  category: string;
+  description: string;
+  outputType: string | null;
+  params: TransformParam[];
+}
+
+export interface PreviewRequest {
+  sourceConnectionId: string;
+  sourceSchema: string;
+  targetType: DatabaseType | null;
+  table: TableSpec;
+  limit: number;
+}
+
+export interface PreviewColumn {
+  target: string;
+  source: string | null;
+  computed: boolean;
+  transforms: string[];
+  targetType: string | null;
+}
+
+export interface PreviewRow {
+  before: Record<string, CellValue>;
+  after: Record<string, CellValue> | null;
+  error: string | null;
+}
+
+export interface TransformPreview {
+  sourceTable: string;
+  targetTable: string;
+  columns: PreviewColumn[];
+  rows: PreviewRow[];
+}
+
+export interface MigrationRequest {
+  name: string;
+  description: string | null;
+  sourceConnectionId: string;
+  sourceSchema: string;
+  targetConnectionId: string;
+  targetSchema: string;
+  tables: TableSpec[];
+  options: MigrationOptions;
+  startNow: boolean;
+}
+
+export interface MigrationSummary {
+  id: number;
+  name: string;
+  status: MigrationStatus;
+  sourceType: DatabaseType;
+  sourceConnectionName: string;
+  sourceSchema: string;
+  targetType: DatabaseType;
+  targetConnectionName: string;
+  targetSchema: string;
+  tableCount: number;
+  tablesCompleted: number;
+  rowsTotal: number;
+  rowsWritten: number;
+  progress: number;
+  attempt: number;
+  createdBy: string;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface TableTask {
+  id: number;
+  sourceTable: string;
+  targetTable: string;
+  whereClause: string | null;
+  rowLimit?: number | null;
+  columns?: ColumnSpec[] | null;
+  computedColumns?: ComputedColumnSpec[] | null;
+  status: TableTaskStatus;
+  rowsTotal: number;
+  rowsRead: number;
+  rowsWritten: number;
+  rowsSkipped: number;
+  progress: number;
+  rowsPerSecond: number | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+  errorMessage: string | null;
+  validation: 'MATCH' | 'MISMATCH' | null;
+  targetRowCount: number | null;
+}
+
+export interface MigrationDetail extends MigrationSummary {
+  description: string | null;
+  sourceConnectionId: string;
+  targetConnectionId: string;
+  options: MigrationOptions;
+  /** Run number: start begins run N+1 from zero; restart continues the same run (attempt + 1). */
+  run: number;
+  startedBy: string | null;
+  rowsRead: number;
+  rowsSkipped: number;
+  rowsPerSecond: number | null;
+  /** Problems found by the finishing step (indexes, keys, identity, row counts). */
+  warnings: number;
+  errorMessage: string | null;
+  tables: TableTask[];
+}
+
+export type LogLevel = 'INFO' | 'WARN' | 'ERROR';
+
+export interface MigrationLog {
+  id: number;
+  timestamp: string;
+  level: LogLevel;
+  table: string | null;
+  message: string;
+}
+
+export interface MigrationStats {
+  total: number;
+  running: number;
+  completed: number;
+  failed: number;
+  stopped: number;
+  rowsMigrated: number;
+  successRate: number;
+  rowsPerDay: { date: string; rows: number; jobs: number }[];
+  byTargetType: Partial<Record<DatabaseType, number>>;
+  recent: MigrationSummary[];
+}
+
+// ── System ────────────────────────────────────────────────────
+export type HealthStatus = 'UP' | 'DOWN' | 'UNKNOWN' | 'OUT_OF_SERVICE';
+
+export interface ServiceInstance {
+  instanceId: string;
+  host: string;
+  port: number;
+  status: HealthStatus;
+  uri: string;
+}
+
+export interface ServiceHealth {
+  name: string;
+  status: HealthStatus;
+  instances: ServiceInstance[];
+}
+
+export interface SystemHealth {
+  status: HealthStatus;
+  checkedAt: string;
+  services: ServiceHealth[];
+}

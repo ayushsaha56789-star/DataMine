@@ -1,0 +1,424 @@
+// Form controls: inputs, selects, switches, checkboxes, sliders.
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+
+  > label,
+  .label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-2);
+    .req {
+      color: var(--danger);
+      margin-right: auto;
+    }
+    .opt {
+      font-weight: 500;
+      color: var(--text-3);
+    }
+  }
+  .help {
+    font-size: 0.76rem;
+    color: var(--text-3);
+  }
+  .error-text {
+    margin-top: -2px;
+  }
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 0.9rem;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.25s var(--ease-out),
+    background 0.2s;
+
+  &::placeholder {
+    color: var(--text-3);
+  }
+  &:hover {
+    border-color: var(--border-strong);
+  }
+  &:focus {
+    outline: none;
+    border-color: rgba(var(--a-rgb), 0.75);
+    box-shadow: 0 0 0 4px rgba(var(--a-rgb), 0.18);
+    background: var(--surface-2);
+  }
+  &.ng-invalid.ng-touched {
+    border-color: var(--danger);
+    box-shadow: 0 0 0 4px var(--danger-bg);
+  }
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  &.sm {
+    height: 36px;
+    border-radius: 11px;
+    font-size: 0.84rem;
+    padding: 0 12px;
+  }
+  &.mono {
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+  }
+}
+
+.textarea {
+  height: auto;
+  min-height: 92px;
+  padding: 12px 14px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position:
+    calc(100% - 19px) 50%,
+    calc(100% - 14px) 50%;
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+
+  option {
+    background: var(--surface-solid);
+    color: var(--text);
+  }
+}
+
+// Input with a leading icon and/or trailing button
+.input-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+
+  > dm-icon {
+    position: absolute;
+    left: 13px;
+    color: var(--text-3);
+    font-size: 19px;
+    pointer-events: none;
+    transition: color 0.2s;
+  }
+  .input {
+    padding-left: 42px;
+  }
+  .trail {
+    position: absolute;
+    right: 6px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .input:focus ~ dm-icon,
+  &:focus-within > dm-icon {
+    color: var(--accent-ink);
+  }
+  &.has-trail .input {
+    padding-right: 48px;
+  }
+}
+
+.search-box {
+  @extend .input-icon;
+  min-width: 220px;
+  .input {
+    height: 40px;
+    border-radius: 13px;
+  }
+}
+
+// ── Switch (input[type=checkbox].switch) ──────────────────────
+input[type='checkbox'].switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  border-radius: 99px;
+  background: var(--surface-active);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 0.3s var(--ease-out),
+    border-color 0.3s,
+    box-shadow 0.3s;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    transition:
+      transform 0.35s var(--ease-spring),
+      width 0.2s;
+  }
+  &:active::before {
+    width: 22px;
+  }
+  &:checked {
+    background: var(--grad);
+    border-color: transparent;
+    box-shadow: var(--glow);
+    &::before {
+      transform: translateX(18px);
+    }
+    &:active::before {
+      transform: translateX(14px);
+    }
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+// Switch row: label + description + switch
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+
+  .sr-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    strong {
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    span {
+      font-size: 0.78rem;
+      color: var(--text-3);
+    }
+  }
+  &:hover {
+    border-color: var(--border-strong);
+  }
+  &:has(input:checked) {
+    border-color: rgba(var(--a-rgb), 0.35);
+    background: rgba(var(--a-rgb), 0.07);
+  }
+}
+
+// ── Checkbox ──────────────────────────────────────────────────
+input[type='checkbox'].check {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--input-bg);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.15s;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    top: 2px;
+    width: 5px;
+    height: 10px;
+    border: solid var(--on-accent);
+    border-width: 0 2.2px 2.2px 0;
+    transform: rotate(45deg) scale(0);
+    transition: transform 0.25s var(--ease-spring);
+  }
+  &:checked {
+    background: var(--grad);
+    border-color: transparent;
+    &::after {
+      transform: rotate(45deg) scale(1);
+    }
+  }
+  &:indeterminate {
+    background: var(--grad);
+    border-color: transparent;
+    &::after {
+      left: 4px;
+      top: 8px;
+      width: 9px;
+      height: 0;
+      border-width: 0 0 2.2px 0;
+      transform: none;
+    }
+  }
+  &:active {
+    transform: scale(0.9);
+  }
+}
+
+// ── Radio cards ───────────────────────────────────────────────
+.radio-cards {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.radio-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.2s var(--ease-out),
+    box-shadow 0.25s;
+
+  .rc-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 0.9rem;
+    dm-icon {
+      color: var(--accent-ink);
+      font-size: 20px;
+    }
+  }
+  .rc-desc {
+    font-size: 0.78rem;
+    color: var(--text-3);
+  }
+  &:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-2px);
+  }
+  &.on {
+    border-color: rgba(var(--a-rgb), 0.6);
+    background: rgba(var(--a-rgb), 0.09);
+    box-shadow: var(--glow);
+  }
+  &.danger {
+    .rc-title dm-icon {
+      color: var(--danger);
+    }
+    &.on {
+      border-color: var(--danger);
+      background: var(--danger-bg);
+      box-shadow: 0 12px 40px -14px var(--danger);
+    }
+  }
+}
+
+// ── Range slider ──────────────────────────────────────────────
+input[type='range'].range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 99px;
+  background:
+    linear-gradient(90deg, var(--a1), var(--a2)) 0 / var(--pct, 50%) 100% no-repeat,
+    var(--surface-active);
+  cursor: pointer;
+  margin: 10px 0;
+
+  &::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    border: 4px solid var(--a1);
+    box-shadow: var(--glow);
+    transition: transform 0.2s var(--ease-spring);
+  }
+  &::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+  }
+  &::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    border: 4px solid var(--a1);
+    box-shadow: var(--glow);
+  }
+}
+
+.range-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  .value {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.05rem;
+    color: var(--accent-ink);
+  }
+}
+
+.form-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  .span-2 {
+    grid-column: 1 / -1;
+  }
+  @media (max-width: 640px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}

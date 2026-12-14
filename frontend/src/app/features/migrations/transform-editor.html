@@ -1,0 +1,493 @@
+<dm-drawer
+  [title]="'Customize ' + spec().sourceTable"
+  subtitle="Everything here is optional. Columns you do not touch are copied as they are."
+  icon="auto_fix_high"
+  width="1180px"
+  (closed)="closed.emit()"
+>
+  @if (loadError()) {
+    <div class="callout danger">
+      <dm-icon name="error" />
+      <div class="callout-body">{{ loadError() }}</div>
+    </div>
+  }
+
+  <section class="top">
+    <div class="field">
+      <label for="te-target">Target table</label>
+      <input
+        id="te-target"
+        class="input mono"
+        [(ngModel)]="targetTable"
+        [placeholder]="derivedTable()"
+        spellcheck="false"
+        maxlength="128"
+      />
+      @if (errors()['targetTable']) {
+        <span class="error-text">{{ errors()['targetTable'] }}</span>
+      } @else {
+        <span class="help">Empty = {{ derivedTable() }}</span>
+      }
+    </div>
+    <div class="field grow2">
+      <label for="te-where">Row filter <span class="opt">SQL condition on the source</span></label>
+      <input
+        id="te-where"
+        class="input mono"
+        [(ngModel)]="whereClause"
+        placeholder="e.g. STATUS <> 'X' AND CREATED_AT >= DATE '2024-01-01'"
+        spellcheck="false"
+        maxlength="4000"
+      />
+      @if (errors()['whereClause']) {
+        <span class="error-text">{{ errors()['whereClause'] }}</span>
+      } @else {
+        <span class="help">Checked on one row when the migration is saved.</span>
+      }
+    </div>
+    <div class="field">
+      <label for="te-limit">Row limit</label>
+      <input id="te-limit" class="input mono" type="number" min="1" [(ngModel)]="rowLimit" placeholder="all rows" />
+      @if (errors()['rowLimit']) {
+        <span class="error-text">{{ errors()['rowLimit'] }}</span>
+      } @else {
+        <span class="help">First N by primary key: handy for a test run.</span>
+      }
+    </div>
+  </section>
+
+  <section class="block">
+    <div class="section-title">
+      <h3><dm-icon name="view_column" /> Columns</h3>
+      <div class="row gap-6">
+        <div class="search-box">
+          <dm-icon name="search" />
+          <input
+            class="input sm"
+            placeholder="Find column…"
+            [value]="colSearch()"
+            (input)="colSearch.set($any($event.target).value)"
+          />
+        </div>
+        <button class="btn btn-sm btn-ghost" (click)="setAll(true)">Keep all</button>
+        <button class="btn btn-sm btn-ghost" (click)="setAll(false)" data-tip="Primary key columns stay">
+          Drop all
+        </button>
+      </div>
+    </div>
+    @if (errors()['columns']) {
+      <div class="error-text mb-8">{{ errors()['columns'] }}</div>
+    }
+
+    @if (!detail() && !loadError()) {
+      @for (s of [1, 2, 3, 4, 5]; track s) {
+        <div class="skeleton" style="height: 52px; margin-bottom: 6px"></div>
+      }
+    } @else {
+      <div class="cols">
+        <div class="chead">
+          <span>Keep</span>
+          <span>Source column</span>
+          <span>Target name</span>
+          <span>Target type</span>
+          <span>Transforms, in order</span>
+          <span></span>
+        </div>
+        @for (r of visibleRows(); track r.source) {
+          <div class="crow" [class.off]="!r.include" [class.err]="!!errors()['col:' + r.source]">
+            <input
+              type="checkbox"
+              class="switch"
+              [(ngModel)]="r.include"
+              (ngModelChange)="touch()"
+              [disabled]="r.pk"
+              [attr.aria-label]="'Keep ' + r.source"
+              [attr.data-tip]="r.pk ? 'Primary key: always copied' : null"
+            />
+            <div class="src min0">
+              <span class="mono semibold ellipsis">
+                @if (r.pk) {
+                  <dm-icon name="key" [size]="14" class="text-warning" />
+                }
+                {{ r.source }}
+              </span>
+              <small class="mono text-3">{{ r.sourceType }}{{ r.nullable ? '' : ' · not null' }}</small>
+            </div>
+            <input
+              class="input sm mono"
+              [(ngModel)]="r.target"
+              (ngModelChange)="touch()"
+              [placeholder]="derived(r.source)"
+              [disabled]="!r.include"
+              spellcheck="false"
+              [attr.aria-label]="'Target name of ' + r.source"
+            />
+            <div class="min0">
+              <input
+                class="input sm mono"
+                [(ngModel)]="r.targetDataType"
+                (ngModelChange)="touch()"
+                [placeholder]="outputHint(r) ?? 'same as source'"
+                list="dm-portable-types"
+                [disabled]="!r.include"
+                spellcheck="false"
+                [attr.aria-label]="'Target type of ' + r.source"
+              />
+            </div>
+            <div class="chain">
+              @for (t of r.transforms; track $index; let i = $index) {
+                <button
+                  class="tchip"
+                  [class.on]="isEditing(r, i)"
+                  (click)="toggleEdit(r, i)"
+                  [disabled]="!r.include"
+                  [attr.title]="summary(t)"
+                >
+                  <span class="n">{{ i + 1 }}</span>
+                  <span class="ellipsis">{{ summary(t) }}</span>
+                </button>
+              }
+              <button
+                class="add"
+                (click)="openPicker(r.source)"
+                [disabled]="!r.include"
+                [class.on]="pickerFor() === r.source"
+              >
+                <dm-icon name="add" [size]="16" /> {{ r.transforms.length ? '' : 'Transform' }}
+              </button>
+            </div>
+            <button class="icon-btn" (click)="resetRow(r)" data-tip="Reset column" aria-label="Reset column">
+              <dm-icon name="restart_alt" />
+            </button>
+          </div>
+
+          @if (errors()['col:' + r.source]) {
+            <div class="error-text row-err">{{ errors()['col:' + r.source] }}</div>
+          }
+
+          @if (pickerFor() === r.source) {
+            <div class="picker" animate.enter="a-fade-up">
+              <div class="row between gap-8 mb-8">
+                <div class="search-box grow">
+                  <dm-icon name="search" />
+                  <input
+                    class="input sm"
+                    placeholder="Search transforms: mask, trim, date…"
+                    [value]="pickerSearch()"
+                    (input)="pickerSearch.set($any($event.target).value)"
+                  />
+                </div>
+                <button class="icon-btn" (click)="pickerFor.set(null)" aria-label="Close">
+                  <dm-icon name="close" />
+                </button>
+              </div>
+              @for (c of categories(); track c.name) {
+                <div class="cat">
+                  <span class="stat-label">{{ c.name }}</span>
+                  <div class="tgrid">
+                    @for (t of c.items; track t.type) {
+                      <button class="tcard" (click)="addTransform(r, t)">
+                        <strong>{{ t.label }}</strong>
+                        <small>{{ t.description }}</small>
+                        @if (t.outputType) {
+                          <span class="chip mono">→ {{ t.outputType }}</span>
+                        }
+                      </button>
+                    }
+                  </div>
+                </div>
+              } @empty {
+                <p class="text-3 small">No transform matches.</p>
+              }
+            </div>
+          }
+
+          @if (editingIndex(r) >= 0 && r.transforms[editingIndex(r)]; as t) {
+            <div class="params" animate.enter="a-fade-up">
+              <div class="row between gap-8">
+                <div>
+                  <strong>{{ typeOf(t)?.label ?? t.type }}</strong>
+                  <small class="text-3"> · {{ typeOf(t)?.description }}</small>
+                </div>
+                <div class="row gap-4">
+                  <button
+                    class="icon-btn"
+                    (click)="moveTransform(r, editingIndex(r), -1)"
+                    [disabled]="editingIndex(r) === 0"
+                    aria-label="Run earlier"
+                    data-tip="Run earlier"
+                  >
+                    <dm-icon name="arrow_upward" />
+                  </button>
+                  <button
+                    class="icon-btn"
+                    (click)="moveTransform(r, editingIndex(r), 1)"
+                    [disabled]="editingIndex(r) === r.transforms.length - 1"
+                    aria-label="Run later"
+                    data-tip="Run later"
+                  >
+                    <dm-icon name="arrow_downward" />
+                  </button>
+                  <button class="btn btn-sm btn-ghost danger" (click)="removeTransform(r, editingIndex(r))">
+                    <dm-icon name="delete" /> Remove
+                  </button>
+                </div>
+              </div>
+              @if (typeOf(t); as type) {
+                @if (type.params.length === 0) {
+                  <p class="text-3 small">No settings.</p>
+                }
+                <div class="pgrid">
+                  @for (p of type.params; track p.name) {
+                    <div class="field" [class.wide]="p.kind === 'mapping'">
+                      @if (p.kind === 'boolean') {
+                        <label class="row gap-8 pointer">
+                          <input
+                            type="checkbox"
+                            class="switch"
+                            [checked]="!!t[p.name]"
+                            (change)="setParam(t, p, $any($event.target).checked)"
+                          />
+                          {{ p.label }}
+                        </label>
+                      } @else {
+                        <label>
+                          {{ p.label }}
+                          @if (p.required) {
+                            <span class="req">*</span>
+                          }
+                        </label>
+                        @switch (p.kind) {
+                          @case ('select') {
+                            <div class="seg">
+                              @for (o of p.options ?? []; track o) {
+                                <button [class.active]="t[p.name] === o" (click)="setParam(t, p, o)">{{ o }}</button>
+                              }
+                            </div>
+                          }
+                          @case ('number') {
+                            <input
+                              class="input sm mono"
+                              type="number"
+                              [value]="t[p.name] ?? ''"
+                              (input)="setParam(t, p, $any($event.target).value)"
+                              [placeholder]="p.defaultValue ?? ''"
+                            />
+                          }
+                          @case ('mapping') {
+                            <div class="pairs">
+                              @for (pair of mappingPairs(t, p); track $index; let pi = $index) {
+                                <div class="pair">
+                                  <input
+                                    class="input sm mono"
+                                    [value]="pair.k"
+                                    (change)="setPair(t, p, pi, $any($event.target).value, pair.v)"
+                                    placeholder="from"
+                                  />
+                                  <dm-icon name="arrow_forward" class="text-3" [size]="16" />
+                                  <input
+                                    class="input sm mono"
+                                    [value]="pair.v"
+                                    (change)="setPair(t, p, pi, pair.k, $any($event.target).value)"
+                                    placeholder="to"
+                                  />
+                                  <button class="icon-btn" (click)="removePair(t, p, pi)" aria-label="Remove pair">
+                                    <dm-icon name="close" />
+                                  </button>
+                                </div>
+                              }
+                              <button class="btn btn-sm btn-ghost" (click)="addPair(t, p)">
+                                <dm-icon name="add" /> Add pair
+                              </button>
+                            </div>
+                          }
+                          @default {
+                            <input
+                              class="input sm mono"
+                              [value]="t[p.name] ?? ''"
+                              (input)="setParam(t, p, $any($event.target).value)"
+                              [placeholder]="p.defaultValue ?? ''"
+                              spellcheck="false"
+                            />
+                          }
+                        }
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+          }
+        }
+      </div>
+    }
+  </section>
+
+  <section class="block">
+    <div class="section-title">
+      <h3><dm-icon name="functions" /> Computed columns</h3>
+      <button class="btn btn-sm btn-outline" (click)="addComputed()"><dm-icon name="add" /> Add column</button>
+    </div>
+    @for (c of computedRows(); track $index; let i = $index) {
+      <div class="comp">
+        <input
+          class="input sm mono"
+          [(ngModel)]="c.target"
+          (ngModelChange)="touch()"
+          placeholder="NEW_COLUMN"
+          spellcheck="false"
+          aria-label="Column name"
+        />
+        <input
+          class="input sm mono"
+          [(ngModel)]="c.dataType"
+          (ngModelChange)="touch()"
+          list="dm-portable-types"
+          placeholder="VARCHAR(200)"
+          aria-label="Column type"
+        />
+        <select class="select sm" [(ngModel)]="c.kind" (ngModelChange)="touch()" aria-label="Value kind">
+          @for (k of kinds; track k) {
+            <option [value]="k">{{ k.charAt(0) + k.slice(1).toLowerCase() }}</option>
+          }
+        </select>
+        @if (c.kind === 'CONSTANT' || c.kind === 'TEMPLATE') {
+          <input
+            class="input sm mono"
+            [(ngModel)]="c.value"
+            (ngModelChange)="touch()"
+            [placeholder]="c.kind === 'TEMPLATE' ? '{FIRST_NAME} {LAST_NAME}' : 'value'"
+            aria-label="Value"
+          />
+        } @else {
+          <span class="text-3 small">{{ kindHelp[c.kind] }}</span>
+        }
+        <button class="icon-btn" (click)="removeComputed(i)" aria-label="Remove computed column">
+          <dm-icon name="delete" />
+        </button>
+      </div>
+      @if (c.kind === 'TEMPLATE') {
+        <div class="ph row wrap gap-4">
+          <span class="xs text-3">Insert:</span>
+          @for (r of rows(); track r.source) {
+            <button class="chip clickable mono xs-chip" (click)="insertPlaceholder(c, r.source)">
+              {{ '{' + r.source + '}' }}
+            </button>
+          }
+        </div>
+      }
+      @if (errors()['computed:' + i]) {
+        <div class="error-text">{{ errors()['computed:' + i] }}</div>
+      }
+    } @empty {
+      <p class="text-3 small">None. Add a constant, the copy time, a UUID or a template built from other columns.</p>
+    }
+  </section>
+
+  <section class="block preview">
+    <div class="section-title">
+      <h3><dm-icon name="preview" /> Preview on real rows</h3>
+      <div class="row gap-8">
+        <div class="seg">
+          @for (n of [5, 10, 20, 50]; track n) {
+            <button [class.active]="previewLimit() === n" (click)="previewLimit.set(n)">{{ n }}</button>
+          }
+        </div>
+        <button class="btn btn-sm btn-primary" (click)="runPreview()" [disabled]="previewing() || !detail()">
+          @if (previewing()) {
+            <span class="spinner"></span>
+          } @else {
+            <dm-icon name="play_arrow" />
+          }
+          Run preview
+        </button>
+      </div>
+    </div>
+
+    @if (previewError()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body">{{ previewError() }}</div>
+      </div>
+    } @else if (preview(); as p) {
+      <div class="row wrap gap-8 mb-8 small">
+        <span class="mono">{{ p.sourceTable }}</span>
+        <dm-icon name="arrow_forward" [size]="16" class="text-3" />
+        <span class="mono text-accent">{{ p.targetTable }}</span>
+        @if (targetType()) {
+          <span class="text-3">· types as {{ dbMeta[targetType()!].label }} writes them</span>
+        }
+      </div>
+      <div class="table-wrap pv">
+        <table class="table compact">
+          <thead>
+            <tr>
+              @for (c of p.columns; track c.target) {
+                <th>
+                  <div>{{ c.target }}</div>
+                  <div class="th-sub">
+                    {{ c.targetType ?? '' }}
+                    @if (c.computed) {
+                      · computed
+                    } @else if (c.source && c.source.toLowerCase() !== c.target.toLowerCase()) {
+                      · from {{ c.source }}
+                    }
+                  </div>
+                  @if (c.transforms.length) {
+                    <div class="th-sub accent">{{ c.transforms.join(' → ') }}</div>
+                  }
+                </th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of p.rows; track $index) {
+              @if (row.error) {
+                <tr class="bad">
+                  <td [attr.colspan]="p.columns.length"><dm-icon name="error" [size]="16" /> {{ row.error }}</td>
+                </tr>
+              } @else {
+                <tr>
+                  @for (c of p.columns; track c.target) {
+                    <td [class.diff]="changed(row, c)">
+                      @if (changed(row, c)) {
+                        <span class="was">{{ text(before(row, c.source)) }}</span>
+                      }
+                      @if (isNull(row.after?.[c.target])) {
+                        <span class="null-cell">NULL</span>
+                      } @else {
+                        {{ text(row.after?.[c.target]) }}
+                      }
+                    </td>
+                  }
+                </tr>
+              }
+            } @empty {
+              <tr>
+                <td [attr.colspan]="p.columns.length" class="text-3">No rows match the filter.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <span class="xs text-3">Changed values show the original above them. Nothing is written anywhere.</span>
+    } @else {
+      <p class="text-3 small">Run the preview to see the first rows before and after your settings.</p>
+    }
+  </section>
+
+  <datalist id="dm-portable-types">
+    @for (t of portableTypes; track t) {
+      <option [value]="t"></option>
+    }
+  </datalist>
+
+  <div drawer-foot>
+    <span class="text-3 small">{{ changeCount() }} column setting{{ changeCount() === 1 ? '' : 's' }}</span>
+    <span class="spacer"></span>
+    <button class="btn btn-ghost" (click)="closed.emit()">Cancel</button>
+    <button class="btn btn-primary" (click)="save()" [disabled]="!detail()">
+      <dm-icon name="check" /> Use these settings
+    </button>
+  </div>
+</dm-drawer>

@@ -1,0 +1,75 @@
+.pad12 {
+  padding: 12px;
+}
+
+.min0 {
+  min-width: 0;
+}
+
+.icon-btn.danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+// Role names everywhere use the role's own colour.
+.role-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+}
+
+.role-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.role-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+
+  .sw {
+    width: 12px;
+    height: 32px;
+    border-radius: 6px;
+    background: var(--c);
+    flex-shrink: 0;
+  }
+  strong {
+    display: block;
+    font-size: 0.86rem;
+  }
+  small {
+    display: block;
+    color: var(--text-3);
+    font-size: 0.74rem;
+  }
+  > dm-icon {
+    color: var(--text-3);
+  }
+  &.on {
+    border-color: color-mix(in srgb, var(--c) 60%, transparent);
+    background: color-mix(in srgb, var(--c) 9%, transparent);
+    > dm-icon {
+      color: var(--c);
+    }
+  }
+}

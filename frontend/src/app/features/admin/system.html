@@ -1,0 +1,125 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="monitor_heart" /> Administration</span>
+      <h1>System health</h1>
+      <p class="subtitle">
+        Each service reports its own health to the gateway; an instance that does not answer in 3 s counts as down.
+      </p>
+    </div>
+    <div class="actions">
+      <span class="text-3 small">refresh in {{ countdown() }} s</span>
+      <button class="btn btn-outline" (click)="refresh()" [disabled]="loading()">
+        @if (loading()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="refresh" />
+        }
+        Refresh
+      </button>
+    </div>
+  </header>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">
+        <strong>No answer from the gateway</strong>
+        {{ error() }}. The gateway itself may be down: start it on port 8080.
+      </div>
+    </div>
+  }
+
+  <section class="hero card card-pad-lg" [class]="'hero card card-pad-lg ' + (health() ? tone(health()!.status) : '')">
+    <div class="pulse">
+      <span class="core">
+        <dm-icon [name]="coreIcon()" [fill]="true" />
+      </span>
+    </div>
+    <div class="grow">
+      <span class="stat-label">Platform</span>
+      <h2>
+        @if (!health()) {
+          Checking…
+        } @else if (health()!.status === 'UP') {
+          All systems go
+        } @else {
+          {{ down().length }} service{{ down().length === 1 ? '' : 's' }} need{{ down().length === 1 ? 's' : '' }}
+          attention
+        }
+      </h2>
+      @if (health()) {
+        <span class="text-3 small">checked {{ health()!.checkedAt | dt }}</span>
+      }
+    </div>
+    <div class="ring" [style.--p]="(countdown() / refreshSeconds) * 100">
+      <span>{{ countdown() }}</span>
+    </div>
+  </section>
+
+  <section class="card topo">
+    <div class="section-title">
+      <h3><dm-icon name="lan" /> How requests flow</h3>
+    </div>
+    <div class="flow">
+      <div class="node browser">
+        <dm-icon name="devices" />
+        <strong>Browser</strong>
+        <small>Angular UI</small>
+      </div>
+      <div class="link"><i></i></div>
+      <div class="node" [class]="'node ' + tone(status('api-gateway'))">
+        <dm-icon name="router" />
+        <strong>Gateway</strong>
+        <small>:8080 · {{ status('api-gateway') }}</small>
+      </div>
+      <div class="link"><i></i></div>
+      <div class="stack">
+        @for (b of backends; track b) {
+          <div class="node small-node" [class]="'node small-node ' + tone(status(b))">
+            <dm-icon [name]="info(b).icon" />
+            <strong>{{ info(b).label }}</strong>
+            <small>:{{ info(b).port }}</small>
+          </div>
+        }
+      </div>
+    </div>
+    <div class="registry" [class]="'registry ' + tone(status('discovery-server'))">
+      <dm-icon name="hub" /> Every service registers with <strong>Discovery</strong> (:8761) ·
+      {{ status('discovery-server') }}
+    </div>
+  </section>
+
+  <section class="services stagger">
+    @for (s of health()?.services ?? []; track s.name; let i = $index) {
+      <article class="svc card" [class]="'svc card ' + tone(s.status)" [style.--i]="i">
+        <header class="row gap-12">
+          <span class="si"><dm-icon [name]="info(s.name).icon" /></span>
+          <div class="grow min0">
+            <strong>{{ info(s.name).label }}</strong>
+            <div class="mono xs text-3">{{ s.name }}</div>
+          </div>
+          <span [class]="'chip ' + tone(s.status)">
+            <span [class]="'dot live ' + tone(s.status)"></span>
+            {{ s.status }}
+          </span>
+        </header>
+        <p class="small text-2">{{ info(s.name).role }}</p>
+        <div class="insts">
+          @for (inst of s.instances; track inst.instanceId) {
+            <div class="inst">
+              <span [class]="'dot ' + tone(inst.status)"></span>
+              <span class="mono xs grow ellipsis">{{ inst.uri }}</span>
+              <span class="xs text-3">{{ inst.status }}</span>
+            </div>
+          } @empty {
+            <div class="inst">
+              <span class="dot danger"></span>
+              <span class="xs text-3">No registered instance. Start it on port {{ info(s.name).port }}.</span>
+            </div>
+          }
+        </div>
+      </article>
+    }
+  </section>
+</div>

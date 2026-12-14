@@ -1,0 +1,195 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="person" /> Profile</span>
+      <h1>You, but make it DataMine</h1>
+      <p class="subtitle">Your details, your look, your password.</p>
+    </div>
+  </header>
+
+  @if (auth.user(); as u) {
+    <section class="me card card-pad-lg grad-border">
+      <dm-avatar [name]="u.fullName || u.username" size="lg" class="floaty-sm" />
+      <div class="grow min0">
+        <h2 class="ellipsis">{{ u.fullName }}</h2>
+        <div class="mono text-3 small">&#64;{{ u.username }}</div>
+        <div class="row wrap gap-6 mt-8">
+          @for (r of u.roles; track r) {
+            <span class="chip accent">{{ r }}</span>
+          }
+        </div>
+      </div>
+      <div class="facts">
+        <div>
+          <span class="stat-label">Last sign-in</span
+          ><strong>{{ u.lastLoginAt ? (u.lastLoginAt | ago) : 'now' }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Member since</span><strong>{{ u.createdAt | ago }}</strong>
+        </div>
+        <div>
+          <span class="stat-label">Permissions</span><strong>{{ u.permissions.length }}</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid grid-2">
+      <section class="card card-pad-lg">
+        <div class="section-title">
+          <h3><dm-icon name="badge" /> Details</h3>
+        </div>
+        <form class="form-stack" (ngSubmit)="saveProfile()" novalidate>
+          <div class="field">
+            <label for="p-name">Full name</label>
+            <input id="p-name" class="input" name="fullName" [(ngModel)]="fullName" maxlength="100" />
+            @if (profileErrors()['fullName']) {
+              <span class="error-text">{{ profileErrors()['fullName'] }}</span>
+            }
+          </div>
+          <div class="field">
+            <label for="p-mail">Email <span class="opt">optional</span></label>
+            <input id="p-mail" class="input" name="email" type="email" [(ngModel)]="email" maxlength="254" />
+            @if (profileErrors()['email']) {
+              <span class="error-text">{{ profileErrors()['email'] }}</span>
+            }
+          </div>
+          @if (profileErrors()['form']) {
+            <div class="callout danger">
+              <dm-icon name="error" />
+              <div class="callout-body">{{ profileErrors()['form'] }}</div>
+            </div>
+          }
+          <button class="btn btn-primary self-start" type="submit" [disabled]="savingProfile()">
+            @if (savingProfile()) {
+              <span class="spinner"></span>
+            } @else {
+              <dm-icon name="save" />
+            }
+            Save details
+          </button>
+        </form>
+      </section>
+
+      <section class="card card-pad-lg">
+        <div class="section-title">
+          <h3><dm-icon name="palette" /> Vibe check</h3>
+          <span class="hint">saved to your account</span>
+        </div>
+        <div class="field">
+          <span class="label">Theme</span>
+          <div class="modes">
+            @for (m of modes; track m.key) {
+              <button
+                class="mode"
+                [class.on]="theme.mode() === m.key"
+                (click)="setMode(m.key, $event)"
+                [attr.data-mode]="m.key"
+              >
+                <span class="mini"><i></i><i></i><i></i></span>
+                <span class="row gap-6"><dm-icon [name]="m.icon" /> {{ m.label }}</span>
+              </button>
+            }
+          </div>
+        </div>
+        <div class="field mt-16">
+          <span class="label">Accent</span>
+          <div class="accents">
+            @for (a of accents; track a.key) {
+              <button class="accent" [class.on]="theme.accent() === a.key" (click)="theme.setAccent(a.key)">
+                <span class="blob" [style.background]="'linear-gradient(135deg,' + a.from + ',' + a.to + ')'"></span>
+                <strong>{{ a.label }}</strong>
+                <small>{{ a.vibe }}</small>
+              </button>
+            }
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-pad-lg">
+        <div class="section-title">
+          <h3><dm-icon name="password" /> Change password</h3>
+        </div>
+        <form class="form-stack" (ngSubmit)="changePassword()" novalidate>
+          <div class="field">
+            <label for="p-cur">Current password</label>
+            <input
+              id="p-cur"
+              class="input"
+              name="current"
+              [type]="show() ? 'text' : 'password'"
+              [(ngModel)]="current"
+              autocomplete="current-password"
+            />
+            @if (passwordErrors()['currentPassword']) {
+              <span class="error-text">{{ passwordErrors()['currentPassword'] }}</span>
+            }
+          </div>
+          <div class="field">
+            <label for="p-new">
+              New password
+              <button type="button" class="btn btn-sm btn-ghost" (click)="show.set(!show())">
+                <dm-icon [name]="show() ? 'visibility_off' : 'visibility'" /> {{ show() ? 'Hide' : 'Show' }}
+              </button>
+            </label>
+            <input
+              id="p-new"
+              class="input"
+              name="next"
+              [type]="show() ? 'text' : 'password'"
+              [(ngModel)]="next"
+              autocomplete="new-password"
+            />
+            <dm-strength [value]="next" />
+            @if (passwordErrors()['newPassword']) {
+              <span class="error-text">{{ passwordErrors()['newPassword'] }}</span>
+            } @else {
+              <span class="help">8 to 128 characters with letters and numbers.</span>
+            }
+          </div>
+          <div class="field">
+            <label for="p-conf">Repeat the new password</label>
+            <input
+              id="p-conf"
+              class="input"
+              name="confirmNext"
+              [type]="show() ? 'text' : 'password'"
+              [(ngModel)]="confirmNext"
+              autocomplete="new-password"
+            />
+            @if (passwordErrors()['confirm']) {
+              <span class="error-text">{{ passwordErrors()['confirm'] }}</span>
+            }
+          </div>
+          @if (passwordErrors()['form']) {
+            <div class="callout danger">
+              <dm-icon name="error" />
+              <div class="callout-body">{{ passwordErrors()['form'] }}</div>
+            </div>
+          }
+          <button class="btn btn-primary self-start" type="submit" [disabled]="savingPassword()">
+            @if (savingPassword()) {
+              <span class="spinner"></span>
+            } @else {
+              <dm-icon name="lock_reset" />
+            }
+            Change password
+          </button>
+        </form>
+      </section>
+
+      <section class="card card-pad-lg">
+        <div class="section-title">
+          <h3><dm-icon name="verified_user" /> What you can do</h3>
+          <span class="hint">from your roles</span>
+        </div>
+        <ul class="perms">
+          @for (p of permissions(); track p.code) {
+            <li><dm-icon name="check_circle" [fill]="true" /> {{ p.text }}</li>
+          } @empty {
+            <li class="text-3">Your roles grant no permission yet. Ask an administrator.</li>
+          }
+        </ul>
+      </section>
+    </div>
+  }
+</div>

@@ -1,0 +1,589 @@
+<div class="page">
+  <header class="page-head">
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="account_tree" /> Schema sync</span>
+      <h1>Copy table structures across engines</h1>
+      <p class="subtitle">
+        Compare a source schema with a target, check every type mapping and warning, then apply the generated DDL.
+      </p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-ghost" routerLink="/type-mappings"><dm-icon name="swap_horiz" /> Type mappings</a>
+      <a class="btn btn-outline" routerLink="/schema-sync/history"><dm-icon name="history" /> History</a>
+    </div>
+  </header>
+
+  <div class="card stepper-card">
+    <dm-stepper [steps]="steps" [current]="step()" (stepClick)="goTo($event)" />
+    @if (step() > 0 && source()) {
+      <div class="route-summary">
+        <dm-db-badge [type]="source()!.type" size="xs" />
+        <span class="mono small">{{ source()!.name }} · {{ sourceSchema() }}</span>
+        @if (step() > 1 && target()) {
+          <dm-icon name="arrow_forward" class="text-3" [size]="16" />
+          <dm-db-badge [type]="target()!.type" size="xs" />
+          <span class="mono small">{{ target()!.name }} · {{ targetSchema() }}</span>
+        }
+        @if (step() > 2) {
+          <span class="chip">{{ tables().length }} table{{ tables().length === 1 ? '' : 's' }}</span>
+        }
+      </div>
+    }
+  </div>
+
+  @switch (step()) {
+    @case (0) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="output" /> Where do the tables come from?</h3>
+        </div>
+        <dm-conn-picker
+          [connections]="connections()"
+          [(connectionId)]="sourceId"
+          [(schema)]="sourceSchema"
+          [otherId]="targetId()"
+          otherLabel="target"
+        />
+      </section>
+    }
+    @case (1) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="input" /> Where should they go?</h3>
+          <span class="hint">Any engine, the same one included</span>
+        </div>
+        <dm-conn-picker
+          [connections]="connections()"
+          [(connectionId)]="targetId"
+          [(schema)]="targetSchema"
+          [otherId]="sourceId()"
+          otherLabel="source"
+        />
+        @if (targetId() && targetId() === sourceId() && targetSchema() === sourceSchema()) {
+          <div class="callout warning mt-16">
+            <dm-icon name="warning" />
+            <div class="callout-body">Source and target are the same schema. Pick another schema or connection.</div>
+          </div>
+        }
+      </section>
+    }
+    @case (2) {
+      <section class="card card-pad-lg" animate.enter="a-fade-up">
+        <div class="section-title">
+          <h3><dm-icon name="table" /> Which tables?</h3>
+          <span class="hint">Views become tables when you pick them</span>
+        </div>
+        <dm-table-picker
+          [connectionId]="sourceId()"
+          [schema]="sourceSchema()"
+          [(selected)]="tables"
+          [allowViews]="true"
+        />
+      </section>
+    }
+    @case (3) {
+      <section class="grid grid-2" animate.enter="a-fade-up">
+        <div class="card card-pad-lg">
+          <div class="section-title">
+            <h3><dm-icon name="tune" /> What to include</h3>
+          </div>
+          <div class="form-stack">
+            <label class="switch-row">
+              <span class="sr-text"><strong>Primary keys</strong><span>Keep each table's key</span></span>
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includePrimaryKeys"
+                (change)="setOption('includePrimaryKeys', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"><strong>Indexes</strong><span>Unique and normal indexes</span></span>
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includeIndexes"
+                (change)="setOption('includeIndexes', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"><strong>Foreign keys</strong><span>Added after all tables exist</span></span>
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includeForeignKeys"
+                (change)="setOption('includeForeignKeys', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Default values</strong
+                ><span>Literal defaults are translated; others are skipped with a warning</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includeDefaults"
+                (change)="setOption('includeDefaults', $any($event.target).checked)"
+              />
+            </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Identity columns</strong><span>Auto-increment becomes the target's identity</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="options().includeIdentity"
+                (change)="setOption('includeIdentity', $any($event.target).checked)"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="col gap-16">
+          <div class="card card-pad-lg">
+            <div class="section-title">
+              <h3><dm-icon name="text_fields" /> Name case</h3>
+            </div>
+            <div class="seg block">
+              @for (n of nameCases; track n.key) {
+                <button [class.active]="options().nameCase === n.key" (click)="setOption('nameCase', n.key)">
+                  {{ n.label }}
+                </button>
+              }
+            </div>
+            <p class="help mt-8 small text-3">
+              Example: <span class="mono">Customer_Orders</span> becomes
+              <strong class="mono text-accent">{{ example('Customer_Orders') }}</strong> on
+              {{ target() ? dbMeta[target()!.type].label : 'the target' }}.
+            </p>
+          </div>
+
+          <div class="card card-pad-lg">
+            <div class="section-title">
+              <h3><dm-icon name="layers" /> Tables that already exist</h3>
+            </div>
+            <div class="radio-cards one-col">
+              @for (s of strategies; track s.key) {
+                <button
+                  type="button"
+                  class="radio-card"
+                  [class.on]="options().existingTableStrategy === s.key"
+                  [class.danger]="s.key === 'DROP_AND_CREATE'"
+                  (click)="setOption('existingTableStrategy', s.key)"
+                >
+                  <span class="rc-title"><dm-icon [name]="s.icon" /> {{ s.title }}</span>
+                  <span class="rc-desc">{{ s.desc }}</span>
+                </button>
+              }
+            </div>
+            @if (options().existingTableStrategy === 'DROP_AND_CREATE') {
+              <div class="callout danger mt-12">
+                <dm-icon name="warning" />
+                <div class="callout-body">
+                  You will see every table that gets dropped and must confirm before anything runs.
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      </section>
+    }
+    @case (4) {
+      @if (planning()) {
+        <section class="card card-pad-lg planning" animate.enter="a-fade-in">
+          <div class="orbiter"><span class="spinner big"></span></div>
+          <h3>Reading both schemas and building the plan…</h3>
+          <p class="text-3 small">Columns, keys, indexes and types of {{ tables().length }} table(s).</p>
+        </section>
+      } @else if (planError()) {
+        <div class="callout danger">
+          <dm-icon name="error" />
+          <div class="callout-body"><strong>The plan could not be built</strong>{{ planError() }}</div>
+          <button class="btn btn-sm btn-outline" (click)="makePlan()">Try again</button>
+        </div>
+      } @else if (result(); as r) {
+        <section
+          class="card card-pad-lg result"
+          [class]="'card card-pad-lg result ' + runMeta[r.status].cls"
+          animate.enter="a-pop-in"
+        >
+          <div class="result-head">
+            <span class="big-icon"><dm-icon [name]="runMeta[r.status].icon" [fill]="true" /></span>
+            <div class="grow">
+              <span class="stat-label">Run #{{ r.runId }}</span>
+              <h2>
+                @switch (r.status) {
+                  @case ('SUCCESS') {
+                    All done. The target schema is in sync.
+                  }
+                  @case ('PARTIAL') {
+                    Partly applied: {{ r.failed }} statement(s) failed.
+                  }
+                  @default {
+                    Nothing changed: the first statement failed.
+                  }
+                }
+              </h2>
+            </div>
+            <div class="row gap-8 wrap">
+              <span class="chip success lg">{{ r.executed }} ran</span>
+              @if (r.failed) {
+                <span class="chip danger lg">{{ r.failed }} failed</span>
+              }
+              @if (r.skipped) {
+                <span class="chip warning lg">{{ r.skipped }} skipped</span>
+              }
+              <span class="chip lg"><dm-icon name="timer" /> {{ r.durationMs | duration }}</span>
+            </div>
+          </div>
+          <div class="stmts">
+            @for (s of r.statements; track $index) {
+              <div class="stmt" [class.fail]="!s.success">
+                <dm-icon [name]="s.success ? 'check_circle' : 'cancel'" [fill]="true" />
+                <div class="grow min0">
+                  <code class="mono">{{ s.sql }}</code>
+                  @if (s.error) {
+                    <div class="err small">{{ s.error }}</div>
+                  }
+                </div>
+                <span class="xs text-3 nowrap">{{ s.table }} · {{ s.durationMs }} ms</span>
+              </div>
+            }
+          </div>
+          <div class="row gap-8 wrap">
+            <button class="btn btn-primary" (click)="makePlan()"><dm-icon name="refresh" /> Compare again</button>
+            <a class="btn btn-outline" routerLink="/schema-sync/history"><dm-icon name="history" /> History</a>
+            <button class="btn btn-ghost" (click)="restart()"><dm-icon name="restart_alt" /> New sync</button>
+          </div>
+        </section>
+      } @else if (plan(); as p) {
+        <section class="summary stagger" animate.enter="a-fade-up">
+          <div class="sum-card" style="--i: 0">
+            <span class="stat-label">Tables</span>
+            <span class="stat-value">{{ p.summary.tables }}</span>
+          </div>
+          <div class="sum-card accent" style="--i: 1">
+            <span class="stat-label">Create</span>
+            <span class="stat-value">{{ p.summary.create }}</span>
+          </div>
+          <div class="sum-card info" style="--i: 2">
+            <span class="stat-label">Add columns</span>
+            <span class="stat-value">{{ p.summary.alter }}</span>
+          </div>
+          <div class="sum-card danger" style="--i: 3">
+            <span class="stat-label">Recreate</span>
+            <span class="stat-value">{{ p.summary.recreate }}</span>
+          </div>
+          <div class="sum-card success" style="--i: 4">
+            <span class="stat-label">Up to date</span>
+            <span class="stat-value">{{ p.summary.unchanged }}</span>
+          </div>
+          <div class="sum-card warning" style="--i: 5">
+            <span class="stat-label">Warnings</span>
+            <span class="stat-value">{{ p.summary.warnings }}</span>
+          </div>
+          <div class="sum-card" style="--i: 6">
+            <span class="stat-label">Statements</span>
+            <span class="stat-value">{{ p.summary.statements }}</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="row between wrap gap-12 mb-12">
+            <div class="seg">
+              <button [class.active]="filter() === 'ALL'" (click)="filter.set('ALL')">
+                All <span class="count">{{ p.tables.length }}</span>
+              </button>
+              @for (a of actions; track a) {
+                @if (count(a) > 0) {
+                  <button [class.active]="filter() === a" (click)="filter.set(a)">
+                    {{ actionMeta[a].label }} <span class="count">{{ count(a) }}</span>
+                  </button>
+                }
+              }
+              @if (p.summary.warnings > 0) {
+                <button [class.active]="filter() === 'WARN'" (click)="filter.set('WARN')">
+                  <dm-icon name="warning" /> Warnings
+                </button>
+              }
+            </div>
+            <div class="row gap-6">
+              <button class="btn btn-sm btn-ghost" (click)="expandAll(true)">Expand all</button>
+              <button class="btn btn-sm btn-ghost" (click)="expandAll(false)">Collapse</button>
+              <button class="btn btn-sm btn-outline" (click)="makePlan()"><dm-icon name="refresh" /> Refresh</button>
+            </div>
+          </div>
+
+          <div class="plan-list">
+            @for (t of visibleTables(); track t.sourceTable) {
+              <article class="ptable" [class.open]="isOpen(t)">
+                <button class="phead" (click)="toggle(t)" [attr.aria-expanded]="isOpen(t)">
+                  <dm-icon [name]="isOpen(t) ? 'expand_more' : 'chevron_right'" class="text-3" />
+                  <span class="mono semibold ellipsis">{{ t.sourceTable }}</span>
+                  <dm-icon name="arrow_forward" class="text-3" [size]="16" />
+                  <span class="mono ellipsis text-accent">{{ t.targetTable }}</span>
+                  <span class="grow"></span>
+                  <span class="text-3 xs hide-sm">{{ statusLabel[t.targetStatus] }}</span>
+                  @if (t.warnings.length) {
+                    <span class="chip warning"><dm-icon name="warning" /> {{ t.warnings.length }}</span>
+                  }
+                  <span [class]="'chip ' + actionMeta[t.action].cls" [attr.data-tip]="actionMeta[t.action].hint">
+                    <dm-icon [name]="actionMeta[t.action].icon" [fill]="true" /> {{ actionMeta[t.action].label }}
+                  </span>
+                </button>
+                @if (isOpen(t)) {
+                  <div class="pbody" animate.enter="a-fade-in">
+                    @if (t.differences.length) {
+                      <div class="callout info">
+                        <dm-icon name="difference" />
+                        <div class="callout-body">
+                          <strong>Differences on the target</strong>
+                          <ul>
+                            @for (d of t.differences; track d) {
+                              <li>{{ d }}</li>
+                            }
+                          </ul>
+                        </div>
+                      </div>
+                    }
+                    @if (t.warnings.length) {
+                      <div class="callout warning">
+                        <dm-icon name="warning" />
+                        <div class="callout-body">
+                          <ul>
+                            @for (w of t.warnings; track w) {
+                              <li>{{ w }}</li>
+                            }
+                          </ul>
+                        </div>
+                      </div>
+                    }
+                    <div class="table-wrap">
+                      <table class="table compact">
+                        <thead>
+                          <tr>
+                            <th>Source column</th>
+                            <th>Source type</th>
+                            <th></th>
+                            <th>Target column</th>
+                            <th>Target type</th>
+                            <th>Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (c of t.columns; track c.sourceName) {
+                            <tr [class.warn]="!!c.warning">
+                              <td class="mono">
+                                {{ c.sourceName }}
+                                @if (c.primaryKey) {
+                                  <dm-icon name="key" [size]="14" class="text-warning" />
+                                }
+                              </td>
+                              <td>
+                                <span class="chip mono">{{ c.sourceType }}</span>
+                              </td>
+                              <td class="text-3"><dm-icon name="arrow_forward" [size]="16" /></td>
+                              <td class="mono">{{ c.targetName }}</td>
+                              <td>
+                                <span class="chip mono accent">{{ c.targetType }}</span>
+                                @if (c.ruleApplied) {
+                                  <span class="chip info" data-tip="A custom mapping rule decided this type">rule</span>
+                                }
+                              </td>
+                              <td class="small">
+                                @if (!c.nullable) {
+                                  <span class="chip">not null</span>
+                                }
+                                @if (c.identity) {
+                                  <span class="chip accent">identity</span>
+                                }
+                                @if (c.defaultValue) {
+                                  <span class="chip mono">= {{ c.defaultValue }}</span>
+                                }
+                                @if (c.warning) {
+                                  <div class="text-warning xs mt-4">{{ c.warning }}</div>
+                                }
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                    @if (t.statements.length) {
+                      <dm-sql
+                        [statements]="t.statements"
+                        [label]="t.statements.length + ' statement(s)'"
+                        maxHeight="300px"
+                      />
+                    } @else {
+                      <p class="text-3 small">No statement for this table.</p>
+                    }
+                  </div>
+                }
+              </article>
+            } @empty {
+              <p class="text-3 small">No table in this filter.</p>
+            }
+          </div>
+        </section>
+
+        @if (p.foreignKeyDropStatements.length || p.foreignKeyStatements.length) {
+          <section class="grid" [class.grid-2]="p.foreignKeyDropStatements.length > 0">
+            @if (p.foreignKeyDropStatements.length) {
+              <div class="card">
+                <div class="section-title">
+                  <h3><dm-icon name="link_off" /> Foreign keys removed first</h3>
+                  <span class="hint">they point to recreated tables</span>
+                </div>
+                <dm-sql [statements]="p.foreignKeyDropStatements" label="before the tables" maxHeight="240px" />
+              </div>
+            }
+            <div class="card">
+              <div class="section-title">
+                <h3><dm-icon name="link" /> Foreign keys</h3>
+                <span class="hint">run after every table exists</span>
+              </div>
+              @if (p.foreignKeyStatements.length) {
+                <dm-sql [statements]="p.foreignKeyStatements" label="after the tables" maxHeight="240px" />
+              } @else {
+                <p class="text-3 small">None needed.</p>
+              }
+            </div>
+          </section>
+        }
+
+        <section class="grid apply-grid">
+          <div class="card">
+            <div class="section-title">
+              <h3><dm-icon name="description" /> Full script</h3>
+              <span class="hint">exactly what runs for the chosen step</span>
+            </div>
+            @if (allStatements().length) {
+              <dm-sql [statements]="allStatements()" label="DDL" [filename]="scriptName()" maxHeight="420px" />
+            } @else {
+              <dm-empty icon="task_alt" title="Already in sync" text="The target needs no change for this step." />
+            }
+          </div>
+
+          <div class="card apply" *dmCan="'SCHEMA_SYNC'; else noApply">
+            <div class="section-title">
+              <h3><dm-icon name="play_circle" /> Apply</h3>
+            </div>
+            <div class="field">
+              <span class="label">What to run</span>
+              <div class="seg block">
+                <button [class.active]="phase() === 'ALL'" (click)="phase.set('ALL')">Everything</button>
+                <button [class.active]="phase() === 'TABLES'" (click)="phase.set('TABLES')">Tables</button>
+                <button [class.active]="phase() === 'FOREIGN_KEYS'" (click)="phase.set('FOREIGN_KEYS')">Keys</button>
+              </div>
+              <span class="help">
+                @switch (phase()) {
+                  @case ('TABLES') {
+                    Tables now, keys later: handy before a data migration.
+                  }
+                  @case ('FOREIGN_KEYS') {
+                    Only the foreign keys, e.g. after the data is loaded.
+                  }
+                  @default {
+                    Tables first, then foreign keys.
+                  }
+                }
+              </span>
+            </div>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Keep going after an error</strong
+                ><span>Otherwise everything after the first failure is skipped</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="continueOnError()"
+                (change)="continueOnError.set($any($event.target).checked)"
+              />
+            </label>
+
+            @if (needsDropAck()) {
+              <div class="callout danger">
+                <dm-icon name="delete_forever" />
+                <div class="callout-body">
+                  <strong>{{ recreates().length }} table(s) will be dropped</strong>
+                  <div class="row wrap gap-4 mt-4">
+                    @for (t of recreates(); track t.targetTable) {
+                      <span class="chip danger mono">{{ t.targetTable }}</span>
+                    }
+                  </div>
+                  <label class="row gap-8 mt-8 ack">
+                    <input
+                      type="checkbox"
+                      class="check"
+                      [checked]="dropAck()"
+                      (change)="dropAck.set($any($event.target).checked)"
+                    />
+                    I understand their rows will be lost.
+                  </label>
+                </div>
+              </div>
+            }
+
+            @if (applyError()) {
+              <div class="callout danger">
+                <dm-icon name="error" />
+                <div class="callout-body">{{ applyError() }}</div>
+              </div>
+            }
+
+            <button
+              class="btn btn-primary btn-lg btn-block"
+              (click)="apply()"
+              [disabled]="applying() || allStatements().length === 0 || (needsDropAck() && !dropAck())"
+            >
+              @if (applying()) {
+                <span class="spinner"></span> Applying…
+              } @else {
+                <dm-icon name="bolt" /> Apply {{ allStatements().length }} statement{{
+                  allStatements().length === 1 ? '' : 's'
+                }}
+              }
+            </button>
+            <p class="xs text-3">
+              The server rebuilds the plan before it runs anything, and stores the run in the history.
+            </p>
+          </div>
+          <ng-template #noApply>
+            <div class="card">
+              <dm-empty
+                icon="lock"
+                title="Review only"
+                text="Your role can compare schemas but not apply DDL. Download the script and hand it to a DBA."
+              />
+            </div>
+          </ng-template>
+        </section>
+      }
+    }
+  }
+
+  @if (step() < 4) {
+    <div class="wizard-nav">
+      <button class="btn btn-ghost" (click)="back()" [disabled]="step() === 0">
+        <dm-icon name="arrow_back" /> Back
+      </button>
+      <span class="text-3 small hide-sm">Step {{ step() + 1 }} of {{ steps.length }}</span>
+      <button class="btn btn-primary" (click)="next()" [disabled]="!canNext()">
+        @if (step() === 3) {
+          <dm-icon name="compare_arrows" /> Compare & plan
+        } @else {
+          Next <dm-icon name="arrow_forward" />
+        }
+      </button>
+    </div>
+  } @else if (!planning() && !result()) {
+    <div class="wizard-nav static">
+      <button class="btn btn-ghost" (click)="step.set(3)"><dm-icon name="arrow_back" /> Change options</button>
+      <span></span>
+    </div>
+  }
+</div>
