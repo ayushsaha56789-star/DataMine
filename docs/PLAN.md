@@ -32,7 +32,7 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 4 | Schema sync service | DONE | c7db208 |
 | 5 | Migration service (Spring Batch) | DONE | a720b7a |
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
-| 7 | Integration, setup scripts, Docker, end-to-end test | DONE | PHASE7_COMMIT |
+| 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
 | 8 | Hardening backlog | NEXT | — |
 
 ## 3. Architecture
