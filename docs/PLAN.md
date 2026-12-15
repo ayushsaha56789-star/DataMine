@@ -1,8 +1,8 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.6, December 2026. Status: Phases 0 to 7 done (backend, UI, setup scripts, Docker, sample databases,
-end-to-end tests); decisions confirmed (section 8); Phase 8 (hardening backlog) next.
+Version 1.7, December 2026. Status: all phases done (0 to 8): version 1 is complete, and what comes next is in
+the hardening backlog (docs/BACKLOG.md). Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -19,7 +19,7 @@ in any direction (Oracle ⇄ SQL Server ⇄ PostgreSQL ⇄ Db2, including the sa
 | Modern UI | Angular 22, dark/light themes with accent colours, glass design, floating animations, command palette |
 
 Out of scope for version 1: stored procedures/triggers/views translation, continuous replication (CDC),
-scheduling, engines other than the four above. These are listed in the backlog (Phase 8).
+scheduling, engines other than the four above. These are listed in the backlog (docs/BACKLOG.md, Phase 8).
 
 ## 2. Status at a glance
 
@@ -33,7 +33,7 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 5 | Migration service (Spring Batch) | DONE | a720b7a |
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
 | 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
-| 8 | Hardening backlog | NEXT | — |
+| 8 | Hardening backlog (documented) | DONE | 5fd860b |
 
 ## 3. Architecture
 
@@ -220,9 +220,20 @@ PostgreSQL platform database, the backend tests with live PostgreSQL); both comp
 once Docker works here: the containers and the Oracle, SQL Server and Db2 samples. The PowerShell scripts need a
 Windows machine.
 
-### Phase 8 — Hardening backlog (documented)
-Flyway database migrations, refresh tokens and SSO, a message broker for events, high-availability job runners,
-scheduled migrations, change data capture, views/procedures translation, more engines.
+### Phase 8 — Hardening backlog (DONE, documented)
+`docs/BACKLOG.md` (and a PDF) lists 31 items that version 1 does not do yet. Each has a priority, an effort, the
+reason, the approach and a "done when". The priorities:
+* **P0**: checks still owed (the Docker platform, the Oracle, SQL Server and Db2 samples, the PowerShell scripts).
+* **P1**, before real use: CI, Flyway, secrets handling and key rotation, short-lived tokens with revocation,
+  password change on first sign-in, rate limiting, TLS and security headers, retention and backups,
+  observability, UI unit tests.
+* **P2**, scale and reliability: a highly available migration runner, faster copies of big tables, consistent
+  reads for keyless tables, validation beyond row counts, a redundant registry and gateway, events over a broker.
+* **P3**, new features: per-connection access and approvals, single sign-on, schedules, notifications, more schema
+  objects and data types, change data capture, more engines.
+
+Suggested releases: 1.0.1 (the owed checks and CI), 1.1 (ready for a shared environment), 1.2 (scale), 2.0
+(features).
 
 Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
 
