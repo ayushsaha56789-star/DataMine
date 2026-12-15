@@ -11,8 +11,8 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 4 | Schema sync service: type matrix, custom rules, plan/compare, apply, history | ✅ Done |
 | 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ✅ Done |
 | 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ✅ Done |
-| 7 | Integration: run everything together, end-to-end migration test, run scripts, README | ⏭ Next |
-| 8 | Hardening backlog (documented, not built yet) | ⏳ Planned |
+| 7 | Integration: run scripts, Docker, sample databases, end-to-end tests, setup guide | ✅ Done |
+| 8 | Hardening backlog (documented, not built yet) | ⏭ Next |
 
 ---
 
@@ -227,7 +227,64 @@ Standalone components, signals, zoneless change detection, strict TypeScript and
     admin URL redirects.
 
 ## Phase 7 — Integration
-* Start scripts, full end-to-end run through the gateway with the UI, README with setup steps.
+* **Run scripts** for Linux/macOS (`scripts/*.sh`) and Windows (`scripts/*.ps1`, PowerShell 5.1 and 7):
+  * `check`: Java, Node.js, npm, Docker, PostgreSQL programs, Chrome, free ports, disk, memory.
+  * `build`: backend jars with the Maven wrapper, UI bundle.
+  * `start`: builds what is missing, starts the services in order with capped memory, waits until each one is
+    healthy and the gateway really routes, serves the UI.
+  * `stop` / `status`: only touch processes recorded in `.runtime/pids` whose command line is still DataMine's.
+  * Settings from the environment or a `.env` file (the same one Docker Compose reads); `.env.example` lists them.
+  * `scripts/serve-ui.mjs`: serves the built UI and forwards `/api`, like nginx in Docker. It has no dependencies
+    and runs on Node.js 16+.
+* **Sample databases** (`samples/`): the same shop in PostgreSQL, Oracle, SQL Server and Db2. Every value comes from
+  a formula, so all four hold identical rows:
+  * schema `shop`: 4 tables, 142,300 rows, with identity keys, a composite key, 3 foreign keys, indexes,
+    decimals, flags, timestamps, large text and Unicode;
+  * schema `warehouse`: empty, the target;
+  * messy values on purpose for trying transforms;
+  * re-runnable init scripts for existing servers;
+  * `scripts/sample-pg.sh`: a private PostgreSQL with the sample, no Docker and no root.
+* **Docker**:
+  * `backend/Dockerfile`: one recipe for the six service images, with a shared build stage, a non-root user and a
+    health check.
+  * `frontend/Dockerfile`: nginx without root, forwarding `/api`.
+  * `compose.yml`: a PostgreSQL for DataMine's own data, the six services and the UI, started in order of health.
+    Databases on the host are reached as `host.docker.internal`.
+  * `compose.samples.yml`: the four sample databases with their init scripts and health checks.
+* **Tests moved into the repository** (`tests/`):
+  * `cross-engine.mjs` (new): for every pair of running samples, schema sync with drop-and-create confirmation,
+    a full copy, row counts and a Unicode check; prints a grid.
+  * `ui-e2e.mjs` (from Phase 6, now 40 checks on the new sample).
+  * `screenshots.mjs`: the demo-mode tour.
+* **Fixed while running everything together**:
+  * With DataMine's own data on PostgreSQL (as in Docker), parallel table copies failed at random with "could not
+    serialize access". Spring Batch creates its step records in SERIALIZABLE transactions; the fix is
+    `spring.batch.jdbc.isolation-level-for-create: read_committed`.
+  * After a start or restart, the gateway and the services could not find a service for up to about 45 seconds
+    (503). Their copies of the service list were cached for 35 seconds. Now the list is refreshed every 5 s and
+    cached for 5 s, and `start` waits until the routes work.
+  * The UI served by the scripts or by nginx works from any address, a LAN IP included. It is one origin for the
+    browser, so the Origin header is not passed on to the gateway's CORS check.
+* **Docs**: `docs/SETUP.md` (demo, scripts, Docker, samples, a five-minute walkthrough, tests, troubleshooting),
+  `samples/README.md`, `tests/README.md`, and a quick start in the README.
+* **Verified** on Linux:
+  * Scripts:
+    * `check` and `build` (backend and UI);
+    * `start` from scratch, ready in about 50 s; `status`; `stop` (graceful);
+    * restarting one service;
+    * `sample-pg.sh start`, `reset`, `status` and `psql` (PostgreSQL 18).
+  * `cross-engine.mjs`, PostgreSQL → PostgreSQL, run repeatedly: 142,300 rows, 3 foreign keys, the order totals
+    and Unicode text identical.
+  * A schema plan and a migration called straight after `start` reported ready, both answered on the first try.
+  * UI end-to-end in Chrome: 40/40, several runs, both with H2 and with DataMine's own data on PostgreSQL
+    configured the way `compose.yml` does it.
+  * Backend tests: 106, all passing, with the live PostgreSQL tests switched on.
+  * Both compose files validated with `docker compose config`.
+  * Screenshot tour: 30 screens, 0 browser problems.
+  * Not run yet:
+    * the Docker images and containers (this user may not use the Docker daemon on this PC);
+    * the Oracle, SQL Server and Db2 sample scripts (no such servers here);
+    * the PowerShell scripts (PowerShell is not installed here).
 
 ## Phase 8 — Hardening backlog
 Listed in the README when we get there (Flyway migrations, refresh tokens, message broker for events, HA job runner, etc.).

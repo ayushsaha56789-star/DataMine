@@ -1,0 +1,124 @@
+# Sample databases to try DataMine on: in each engine a schema "shop" with 4 tables and 142,300 rows (the same rows
+# everywhere) and an empty schema "warehouse" as a target. See samples/README.md.
+#
+#   docker compose -f compose.samples.yml up -d postgres sqlserver     only the ones you want
+#   docker compose -f compose.samples.yml up -d                        all four (needs about 8 GB of memory)
+#   docker compose -f compose.samples.yml ps                           wait for "healthy" (Db2: about 5-10 minutes)
+#   docker compose -f compose.samples.yml down -v                      remove them and their data
+#
+# Connect from DataMine with user datamine (Db2: db2inst1) and password DataMine2026, at localhost when DataMine
+# runs with scripts/start.sh, or at host.docker.internal when DataMine runs with compose.yml:
+#   PostgreSQL  port 55432  database sample        SQL Server  port 1433   database sample
+#   Oracle      port 1521   service FREEPDB1       Db2         port 50000  database SAMPLE
+name: datamine-samples
+
+x-password: &password ${DATAMINE_SAMPLE_PASSWORD:-DataMine2026}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: datamine-sample-postgres
+    environment:
+      POSTGRES_USER: datamine
+      POSTGRES_PASSWORD: *password
+      POSTGRES_DB: sample
+    ports:
+      - "${SAMPLE_PG_PORT:-55432}:5432"
+    volumes:
+      - ./samples/postgresql/init.sql:/docker-entrypoint-initdb.d/01-datamine-sample.sql:ro
+      - sample-postgres:/var/lib/postgresql/data
+    healthcheck:
+      # TCP only: while the sample loads, the server listens on its socket only, so this waits for the load
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U datamine -d sample"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    container_name: datamine-sample-oracle
+    environment:
+      ORACLE_PASSWORD: *password
+      DATAMINE_SAMPLE_PASSWORD: *password
+    ports:
+      - "${SAMPLE_ORACLE_PORT:-1521}:1521"
+    volumes:
+      - ./samples/oracle/docker-init.sh:/container-entrypoint-initdb.d/01-datamine-sample.sh:ro
+      - ./samples/oracle/init.sql:/opt/datamine/init.sql:ro
+      - sample-oracle:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      start_period: 180s
+      retries: 30
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: datamine-sample-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: *password
+    ports:
+      - "${SAMPLE_SQLSERVER_PORT:-1433}:1433"
+    volumes:
+      - sample-sqlserver:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+
+  # SQL Server has no init folder: this short-lived container loads the sample once the server is healthy.
+  sqlserver-seed:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: datamine-sample-sqlserver-seed
+    entrypoint: ["/bin/bash", "/opt/datamine/docker-seed.sh"]
+    environment:
+      MSSQL_SA_PASSWORD: *password
+      DATAMINE_SAMPLE_PASSWORD: *password
+      SAMPLE_SQLSERVER_HOST: sqlserver
+    volumes:
+      - ./samples/sqlserver:/opt/datamine:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    restart: "no"
+
+  db2:
+    image: icr.io/db2_community/db2:11.5.9.0
+    container_name: datamine-sample-db2
+    privileged: true
+    environment:
+      LICENSE: accept
+      DB2INSTANCE: db2inst1
+      DB2INST1_PASSWORD: *password
+      DBNAME: SAMPLE
+      BLU: "false"
+      ENABLE_ORACLE_COMPATIBILITY: "false"
+      UPDATEAVAIL: "NO"
+      TO_CREATE_SAMPLEDB: "false"
+      REPODB: "false"
+      IS_OSXFS: "false"
+      PERSISTENT_HOME: "true"
+      HADR_ENABLED: "false"
+    ports:
+      - "${SAMPLE_DB2_PORT:-50000}:50000"
+    volumes:
+      - ./samples/db2/docker-seed.sh:/var/custom/datamine-seed.sh
+      - ./samples/db2:/opt/datamine:ro
+      - sample-db2:/database
+    healthcheck:
+      test: ["CMD", "bash", "/opt/datamine/docker-health.sh"]
+      interval: 30s
+      timeout: 20s
+      start_period: 900s
+      retries: 10
+
+volumes:
+  sample-postgres:
+  sample-oracle:
+  sample-sqlserver:
+  sample-db2:

@@ -92,7 +92,7 @@ def diagram_architecture():
     w, h = CONTENT_W, 300
     d = Drawing(w, h)
     cx = w / 2
-    box(d, cx - 95, 255, 190, 36, "Browser — Angular 22 UI", ":4200 (dev proxy /api → gateway)", fill=colors.HexColor("#ede9fe"))
+    box(d, cx - 95, 255, 190, 36, "Browser — Angular 22 UI", ":4200 (/api forwarded to the gateway)", fill=colors.HexColor("#ede9fe"))
     arrow(d, cx, 255, cx, 228)
     box(d, cx - 120, 190, 240, 36, "api-gateway  :8080", "Spring Cloud Gateway · JWT check · routing · CORS",
         fill=colors.HexColor("#cffafe"), stroke=ACCENT2)

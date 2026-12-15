@@ -1,0 +1,7 @@
+**/target
+.runtime
+**/*.log
+**/.idea
+**/*.iml
+Dockerfile
+.dockerignore

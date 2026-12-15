@@ -1,7 +1,8 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.5, December 2026. Status: Phases 0 to 6 done (backend and UI); decisions confirmed (section 8); Phase 7 next.
+Version 1.6, December 2026. Status: Phases 0 to 7 done (backend, UI, setup scripts, Docker, sample databases,
+end-to-end tests); decisions confirmed (section 8); Phase 8 (hardening backlog) next.
 
 ## 1. What we are building
 
@@ -31,8 +32,8 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 4 | Schema sync service | DONE | c7db208 |
 | 5 | Migration service (Spring Batch) | DONE | a720b7a |
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
-| 7 | Integration, setup scripts, Docker, end-to-end test | NEXT | — |
-| 8 | Hardening backlog | PLANNED | — |
+| 7 | Integration, setup scripts, Docker, end-to-end test | DONE | PHASE7_COMMIT |
+| 8 | Hardening backlog | NEXT | — |
 
 ## 3. Architecture
 
@@ -197,10 +198,27 @@ Verified: production and demo builds; screenshot review of every screen in dark,
 end-to-end run against all six services and PostgreSQL (37 checks: connection, explorer, schema sync apply,
 migration with transforms checked in the database, user and role access).
 
-### Phase 7 — Integration & setup (NEXT, about 1.5 h)
-Start/stop scripts for Linux/macOS and Windows, prerequisite check, Docker Compose for the whole platform,
-sample databases (Oracle, SQL Server, PostgreSQL, Db2) with seed data, a local test database on this PC, full
-end-to-end run through the UI, final README.
+### Phase 7 — Integration & setup (DONE)
+Scripts for Linux/macOS and Windows: check, build, start (in order, waits until everything really answers),
+stop and status. The UI is served with `/api` forwarded, as in production.
+
+Docker Compose runs the whole platform, with DataMine's own data in PostgreSQL. A second compose file holds the
+sample databases: the same 142,300-row shop in Oracle, SQL Server, PostgreSQL and Db2, with an empty target schema
+in each. Without Docker, this PC can run a private PostgreSQL with the same sample.
+
+The end-to-end tests are now in the repository: every engine pair through the API, the UI in Chrome (40 checks)
+and a screenshot tour. There is also a setup guide (`docs/SETUP.md`).
+
+Running everything together found and fixed two backend problems:
+* With DataMine's data on PostgreSQL, parallel copies sometimes failed. Spring Batch created its records in
+  SERIALIZABLE transactions; they now use READ COMMITTED.
+* For about 45 seconds after a start, services could not find each other (cached service lists). The lists are
+  now refreshed and cached for 5 seconds.
+
+Verified on this PC: the scripts; every PostgreSQL test (the cross-engine round, the UI 40/40 on H2 and on a
+PostgreSQL platform database, the backend tests with live PostgreSQL); both compose files validated. Still to run
+once Docker works here: the containers and the Oracle, SQL Server and Db2 samples. The PowerShell scripts need a
+Windows machine.
 
 ### Phase 8 — Hardening backlog (documented)
 Flyway database migrations, refresh tokens and SSO, a message broker for events, high-availability job runners,
@@ -212,14 +230,17 @@ Estimates are working time and assume no major surprises; each phase is committe
 
 | Where | How |
 |---|---|
-| Any machine (from GitHub) | `git clone`, then Java 21 + Node 24. The backend builds with `./mvnw` (no Maven install). The platform DB is embedded (H2), so nothing else is needed to start. |
-| Any machine with Docker | `docker compose up` starts all services and the UI; an optional compose file starts sample Oracle, SQL Server, PostgreSQL and Db2 databases. |
-| This PC | A local PostgreSQL test instance with sample source/target databases, run scripts and logs under `.runtime/`. |
-| Automated tests | Unit tests per module; integration tests against real databases when their connection variables are set. |
+| Any machine (from GitHub) | `git clone`, Java 21 + Node.js 24, then `scripts/start.sh` (Windows `scripts\start.ps1`): builds with the Maven wrapper, starts everything, serves the UI on :4200. The platform DB is embedded (H2), so nothing else is needed. Guide: `docs/SETUP.md`. |
+| Any machine with Docker | `docker compose up -d --build` starts the services, the UI and a PostgreSQL for DataMine's data; `docker compose -f compose.samples.yml up -d` starts sample Oracle, SQL Server, PostgreSQL and Db2 databases. |
+| No backend at all | `npm run start:mock` in `frontend`: demo mode with fake data inside the browser. |
+| This PC | `scripts/sample-pg.sh start`: a private PostgreSQL 18 with the sample on port 55432 (no Docker, no root); run scripts and logs under `.runtime/`. |
+| Automated tests | Unit tests per module; live tests against PostgreSQL when `DATAMINE_IT_PG_*` is set; `tests/cross-engine.mjs` (every engine pair through the API), `tests/ui-e2e.mjs` (the UI in Chrome), `tests/screenshots.mjs`. |
 
-Notes for this PC: the home partition is about 97% full (about 2 GB free). A full local build needs roughly
-1 GB (Maven dependencies plus node_modules), so builds during development run in a temporary folder on the
-larger partition. Docker currently needs permission for your user (`sudo usermod -aG docker $USER`).
+Notes for this PC: the home partition is 99% full (under 1 GB free). A full local build needs about 1.5 GB (Maven
+files, node_modules, jars), so builds during development run in a temporary folder on the larger partition. The
+installed Node.js (16) can serve a built UI but cannot build it: install Node.js 24. Docker needs permission for
+your user once (`sudo usermod -aG docker $USER`, then sign in again) before the containers and the Oracle, SQL
+Server and Db2 samples can run here.
 
 ## 7. How the work is delivered
 
@@ -236,5 +257,5 @@ larger partition. Docker currently needs permission for your user (`sudo usermod
 | 2 | Text columns going to SQL Server | Always Unicode: NCHAR / NVARCHAR, NVARCHAR(MAX) above 4000 characters, also SQL Server → SQL Server, so a target with another collation never loses characters. The same "never fail later" rule for Db2: text from other engines gets character lengths, VARCHAR(n CODEUNITS32), so multi-byte text always fits (needs a Unicode Db2 database, the default since Db2 9.5) |
 | 3 | Tables that already exist on the target | Default "add missing columns"; "drop and recreate" only after an explicit confirmation (Phase 4) |
 | 4 | Default admin account | admin / Admin@123 for now; `DATAMINE_ADMIN_PASSWORD` sets another one before the first start. A forced password change can come later |
-| 5 | Live tests for Oracle, SQL Server and Db2 | No test servers yet, so Phase 7 adds Docker sample databases (Oracle Free, SQL Server, Db2 Community, PostgreSQL); the live tests switch on through environment variables. Docker on this PC needs a one-time `sudo usermod -aG docker $USER` |
-| 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts (Phase 7) |
+| 5 | Live tests for Oracle, SQL Server and Db2 | No test servers yet, so Phase 7 added Docker sample databases (Oracle Free, SQL Server, Db2 Community, PostgreSQL) and `tests/cross-engine.mjs`, which tests every pair that is running. Docker on this PC needs a one-time `sudo usermod -aG docker $USER` |
+| 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts (done in Phase 7) |

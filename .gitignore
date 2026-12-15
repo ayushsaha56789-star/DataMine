@@ -6,8 +6,12 @@ out/
 node_modules/
 coverage/
 
-# ---- runtime data written by the services and scripts (H2 files, logs, pids)
+# ---- runtime data written by the services and scripts (H2 files, logs, pids, sample database)
 .runtime/
+.runtime-*/
+
+# ---- end-to-end test output (screenshots)
+tests/output/
 
 # ---- local configuration and secrets
 .env

@@ -17,10 +17,14 @@ npm run build:mock     # the demo as static files (e.g. to show it anywhere)
 npm run format         # Prettier; npm run format:check only checks
 ```
 
-* **Real backend**: start the six services first (see the main README), then `npm start` and sign in as
-  `admin` / `Admin@123` (or whatever `DATAMINE_ADMIN_PASSWORD` was on the first start).
-  Open the app at `http://localhost:4200` or `http://127.0.0.1:4200`: the gateway only accepts calls from the
-  addresses in `DATAMINE_CORS_ORIGINS`.
+* **Real backend**: `scripts/start.sh` (Windows `scripts\start.ps1`) builds this app and serves the bundle on
+  :4200 together with the six services (`scripts/serve-ui.mjs`, like nginx in Docker: `/api` goes to the gateway).
+  For work on the UI, `scripts/start.sh --dev-ui`, or start the services with `--no-ui` and run `npm start` here
+  (live reload). Sign in as `admin` / `Admin@123` (or whatever `DATAMINE_ADMIN_PASSWORD` was on the first start).
+  With the development server, open the app at `http://localhost:4200` or `http://127.0.0.1:4200`: the gateway
+  only accepts calls from the addresses in `DATAMINE_CORS_ORIGINS`.
+* **Docker**: [Dockerfile](Dockerfile) builds the bundle and serves it with nginx ([nginx.conf.template](nginx.conf.template)),
+  which forwards `/api` to `DATAMINE_GATEWAY_URL`.
 * **Demo mode**: sign in as `admin` / `Admin@123`. Other demo users (`maya` data engineer, `omar` operator,
   `lena` viewer, password `Demo@1234`) show how roles change the app. One migration runs live for about
   six minutes; everything you change is kept until the browser tab is closed (sessionStorage).

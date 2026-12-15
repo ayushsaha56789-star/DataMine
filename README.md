@@ -13,16 +13,33 @@
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, plus a
   demo mode that runs entirely in the browser.
 
-> Status: built in phases. See [docs/PHASES.md](docs/PHASES.md) for what is done and what is next.
+> Status: built in phases; the application is complete (backend, UI, setup, Docker, sample databases, tests).
+> See [docs/PHASES.md](docs/PHASES.md).
+
+## Quick start
+
+| | Commands | Then |
+|---|---|---|
+| **Demo** (no backend, fake data in the browser) | `cd frontend && npm ci && npm run start:mock` | http://localhost:4200 |
+| **On your machine** (Java 21 + Node.js 24) | `scripts/start.sh` (Windows: `.\scripts\start.ps1`) | http://localhost:4200 |
+| **Docker** | `docker compose up -d --build` | http://localhost:4200 |
+
+Sign in as **admin / Admin@123**. Something to migrate: `scripts/sample-pg.sh start` (PostgreSQL, no Docker) or
+`docker compose -f compose.samples.yml up -d` (PostgreSQL, Oracle, SQL Server, Db2 with the same sample data).
+The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
+| [docs/SETUP.md](docs/SETUP.md) | Setting up and running DataMine: demo, scripts, Docker, sample databases, tests, troubleshooting |
 | [docs/PLAN.md](docs/PLAN.md) · [PDF](docs/PLAN.pdf) | Project plan: scope, architecture, flows, phases, decisions |
 | [docs/PHASES.md](docs/PHASES.md) | Delivery phases and their status |
 | [docs/API.md](docs/API.md) | REST API contract between the UI and the services |
 | [docs/TECH-STACK.md](docs/TECH-STACK.md) · [PDF](docs/TECH-STACK.pdf) | Every framework and library with its version |
+| [samples/README.md](samples/README.md) | The sample databases: tables, logins, how each engine stores them |
+| [tests/README.md](tests/README.md) | End-to-end tests: every engine pair, the UI in a browser, screenshots |
+| [frontend/README.md](frontend/README.md) | The UI: screens, permissions, code layout |
 
 ## Repository layout
 
@@ -38,45 +55,40 @@ DataMine/
 │   ├── schema-service/          Schema compare & DDL             :8083
 │   └── migration-service/       Spring Batch migrations          :8084
 ├── frontend/                    Angular 22 app                   :4200
-├── docs/                        Plan, API contract, tech stack (Markdown + PDF)
-└── scripts/docs/md2pdf.py       Regenerates the PDFs: python3 scripts/docs/md2pdf.py docs/PLAN.md docs/PLAN.pdf
+├── scripts/                     start / stop / status / build / check (.sh and .ps1), sample-pg.sh, serve-ui.mjs
+│   └── docs/md2pdf.py           Regenerates the PDFs: python3 scripts/docs/md2pdf.py docs/PLAN.md docs/PLAN.pdf
+├── samples/                     The sample database for each engine (+ Docker init scripts)
+├── tests/                       End-to-end tests (cross-engine API, UI in Chrome, screenshot tour)
+├── docker/platform-db/          Creates DataMine's own databases in Docker
+├── compose.yml                  The whole platform in Docker
+├── compose.samples.yml          Sample Oracle, SQL Server, PostgreSQL and Db2 databases
+├── .env.example                 Settings for the scripts and Docker (copy to .env)
+└── docs/                        Setup guide, plan, API contract, tech stack (Markdown + PDF)
 ```
 
 Each service follows the same package layout:
 `config` (Spring configuration), `web` (REST controllers), `service` (business logic),
 `domain` (JPA entities), `repository` (Spring Data), `dto` (request/response records), `client` (calls to other services).
 
-## Prerequisites
-
-* Java 21 (`java -version`)
-* Node.js 24 LTS (or 22.22+) for the frontend
-* Nothing else: Maven comes with the wrapper (`backend/mvnw`), and the platform database is embedded (H2) by default.
-
-## Build the backend
+## Build and test
 
 ```bash
 cd backend
 ./mvnw clean verify        # compile + tests (Windows: mvnw.cmd clean verify)
 ./mvnw spotless:apply      # format Java code
+cd ../frontend
+npm ci && npm run build    # the UI bundle (dist/datamine-ui/browser)
+npm run format             # format the UI code
+node ../tests/cross-engine.mjs   # with DataMine and the sample databases running: every engine pair
 ```
 
-## Run the backend
+`scripts/build.sh` (Windows `scripts\build.ps1`) builds both. The end-to-end tests are described in
+[tests/README.md](tests/README.md).
 
-Build once, then start each service in its own terminal from the `backend` folder, in this order:
+## Using the API
 
-```bash
-cd backend
-./mvnw -DskipTests package
-
-java -jar discovery-server/target/discovery-server-1.0.0-SNAPSHOT.jar       # 1. registry     http://localhost:8761
-java -jar auth-service/target/auth-service-1.0.0-SNAPSHOT.jar               # 2. auth         http://localhost:8081
-java -jar connection-service/target/connection-service-1.0.0-SNAPSHOT.jar   # 3. connections  http://localhost:8082
-java -jar schema-service/target/schema-service-1.0.0-SNAPSHOT.jar           # 4. schema sync  http://localhost:8083
-java -jar migration-service/target/migration-service-1.0.0-SNAPSHOT.jar     # 5. migrations   http://localhost:8084
-java -jar api-gateway/target/api-gateway-1.0.0-SNAPSHOT.jar                 # 6. gateway      http://localhost:8080
-```
-
-Then sign in through the gateway (give the services about 30 seconds to register first) and save a connection:
+Swagger UI per service (click "Authorize" and paste a token): auth http://localhost:8081/swagger-ui.html,
+connections :8082, schema sync :8083, migrations :8084. Everything also goes through the gateway on :8080:
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
@@ -84,30 +96,26 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
      | python3 -c 'import sys, json; print(json.load(sys.stdin)["accessToken"])')
 
 curl -s -X POST http://localhost:8080/api/connections -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' -d '{"name":"My PostgreSQL","type":"POSTGRESQL","host":"localhost",
-     "port":5432,"database":"postgres","username":"postgres","password":"secret"}'
-# then: POST /api/connections/{id}/test, GET /api/connections/{id}/schemas, .../tables?schema=public, ...
+     -H 'Content-Type: application/json' -d '{"name":"Sample PG","type":"POSTGRESQL","host":"localhost",
+     "port":55432,"database":"sample","username":"datamine","password":"DataMine2026"}'
+# then: POST /api/connections/{id}/test, GET /api/connections/{id}/schemas, .../tables?schema=shop, ...
 
-# with two saved connections, plan a schema sync and apply it (see docs/API.md, "Schema sync"):
+# plan a schema sync and apply it (see docs/API.md, "Schema sync"):
 curl -s -X POST http://localhost:8080/api/schema/plan -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' -d '{"sourceConnectionId":"<id>","sourceSchema":"public",
-     "targetConnectionId":"<id>","targetSchema":"copy"}'
+     -H 'Content-Type: application/json' -d '{"sourceConnectionId":"<id>","sourceSchema":"shop",
+     "targetConnectionId":"<id>","targetSchema":"warehouse"}'
 
 # copy the data (all tables of the schema; see docs/API.md, "Data migration", for transforms and options):
 curl -s -X POST http://localhost:8080/api/migrations -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' -d '{"name":"First copy","sourceConnectionId":"<id>","sourceSchema":"public",
-     "targetConnectionId":"<id>","targetSchema":"copy","startNow":true}'
+     -H 'Content-Type: application/json' -d '{"name":"First copy","sourceConnectionId":"<id>","sourceSchema":"shop",
+     "targetConnectionId":"<id>","targetSchema":"warehouse","startNow":true}'
 # then: GET /api/migrations/{id} (progress), GET /api/migrations/{id}/logs, POST .../stop, POST .../restart
 ```
 
-* Eureka dashboard: http://localhost:8761
-* Swagger UI (try every endpoint in the browser; click "Authorize" and paste the token):
-  auth http://localhost:8081/swagger-ui.html, connections http://localhost:8082/swagger-ui.html,
-  schema sync http://localhost:8083/swagger-ui.html, migrations http://localhost:8084/swagger-ui.html
-* Data is kept in `backend/.runtime/data` (H2 files, ignored by git). Delete that folder to start fresh.
-* The first start creates the `admin` user with the password `Admin@123`; change it after signing in.
+## Settings
 
-Settings (environment variables, all optional on your own machine):
+Environment variables, all optional on your own machine. `scripts/start.sh` and Docker Compose also read them
+from a `.env` file in the repository root (see [.env.example](.env.example)).
 
 | Variable | Used by | Default |
 |---|---|---|
@@ -128,17 +136,6 @@ Settings (environment variables, all optional on your own machine):
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
 | `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200,http://127.0.0.1:4200` |
 
-Set real values for the three secrets anywhere other than your own machine.
-One-command start scripts (Linux/macOS and Windows), Docker Compose and sample databases arrive in Phase 7.
-
-## Run the UI
-
-```bash
-cd frontend
-npm ci              # once
-npm start           # http://localhost:4200 (forwards /api to the gateway on :8080); sign in as admin / Admin@123
-```
-
-No backend at hand? `npm run start:mock` runs the whole app on fake data inside the browser (demo mode),
-with sample Oracle, SQL Server, PostgreSQL and Db2 databases, a live migration and every admin screen.
-More in [frontend/README.md](frontend/README.md): screens, permissions, code layout.
+Set real values for the three secrets anywhere other than your own machine. The scripts add three of their own:
+`DATAMINE_RUNTIME_DIR` (logs, pids and data; default `.runtime`), `DATAMINE_UI_PORT` (4200) and
+`DATAMINE_JAVA_OPTS` (extra JVM options).

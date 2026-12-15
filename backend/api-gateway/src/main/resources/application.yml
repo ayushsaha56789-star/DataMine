@@ -5,6 +5,11 @@ spring:
   application:
     name: api-gateway
   cloud:
+    loadbalancer:
+      cache:
+        # Service addresses are taken from the local copy of the registry (refreshed every 5 s) and kept 5 s, so a
+        # restarted service is reachable again within seconds instead of after the 35 s default.
+        ttl: 5s
     gateway:
       server:
         webflux:

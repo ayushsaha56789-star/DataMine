@@ -24,6 +24,10 @@ spring:
     jdbc:
       # the service creates Spring Batch's tables itself when they are missing (see BatchSchema)
       initialize-schema: never
+      # Spring Batch creates job and step records in SERIALIZABLE transactions by default. Tables copied in
+      # parallel create their step records at the same moment, and PostgreSQL then aborts some of them ("could
+      # not serialize access"). The service itself never starts the same run twice, so READ_COMMITTED is enough.
+      isolation-level-for-create: read_committed
 
 datamine:
   migration:

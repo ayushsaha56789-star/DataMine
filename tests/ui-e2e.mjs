@@ -1,0 +1,296 @@
+// End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
+// PostgreSQL: sign-in, a connection, the explorer, schema sync, a migration with transforms and its preview, users,
+// roles, audit, system health, and what a viewer may not see. About 40 checks; screenshots go to tests/output/ui.
+//
+//   cd tests && npm ci && npm run ui
+//
+// Needs: DataMine (scripts/start.sh), the sample PostgreSQL (scripts/sample-pg.sh start) and Chrome.
+// Each run empties the warehouse schema of the sample first and uses new names, so it can run again and again.
+import fs from 'node:fs';
+import path from 'node:path';
+import pg from 'pg';
+import puppeteer from 'puppeteer-core';
+import { ADMIN, BASE_URL, OUTPUT_DIR, SAMPLES, SAMPLE_PG_DIRECT, checker, findChrome, sleep } from './lib/common.mjs';
+
+const out = path.join(OUTPUT_DIR, 'ui');
+fs.mkdirSync(out, { recursive: true });
+const db = new pg.Client(SAMPLE_PG_DIRECT);
+await db.connect().catch((e) => {
+  console.error(
+    `Cannot reach the sample PostgreSQL at ${SAMPLE_PG_DIRECT.host}:${SAMPLE_PG_DIRECT.port} (${e.message}).`,
+  );
+  console.error('Start it with scripts/sample-pg.sh start (or see tests/README.md).');
+  process.exit(2);
+});
+const sql = async (text) => (await db.query(text)).rows;
+const scalar = async (text) => Object.values((await sql(text))[0] ?? {})[0];
+
+const SAMPLE = SAMPLES.postgresql.request;
+const run = Date.now().toString(36).slice(-5);
+const CONN = `Sample PostgreSQL (ui test ${run})`;
+const VIEWER = `ui.viewer.${run}`;
+const MIGRATION = `Shop to warehouse (ui test ${run})`;
+const { check, failures } = checker();
+
+await sql('DROP SCHEMA IF EXISTS warehouse CASCADE; CREATE SCHEMA warehouse');
+
+const browser = await puppeteer.launch({
+  executablePath: findChrome(),
+  headless: true,
+  args: ['--no-sandbox', '--window-size=1440,900'],
+});
+const page = await browser.newPage();
+await page.setViewport({ width: 1440, height: 900 });
+const problems = [];
+page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));
+page.on('console', (m) => m.type() === 'error' && problems.push(`[console] ${m.text()}`));
+page.on('response', (r) => {
+  if (r.url().includes('/api/') && r.status() >= 500)
+    problems.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`);
+});
+
+const text = () => page.evaluate(() => document.body.innerText);
+async function waitText(t, timeout = 15000) {
+  try {
+    await page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function click(label, selector = 'button, a', exact = false) {
+  const ok = await page.evaluate(
+    (label, selector, exact) => {
+      const els = [...document.querySelectorAll(selector)].filter((e) => e.offsetParent !== null && !e.disabled);
+      const norm = (e) => e.textContent.replace(/\s+/g, ' ').trim();
+      const el = els.find((e) => (exact ? norm(e) === label : norm(e).includes(label)));
+      el?.click();
+      return !!el;
+    },
+    label,
+    selector,
+    exact,
+  );
+  if (!ok) problems.push(`[test] nothing to click: "${label}" (${selector})`);
+  await sleep(500);
+  return ok;
+}
+async function fill(selector, value) {
+  if (!(await page.$(selector))) return problems.push(`[test] missing field ${selector}`);
+  await page.click(selector, { clickCount: 3 });
+  await page.keyboard.press('Backspace');
+  await page.type(selector, value);
+}
+const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+async function onCard(name, button) {
+  await page.evaluate(
+    (name, button) => {
+      const card = [...document.querySelectorAll('article.conn')].find((c) => c.textContent.includes(name));
+      [...(card?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes(button))?.click();
+    },
+    name,
+    button,
+  );
+  await sleep(500);
+}
+async function pickSourceAndTarget() {
+  await click(CONN, 'button.tile');
+  await sleep(1200);
+  await click('folder shop', 'button.chip', true);
+  await click('Next', 'button');
+  await click(CONN, 'button.tile');
+  await sleep(1200);
+  await click('folder warehouse', 'button.chip', true);
+  await click('Next', 'button');
+  await sleep(1200);
+  await click('Select all', 'button');
+  await click('Next', 'button');
+}
+
+// 1. Sign in
+await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle2' });
+await page.type('#username', ADMIN.username);
+await page.type('#password', 'wrong-password');
+await page.keyboard.press('Enter');
+check('a wrong password is refused with the server message', await waitText('Invalid username or password'));
+await fill('#password', ADMIN.password);
+await page.keyboard.press('Enter');
+check('admin signs in and lands on the dashboard', await waitText('move some data', 15000));
+await sleep(1500);
+await shot('01-dashboard');
+
+// 2. A connection: fill the form, test it before saving, save, test the saved one
+await page.goto(`${BASE_URL}/connections?new=1`, { waitUntil: 'networkidle2' });
+await sleep(800);
+await click('PostgreSQL', 'button.engine');
+await fill('#cf-name', CONN);
+await fill('#cf-host', SAMPLE.host);
+await fill('#cf-port', String(SAMPLE.port));
+await fill('#cf-db', SAMPLE.database);
+await fill('#cf-user', SAMPLE.username);
+await fill('#cf-pass', SAMPLE.password);
+await click('Test', '.drawer-foot button');
+check('testing the unsaved connection succeeds', await waitText('Connected in', 20000));
+await shot('02-connection-form');
+await click('Save connection', 'button');
+check(
+  'the connection is saved and listed',
+  (await waitText(CONN, 10000)) && (await waitText('Connection saved', 5000)),
+);
+await sleep(800);
+await onCard(CONN, 'Test');
+check('testing the saved connection updates its card', await waitText('is reachable', 15000));
+await sleep(1500);
+check('the card shows the server version', /PostgreSQL \d+/.test(await text()));
+await shot('03-connections');
+
+// 3. Explorer
+await onCard(CONN, 'Explore');
+await sleep(1500);
+await page.select('select.schema-select', 'shop');
+await sleep(1500);
+await click('customers', 'button.titem');
+check('the explorer shows the columns', await waitText('credit_limit', 10000));
+await click('Data', '.seg button');
+check('the explorer shows rows', await waitText('rows shown', 10000));
+check('the rows hold the sample data', (await text()).includes('@Example.COM'));
+await click('Count rows', 'button');
+check('counting rows works', await waitText('2,000 rows', 10000));
+await shot('04-explorer');
+
+// 4. Schema sync shop → warehouse
+await page.goto(`${BASE_URL}/schema-sync`, { waitUntil: 'networkidle2' });
+await sleep(1000);
+await pickSourceAndTarget();
+await click('Compare & plan', 'button');
+check('the plan is built', await waitText('Full script', 20000));
+const plan = await text();
+check('the plan creates the four tables', /CREATE\s*\n?\s*4/.test(plan) || plan.includes('Create 4'));
+await shot('05-sync-plan');
+await click('Apply', '.apply button.btn-primary');
+await sleep(600);
+await click('Apply now', '.dialog button');
+check('applying succeeds', await waitText('The target schema is in sync', 30000));
+check(
+  'the four tables exist in the target',
+  Number(await scalar("select count(*) from information_schema.tables where table_schema = 'warehouse'")) === 4,
+);
+const fkCount = () =>
+  scalar(
+    "select count(*) from information_schema.table_constraints where table_schema = 'warehouse' and constraint_type = 'FOREIGN KEY'",
+  );
+check('the three foreign keys were added', Number(await fkCount()) === 3);
+await shot('06-sync-result');
+await click('Compare again', 'button');
+check(
+  'a second compare finds everything up to date',
+  (await waitText('Already in sync', 20000)) || (await waitText('Up to date', 5000)),
+);
+await page.goto(`${BASE_URL}/schema-sync/history`, { waitUntil: 'networkidle2' });
+check('the history lists the run', await waitText('Success', 10000));
+
+// 5. Migration with transforms, checked in the preview first
+await page.goto(`${BASE_URL}/migrations/new`, { waitUntil: 'networkidle2' });
+await sleep(1000);
+await pickSourceAndTarget();
+await page.evaluate(() => {
+  const item = [...document.querySelectorAll('.titem')].find((e) => e.textContent.includes('customers'));
+  item?.querySelector('button.btn-primary')?.click();
+});
+await sleep(2000);
+async function addTransform(column, label) {
+  await page.evaluate((column) => {
+    const row = [...document.querySelectorAll('.crow')].find((r) =>
+      r.querySelector('.src')?.textContent.trim().startsWith(column),
+    );
+    row?.querySelector('button.add')?.click();
+  }, column);
+  await sleep(400);
+  await click(label, 'button.tcard');
+}
+await addTransform('email', 'Trim spaces');
+await addTransform('email', 'lower case');
+await addTransform('phone', 'Mask characters');
+await click('Run preview', 'button');
+check('the transform preview runs on real rows', await waitText('TRIM → LOWERCASE', 15000));
+await sleep(1500);
+const preview = await text();
+check('the preview shows trimmed, lower-case e-mails', /shopper\d+@example\.com/.test(preview));
+check('the preview shows masked phone numbers', /\*{6,}\d{4}/.test(preview));
+await shot('07-transform-preview');
+await click('Use these settings', 'button');
+await click('Next', 'button');
+await click('Next', 'button');
+await fill('#m-name', MIGRATION);
+await click('Create & start', 'button');
+check('the migration starts and opens its page', await waitText(MIGRATION, 20000));
+check('the migration completes', await waitText('Completed', 120000));
+await sleep(2500);
+await shot('08-migration-done');
+const detail = await text();
+check('every table matches its row count', (detail.match(/match/g) ?? []).length >= 4);
+check('the log shows the run finishing', /finished/i.test(detail));
+check('100,000 order lines copied', Number(await scalar('select count(*) from warehouse.order_items')) === 100000);
+check(
+  'order totals copied exactly',
+  (await scalar('select sum(total)::text from warehouse.orders')) === '149702994.00',
+);
+check(
+  'e-mails trimmed and lower-cased',
+  (await scalar('select email from warehouse.customers where id = 1')) === 'shopper1@example.com',
+);
+check('phone numbers masked', /^\*+\d{4}$/.test(await scalar('select phone from warehouse.customers where id = 1')));
+check(
+  'accents and Japanese kept',
+  (await scalar("select string_agg(city, ',' order by id) from warehouse.customers where id in (1, 4)")) ===
+    'München,東京',
+);
+check('foreign keys restored after the load', Number(await fkCount()) === 3);
+
+// 6. Administration: create a viewer, look at roles, audit and system health
+await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
+await sleep(800);
+await click('New user', 'button');
+await fill('#u-name', VIEWER);
+await fill('#u-full', 'UI Test Viewer');
+await fill('#u-pass', 'Viewer123x');
+await click('Create user', 'button');
+check('a user is created', await waitText(`@${VIEWER}`, 10000));
+await page.goto(`${BASE_URL}/admin/roles`, { waitUntil: 'networkidle2' });
+check('roles and the permission matrix load', await waitText('Permission matrix', 10000));
+await page.goto(`${BASE_URL}/admin/audit`, { waitUntil: 'networkidle2' });
+check(
+  'the audit trail shows the schema apply and the migration',
+  (await waitText('schema apply', 10000)) && (await waitText('migration start', 5000)),
+);
+await page.goto(`${BASE_URL}/admin/system`, { waitUntil: 'networkidle2' });
+check('system health: all six services up', await waitText('All systems go', 15000));
+await shot('09-system');
+
+// 7. Roles: the viewer sees and may do less
+await page.evaluate(() => localStorage.clear());
+await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle2' });
+await page.type('#username', VIEWER);
+await page.type('#password', 'Viewer123x');
+await page.keyboard.press('Enter');
+check('the viewer signs in', await waitText('move some data', 15000));
+await sleep(1500);
+const nav = await page.evaluate(() => document.querySelector('.sidebar')?.innerText ?? '');
+check('the viewer sees no admin pages', !nav.includes('Users') && !nav.includes('Audit trail'));
+check('the viewer sees no explorer (it needs CONNECTION_USE)', !nav.includes('Explorer'));
+await page.goto(`${BASE_URL}/migrations`, { waitUntil: 'networkidle2' });
+await sleep(1200);
+check('the viewer cannot create migrations', !(await text()).includes('New migration'));
+await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
+await sleep(1200);
+check('the viewer is sent away from an admin address', !page.url().includes('/admin/users'), page.url());
+await shot('10-viewer');
+
+await browser.close();
+await db.end();
+// The wrong-password attempt logs one expected 401 in the browser console.
+const unexpected = problems.filter((p) => !p.includes('401'));
+fs.writeFileSync(path.join(out, 'problems.txt'), `${problems.join('\n')}\n`);
+check('no unexpected browser errors', unexpected.length === 0, unexpected.slice(0, 3).join(' | '));
+console.log(`\n${failures()} failure(s). Screenshots and problems.txt in ${out}`);
+process.exit(failures() ? 1 : 0);

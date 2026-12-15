@@ -17,7 +17,7 @@ eureka:
   client:
     service-url:
       defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
-    registry-fetch-interval-seconds: 10
+    registry-fetch-interval-seconds: 5
   instance:
     # Name other services use to reach this one (set to the container name in Docker).
     hostname: ${DATAMINE_HOST:localhost}
@@ -35,6 +35,12 @@ server:
 spring:
   jpa:
     open-in-view: false
+  cloud:
+    loadbalancer:
+      cache:
+        # Addresses of other services come from the local copy of the registry (refreshed every 5 s) and are kept
+        # 5 s, so a service that just started or restarted is found within seconds instead of after the 35 s default.
+        ttl: 5s
 
 management:
   endpoints:

@@ -1,0 +1,175 @@
+// Settings and helpers shared by the DataMine end-to-end tests. Everything is read from environment variables,
+// with defaults that match scripts/start.sh, scripts/sample-pg.sh and compose.samples.yml on one machine.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const env = (name, fallback) => process.env[name] ?? fallback;
+const password = env('DATAMINE_SAMPLE_PASSWORD', 'DataMine2026');
+
+/** Where the UI (and, under /api, the gateway) answers. */
+export const BASE_URL = env('DATAMINE_URL', 'http://localhost:4200').replace(/\/$/, '');
+export const API_URL = env('DATAMINE_API', `${BASE_URL}/api`).replace(/\/$/, '');
+export const ADMIN = { username: env('DATAMINE_USER', 'admin'), password: env('DATAMINE_ADMIN_PASSWORD', 'Admin@123') };
+
+/**
+ * The sample databases as DataMine's services reach them. With the platform in Docker (compose.yml) the services
+ * reach them by container name: set SAMPLE_HOST=host.docker.internal, or per engine SAMPLE_PG_HOST=sample-postgres
+ * and SAMPLE_PG_PORT=5432 (and so on).
+ */
+const host = env('SAMPLE_HOST', 'localhost');
+export const SAMPLES = {
+  postgresql: {
+    label: 'PostgreSQL',
+    request: {
+      type: 'POSTGRESQL',
+      host: env('SAMPLE_PG_HOST', host),
+      port: Number(env('SAMPLE_PG_PORT', 55432)),
+      database: env('SAMPLE_PG_DB', 'sample'),
+      username: 'datamine',
+      password,
+    },
+  },
+  oracle: {
+    label: 'Oracle',
+    request: {
+      type: 'ORACLE',
+      host: env('SAMPLE_ORACLE_HOST', host),
+      port: Number(env('SAMPLE_ORACLE_PORT', 1521)),
+      database: env('SAMPLE_ORACLE_SERVICE', 'FREEPDB1'),
+      username: 'datamine',
+      password,
+      oracleConnectMode: 'SERVICE_NAME',
+    },
+  },
+  sqlserver: {
+    label: 'SQL Server',
+    request: {
+      type: 'SQLSERVER',
+      host: env('SAMPLE_SQLSERVER_HOST', host),
+      port: Number(env('SAMPLE_SQLSERVER_PORT', 1433)),
+      database: 'sample',
+      username: 'datamine',
+      password,
+    },
+  },
+  db2: {
+    label: 'Db2',
+    request: {
+      type: 'DB2',
+      host: env('SAMPLE_DB2_HOST', host),
+      port: Number(env('SAMPLE_DB2_PORT', 50000)),
+      database: 'SAMPLE',
+      username: 'db2inst1',
+      password,
+    },
+  },
+};
+
+/** What every sample holds (samples/README.md). */
+export const EXPECTED_ROWS = { customers: 2000, products: 300, orders: 40000, order_items: 100000 };
+
+/** The sample PostgreSQL as this test process reaches it directly (to reset the target and check results). */
+export const SAMPLE_PG_DIRECT = {
+  host: env('SAMPLE_PG_LOCAL_HOST', 'localhost'),
+  port: Number(env('SAMPLE_PG_LOCAL_PORT', env('SAMPLE_PG_PORT', 55432))),
+  database: env('SAMPLE_PG_DB', 'sample'),
+  user: 'datamine',
+  password,
+};
+
+export const OUTPUT_DIR = path.resolve(
+  env('DATAMINE_TEST_OUTPUT', fileURLToPath(new URL('../output', import.meta.url))),
+);
+
+/** A Chrome or Chromium to drive (puppeteer-core does not download one). */
+export function findChrome() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/snap/bin/chromium',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    `${process.env.LOCALAPPDATA}\\Google\\Chrome\\Application\\chrome.exe`,
+  ].filter(Boolean);
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found)
+    throw new Error('Chrome not found. Install Google Chrome or set CHROME_PATH to a Chrome/Chromium binary.');
+  return found;
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** A small client for the DataMine API. */
+export class Api {
+  constructor(base = API_URL) {
+    this.base = base;
+    this.token = null;
+  }
+
+  async login(user = ADMIN) {
+    const r = await this.call('POST', '/auth/login', user, { auth: false });
+    this.token = r.accessToken;
+    return r;
+  }
+
+  async call(method, url, body, { auth = true, allow = [] } = {}) {
+    // Right after a start, services find each other within seconds; until then the answer is a 503 saying a
+    // service is "not registered" or has "no instances". Nothing has run at that point, so it is safe to retry.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.once(method, url, body, { auth, allow });
+      } catch (e) {
+        const starting = e.status === 503 && /not registered|no instances|not running/i.test(e.message);
+        if (!starting || attempt >= 20) throw e;
+        await sleep(2000);
+      }
+    }
+  }
+
+  async once(method, url, body, { auth, allow }) {
+    const res = await fetch(this.base + url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(auth && this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch((e) => {
+      throw new Error(
+        `${method} ${this.base + url}: ${e.cause?.code ?? e.message} (is DataMine running? scripts/status.sh)`,
+      );
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!res.ok && !allow.includes(res.status)) {
+      const detail = data?.detail ?? text.slice(0, 300);
+      const fields = data?.errors ? ` ${JSON.stringify(data.errors)}` : '';
+      const err = new Error(`${method} ${url} → ${res.status}: ${detail}${fields}`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  get = (url, opts) => this.call('GET', url, undefined, opts);
+  post = (url, body, opts) => this.call('POST', url, body, opts);
+  put = (url, body, opts) => this.call('PUT', url, body, opts);
+  del = (url, opts) => this.call('DELETE', url, undefined, opts);
+}
+
+/** PASS/FAIL lines and a total, for scripts that check many things. */
+export function checker() {
+  let failures = 0;
+  const check = (name, ok, extra = '') => {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? `  · ${extra}` : ''}`);
+    if (!ok) failures++;
+    return ok;
+  };
+  return { check, failures: () => failures };
+}
+

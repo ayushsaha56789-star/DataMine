@@ -60,6 +60,22 @@ Charts, animations and the design system are written in-house (SVG + CSS), so no
 Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
 uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle.
 
+## Setup, Docker & sample databases
+
+| Technology | Version | Used for |
+|---|---|---|
+| Bash scripts | bash 3.2+ (Linux, macOS) | `scripts/start.sh`, `stop`, `status`, `build`, `check`, `sample-pg.sh` |
+| PowerShell scripts | Windows PowerShell 5.1 and PowerShell 7 | The same scripts for Windows (`scripts/*.ps1`) |
+| Node.js script, no dependencies | Node.js 16+ | `scripts/serve-ui.mjs`: serves the built UI and forwards `/api` to the gateway |
+| Docker Compose | v2 (Compose specification) | `compose.yml` (the platform), `compose.samples.yml` (sample databases) |
+| `eclipse-temurin` image | 21-jdk / 21-jre | Builds the backend; runs each service (non-root, healthcheck built in) |
+| `node` image | 24-alpine | Builds the UI |
+| `nginxinc/nginx-unprivileged` image | stable-alpine | Serves the UI as a non-root user, forwards `/api` |
+| `postgres` image | 17-alpine | DataMine's own database in Docker; the PostgreSQL sample |
+| `gvenzl/oracle-free` image | 23-slim (Oracle Database 23ai Free) | Oracle sample |
+| `mcr.microsoft.com/mssql/server` image | 2022-latest (Developer edition) | SQL Server sample |
+| `icr.io/db2_community/db2` image | 11.5.9.0 (Db2 Community Edition) | Db2 sample |
+
 ## Quality & tooling
 
 | Technology | Version | Used for |
@@ -68,6 +84,8 @@ uses an in-browser fake backend that is swapped in at build time and never ships
 | AssertJ | 3.27.7 | Test assertions |
 | Mockito | 5.24.0 | Mocks in service tests |
 | Spotless + Palantir Java Format | 3.12.0 + 2.103.0 | Java formatting (`./mvnw spotless:apply`) |
+| Puppeteer Core | 24.43.1 | Drives Chrome for the UI end-to-end test and the screenshot tour (`tests/`) |
+| node-postgres (`pg`) | 8.16.3 | The UI test resets and checks the sample PostgreSQL directly |
 | EditorConfig | — | Shared editor settings for all file types |
 | Git + GitHub | — | Version control, one commit per phase |
 
@@ -81,7 +99,7 @@ uses an in-browser fake backend that is swapped in at build time and never ships
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
 | `migration-service` | 8084 | Spring Batch migrations with data transforms |
-| `frontend` | 4200 | Angular UI (dev server proxies `/api` to the gateway) |
+| `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway); `npm start` for UI work |
 
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value
 conversion, transforms) and `datamine-common` (security, errors, token relay, audit client).

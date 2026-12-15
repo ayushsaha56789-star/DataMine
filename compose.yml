@@ -1,0 +1,135 @@
+# DataMine in Docker: the six services, the UI and a PostgreSQL for DataMine's own data.
+#
+#   cp .env.example .env            set real secrets in .env (optional on your own machine)
+#   docker compose up -d --build    first start builds the images (about 5 minutes)
+#   open http://localhost:4200      sign in as admin / Admin@123
+#   docker compose ps | logs -f auth-service | down (keeps data) | down -v (deletes data)
+#
+# Databases to migrate are reached from inside the containers: "localhost" is the container itself, so use
+# host.docker.internal for a database on this machine (for example the samples: compose.samples.yml).
+name: datamine
+
+x-service: &service
+  restart: unless-stopped
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+x-service-env: &service-env
+  EUREKA_URL: http://discovery-server:8761/eureka/
+  DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
+  DATAMINE_INTERNAL_KEY: ${DATAMINE_INTERNAL_KEY:-dev-only-internal-key-change-me}
+  SPRING_PROFILES_ACTIVE: postgres
+  DATAMINE_DB_USER: datamine
+  DATAMINE_DB_PASSWORD: ${DATAMINE_DB_PASSWORD:-datamine}
+
+x-after-platform: &after-platform
+  discovery-server:
+    condition: service_healthy
+  platform-db:
+    condition: service_healthy
+
+services:
+  platform-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: datamine
+      POSTGRES_PASSWORD: ${DATAMINE_DB_PASSWORD:-datamine}
+      POSTGRES_DB: datamine_auth
+    volumes:
+      - platform-data:/var/lib/postgresql/data
+      - ./docker/platform-db/init.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U datamine -d datamine_auth"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  discovery-server:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: discovery-server } }
+    image: datamine/discovery-server:local
+    environment:
+      DATAMINE_HOST: discovery-server
+      JAVA_OPTS: -Xmx192m -XX:+UseSerialGC
+    ports:
+      - "${DATAMINE_DISCOVERY_PORT:-8761}:8761"
+
+  auth-service:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: auth-service } }
+    image: datamine/auth-service:local
+    environment:
+      <<: *service-env
+      DATAMINE_HOST: auth-service
+      DATAMINE_AUTH_DB_URL: jdbc:postgresql://platform-db:5432/datamine_auth
+      DATAMINE_ADMIN_PASSWORD: ${DATAMINE_ADMIN_PASSWORD:-Admin@123}
+      DATAMINE_TOKEN_TTL: ${DATAMINE_TOKEN_TTL:-8h}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    depends_on: *after-platform
+
+  connection-service:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: connection-service } }
+    image: datamine/connection-service:local
+    environment:
+      <<: *service-env
+      DATAMINE_HOST: connection-service
+      DATAMINE_CONNECTION_DB_URL: jdbc:postgresql://platform-db:5432/datamine_connections
+      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-dev-only-encryption-key-change-me}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    depends_on: *after-platform
+
+  schema-service:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: schema-service } }
+    image: datamine/schema-service:local
+    environment:
+      <<: *service-env
+      DATAMINE_HOST: schema-service
+      DATAMINE_SCHEMA_DB_URL: jdbc:postgresql://platform-db:5432/datamine_schema
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    depends_on: *after-platform
+
+  migration-service:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: migration-service } }
+    image: datamine/migration-service:local
+    environment:
+      <<: *service-env
+      DATAMINE_HOST: migration-service
+      DATAMINE_MIGRATION_DB_URL: jdbc:postgresql://platform-db:5432/datamine_migrations
+      DATAMINE_MIGRATION_MAX_JOBS: ${DATAMINE_MIGRATION_MAX_JOBS:-4}
+      JAVA_OPTS: -Xmx512m -XX:+UseSerialGC
+    depends_on: *after-platform
+
+  api-gateway:
+    <<: *service
+    build: { context: ./backend, args: { SERVICE: api-gateway } }
+    image: datamine/api-gateway:local
+    environment:
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DATAMINE_HOST: api-gateway
+      DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
+      DATAMINE_CORS_ORIGINS: ${DATAMINE_CORS_ORIGINS:-http://localhost:4200,http://127.0.0.1:4200}
+      JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    ports:
+      - "${DATAMINE_GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+
+  ui:
+    build: ./frontend
+    image: datamine/ui:local
+    restart: unless-stopped
+    environment:
+      DATAMINE_GATEWAY_URL: http://api-gateway:8080
+    ports:
+      - "${DATAMINE_UI_PORT:-4200}:8080"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+
+volumes:
+  platform-data:
