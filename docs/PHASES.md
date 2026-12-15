@@ -12,7 +12,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 5 | Migration service (Spring Batch): jobs, transforms, progress, stop/restart, validation | ✅ Done |
 | 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ✅ Done |
 | 7 | Integration: run scripts, Docker, sample databases, end-to-end tests, setup guide | ✅ Done |
-| 8 | Hardening backlog (documented, not built yet) | ⏭ Next |
+| 8 | Hardening backlog (documented, not built yet) | ✅ Done |
 
 ---
 
@@ -287,4 +287,23 @@ Standalone components, signals, zoneless change detection, strict TypeScript and
     * the PowerShell scripts (PowerShell is not installed here).
 
 ## Phase 8 — Hardening backlog
-Listed in the README when we get there (Flyway migrations, refresh tokens, message broker for events, HA job runner, etc.).
+* [`docs/BACKLOG.md`](BACKLOG.md) (and a PDF): everything version 1 does not do yet, as 31 items. Each item has a
+  priority, an effort, why it matters, how to build it and when it counts as done. Items:
+  * **P0**, checks still owed: the Docker platform, the Oracle, SQL Server and Db2 samples with the 4 × 4
+    cross-engine test, and the PowerShell and macOS scripts.
+  * **P1**, before real use: continuous integration, Flyway instead of `ddl-auto: update`, refusing development
+    secrets and rotating the encryption key, short-lived tokens with refresh and revocation (the UI keeps an 8-hour
+    token in `localStorage` today), a first sign-in password change, sign-in rate limiting (the account lock alone
+    lets anyone lock a user out), TLS and security headers, retention and backups, metrics, tracing and alerts, and
+    UI unit tests.
+  * **P2**, scale and reliability: a highly available migration runner, faster copies of big tables (key ranges in
+    parallel, native bulk loading), consistent reads for keyless tables, validation beyond row counts, a redundant
+    registry and gateway (or Kubernetes), events over a message broker, accessibility and translations, API
+    contract checks, load and failure tests, released images.
+  * **P3**, new features: per-connection access and approvals, single sign-on, schedules, notifications, more schema
+    objects (views, sequences, checks, comments), more data types, change data capture, more engines.
+* Each item is grounded in the code as it is: for example, there is no rate limiter in the gateway, no
+  Content-Security-Policy in nginx, no metrics export, no UI spec files and no CI workflow yet.
+* Suggested releases: 1.0.1 (owed checks and CI), 1.1 (ready for a shared environment), 1.2 (scale), 2.0
+  (features).
+* The PDF tool now lets a long table continue on the next page instead of leaving the page empty.

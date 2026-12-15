@@ -13,8 +13,8 @@
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, plus a
   demo mode that runs entirely in the browser.
 
-> Status: built in phases; the application is complete (backend, UI, setup, Docker, sample databases, tests).
-> See [docs/PHASES.md](docs/PHASES.md).
+> Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
+> [docs/PHASES.md](docs/PHASES.md). What comes next is in the [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 
@@ -35,6 +35,7 @@ The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
 | [docs/SETUP.md](docs/SETUP.md) | Setting up and running DataMine: demo, scripts, Docker, sample databases, tests, troubleshooting |
 | [docs/PLAN.md](docs/PLAN.md) · [PDF](docs/PLAN.pdf) | Project plan: scope, architecture, flows, phases, decisions |
 | [docs/PHASES.md](docs/PHASES.md) | Delivery phases and their status |
+| [docs/BACKLOG.md](docs/BACKLOG.md) · [PDF](docs/BACKLOG.pdf) | Hardening backlog: what is not done yet, by priority, with effort and "done when" |
 | [docs/API.md](docs/API.md) | REST API contract between the UI and the services |
 | [docs/TECH-STACK.md](docs/TECH-STACK.md) · [PDF](docs/TECH-STACK.pdf) | Every framework and library with its version |
 | [samples/README.md](samples/README.md) | The sample databases: tables, logins, how each engine stores them |
@@ -63,7 +64,7 @@ DataMine/
 ├── compose.yml                  The whole platform in Docker
 ├── compose.samples.yml          Sample Oracle, SQL Server, PostgreSQL and Db2 databases
 ├── .env.example                 Settings for the scripts and Docker (copy to .env)
-└── docs/                        Setup guide, plan, API contract, tech stack (Markdown + PDF)
+└── docs/                        Setup guide, plan, backlog, API contract, tech stack (Markdown + PDF)
 ```
 
 Each service follows the same package layout:

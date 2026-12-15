@@ -17,8 +17,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (KeepTogether, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table,
-                                TableStyle)
+from reportlab.platypus import (CondPageBreak, KeepTogether, Paragraph, Preformatted, SimpleDocTemplate, Spacer,
+                                Table, TableStyle)
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 pdfmetrics.registerFont(TTFont("Sans", os.path.join(FONT_DIR, "DejaVuSans.ttf")))
@@ -261,6 +261,12 @@ def parse(md_text):
                 if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
                     rows.append(cells)
                 i += 1
+            if len(rows) > 15 and story and isinstance(story[-1], Paragraph) and story[-1].style.name in ("h2", "h3"):
+                # A long table may start under its heading and continue on the next page (its header row repeats),
+                # instead of leaving the rest of the page empty; only avoid a heading alone at the bottom.
+                head = story.pop()
+                free = ParagraphStyle(head.style.name + "-free", parent=head.style, keepWithNext=0)
+                story += [CondPageBreak(45 * mm), Paragraph(head.text, free)]
             story += [make_table(rows), Spacer(1, 7)]
             continue
         if stripped.startswith("# "):
