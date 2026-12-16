@@ -81,6 +81,7 @@ public final class SyncPlanner {
         Map<String, String> plannedBySource = new HashMap<>();
         for (TableMeta t : sourceTables) plannedBySource.put(upper(t.name()), names.table(t.name()));
         UnaryOperator<String> refResolver = ref -> plannedBySource.get(upper(ref));
+        builder.linkKeys(sourceTables);
 
         List<Draft> drafts = new ArrayList<>();
         for (TableMeta src : sourceTables) {

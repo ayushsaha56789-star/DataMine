@@ -26,7 +26,7 @@ foreach ($s in $Services) {
 }
 $id = Get-RunningPid 'ui'
 $shown = if ($id) { "$id" } else { '-' }
-if (Get-Http "http://localhost:$UiPort/") {
+if (Get-Http "http://127.0.0.1:$UiPort/") {
     Write-Row 'ui' $UiPort $shown "UP  http://localhost:$UiPort" 'Green'
 } elseif ($id) {
     Write-Row 'ui' $UiPort $shown 'starting (.runtime\logs\ui.log)' 'Yellow'

@@ -1,0 +1,72 @@
+# The shell scripts on macOS: Homebrew PostgreSQL for the sample database, check.sh, sample-pg.sh, start.sh, the
+# smoke and API tests, stop. Separate from CI because GitHub's macOS runners are sometimes short of capacity: a
+# job that waits for one should not hold up every build. Nightly, on demand, and when the scripts change.
+name: macOS
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/macos.yml'
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  NPM_CONFIG_FUND: 'false'
+  NPM_CONFIG_AUDIT: 'false'
+
+jobs:
+  macos:
+    name: macOS · scripts, sample PostgreSQL, API test
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: PostgreSQL programs for the sample database
+        run: brew install postgresql@17
+      - name: Check the machine
+        run: .github/scripts/noted.sh "check.sh" scripts/check.sh
+      - name: Sample PostgreSQL (no Docker)
+        run: .github/scripts/noted.sh "sample-pg.sh" scripts/sample-pg.sh start
+      - name: Start DataMine (builds the backend and the UI first)
+        run: .github/scripts/noted.sh "start.sh" scripts/start.sh
+      - name: Smoke test
+        run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
+      - name: Schema sync and migration through the API
+        run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
+      - name: Status and stop
+        if: always()
+        run: |
+          scripts/status.sh || true
+          .github/scripts/noted.sh "stop.sh" scripts/stop.sh
+          scripts/sample-pg.sh stop
+      - name: Keep logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-logs
+          path: .runtime/logs
+          retention-days: 7

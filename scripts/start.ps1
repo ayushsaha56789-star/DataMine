@@ -82,7 +82,7 @@ function Wait-Healthy([hashtable]$Service, [int]$Limit = 180) {
 function Wait-Routable {
     $waited = 0
     while ($true) {
-        $apps = Get-Http 'http://localhost:8761/eureka/apps'
+        $apps = Get-Http 'http://127.0.0.1:8761/eureka/apps' 'application/xml'
         $missing = @()
         if ($apps) {
             $xml = [xml]$apps
@@ -95,7 +95,7 @@ function Wait-Routable {
             # an empty sign-in reaches auth-service (400) once the gateway knows it; 503 means not yet
             $code = 0
             try {
-                Invoke-WebRequest -Uri 'http://localhost:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body '{}' -UseBasicParsing -TimeoutSec 5 | Out-Null
+                Invoke-WebRequest -Uri 'http://127.0.0.1:8080/api/auth/login' -Method Post -ContentType 'application/json' -Body '{}' -UseBasicParsing -TimeoutSec 5 | Out-Null
                 $code = 200
             } catch {
                 if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
@@ -143,7 +143,7 @@ if ($withUi) {
             Start-Background $node.Source @($serve, '--root', $UiDist, '--port', "$UiPort", '--api', $GatewayUrl) $Root 'ui' | Out-Null
         }
         $waited = 0
-        while (-not (Get-Http "http://localhost:$UiPort/")) {
+        while (-not (Get-Http "http://127.0.0.1:$UiPort/")) {
             if (-not (Get-RunningPid 'ui')) {
                 Get-Content (Join-Path $Logs 'ui.log') -Tail 25 -ErrorAction SilentlyContinue
                 Get-Content (Join-Path $Logs 'ui.err.log') -Tail 25 -ErrorAction SilentlyContinue

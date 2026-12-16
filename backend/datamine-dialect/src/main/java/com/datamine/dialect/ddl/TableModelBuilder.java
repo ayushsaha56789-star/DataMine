@@ -12,6 +12,7 @@ import com.datamine.dialect.types.MappedType;
 import com.datamine.dialect.types.TypeMapper;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +30,8 @@ public final class TableModelBuilder {
     private final TypeMapper types;
     private final NameMapper names;
     private final DdlOptions options;
+    /** Foreign-key columns (upper "TABLE.COLUMN") that reference an identity stored as BIGINT: see linkKeys. */
+    private Set<String> bigintKeys = Set.of();
 
     public TableModelBuilder(TypeMapper types, NameMapper names, DdlOptions options) {
         this.types = types;
@@ -38,6 +41,41 @@ public final class TableModelBuilder {
 
     public NameMapper names() {
         return names;
+    }
+
+    /**
+     * Tells the builder which tables are created together. An identity column with a whole-number decimal type (such
+     * as Oracle's NUMBER or NUMBER(19)) is stored as BIGINT, because some engines only allow integer identities. A
+     * foreign-key column that references it gets BIGINT too, so that the key can be created on engines that need
+     * both sides to have the same type (PostgreSQL, SQL Server).
+     */
+    public TableModelBuilder linkKeys(Collection<TableMeta> tables) {
+        Map<String, TableMeta> byName = new HashMap<>();
+        tables.forEach(t -> byName.put(key(t.name()), t));
+        Set<String> keys = new HashSet<>();
+        for (TableMeta child : tables) {
+            for (ForeignKeyMeta fk : child.foreignKeys()) {
+                TableMeta parent = byName.get(key(fk.refTable()));
+                if (parent == null) continue;
+                for (int i = 0;
+                        i < Math.min(fk.columns().size(), fk.refColumns().size());
+                        i++) {
+                    boolean bigintIdentity = parent.column(fk.refColumns().get(i))
+                            .map(c -> options.identity()
+                                    && c.autoIncrement()
+                                    && wholeDecimal(types.map(c).canonical()))
+                            .orElse(false);
+                    if (bigintIdentity)
+                        keys.add(key(child.name()) + "." + key(fk.columns().get(i)));
+                }
+            }
+        }
+        this.bigintKeys = Set.copyOf(keys);
+        return this;
+    }
+
+    private static boolean wholeDecimal(CanonicalType ct) {
+        return ct.kind() == CanonicalKind.DECIMAL && (ct.scale() == null || ct.scale() == 0);
     }
 
     /** A transformer that copies every column with the configured naming rule. */
@@ -93,11 +131,16 @@ public final class TableModelBuilder {
             boolean identity = options.identity()
                     && column.autoIncrement()
                     && !transformed
-                    && (canonical.kind().isIntegral()
-                            || (canonical.kind() == CanonicalKind.DECIMAL
-                                    && (canonical.scale() == null || canonical.scale() == 0)));
+                    && (canonical.kind().isIntegral() || wholeDecimal(canonical));
             if (identity && canonical.kind() == CanonicalKind.DECIMAL) {
                 mapped = types.map(CanonicalType.of(CanonicalKind.BIGINT).withNote("Identity column stored as BIGINT"));
+            } else if (!identity
+                    && !transformed
+                    && !out.typeChanged()
+                    && wholeDecimal(canonical)
+                    && bigintKeys.contains(key(source.name()) + "." + key(column.name()))) {
+                mapped = types.map(CanonicalType.of(CanonicalKind.BIGINT)
+                        .withNote("Stored as BIGINT, like the identity key it references"));
             }
             String defaultExpression = null;
             String warning = mapped.note();

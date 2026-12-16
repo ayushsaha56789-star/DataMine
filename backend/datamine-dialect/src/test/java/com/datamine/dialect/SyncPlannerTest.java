@@ -84,6 +84,42 @@ class SyncPlannerTest {
     // ------------------------------------------------------------------ tests
 
     @Test
+    void keysReferencingADecimalIdentityGetItsBigintType() {
+        // Oracle: an identity in plain NUMBER is stored as BIGINT on PostgreSQL; the NUMBER(19) column that
+        // references it must be BIGINT too, or PostgreSQL refuses the foreign key ("incompatible types").
+        Dialect ora = Dialects.of(DatabaseType.ORACLE);
+        TableMeta orders = new TableMeta(
+                "SHOP",
+                "ORDERS",
+                "TABLE",
+                null,
+                List.of(col("ID", 1, Types.NUMERIC, "NUMBER", 0, -127, false, null, true)),
+                new PrimaryKeyMeta("PK_ORDERS", List.of("ID")),
+                List.of(),
+                List.of());
+        TableMeta items = new TableMeta(
+                "SHOP",
+                "ORDER_ITEMS",
+                "TABLE",
+                null,
+                List.of(
+                        col("ORDER_ID", 1, Types.NUMERIC, "NUMBER", 19, 0, false, null, false),
+                        col("LINE_TOTAL", 2, Types.NUMERIC, "NUMBER", 19, 0, true, null, false)),
+                null,
+                List.of(),
+                List.of(new ForeignKeyMeta(
+                        "FK_ITEMS_ORDER", List.of("ORDER_ID"), "SHOP", "ORDERS", List.of("ID"), "CASCADE")));
+        SyncOptions options = SyncOptions.defaults();
+        SchemaPlan plan =
+                new SyncPlanner(ora, PG, List.of(), options).plan(List.of(items, orders), "public", Set.of(), Map.of());
+        assertThat(table(plan, "ORDERS").columns().getFirst().targetType()).isEqualTo("BIGINT");
+        TablePlan itemPlan = table(plan, "ORDER_ITEMS");
+        assertThat(itemPlan.columns().get(0).targetType()).isEqualTo("BIGINT");
+        assertThat(itemPlan.columns().get(0).warning()).contains("like the identity key it references");
+        assertThat(itemPlan.columns().get(1).targetType()).isEqualTo("NUMERIC(19)"); // not a key: exact type kept
+    }
+
+    @Test
     void missingTablesAreCreatedWithIndexesAndTheirKeysComeLast() {
         SchemaPlan plan = plan(ExistingTableStrategy.ALTER_ADD_COLUMNS, List.of(emp(), dept()), Map.of());
         TablePlan emp = table(plan, "emp");

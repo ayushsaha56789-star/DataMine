@@ -93,13 +93,20 @@ function Test-NodeCanBuildUi {
     return ($v.Major -ge 26) -or ($v.Major -eq 24 -and $v.Minor -ge 15) -or ($v.Major -eq 22 -and $v.Minor -ge 22)
 }
 
-# GET a URL; returns the body, or $null when it does not answer with success.
-function Get-Http([string]$Url) {
-    try { return (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3).Content } catch { return $null }
+# GET a URL; returns the body as text, or $null when it does not answer with success. Asks for $Accept: Spring
+# Boot otherwise answers health checks as application/vnd.spring-boot.actuator.v3+json, which PowerShell does not
+# treat as text (the body would come back as bytes).
+function Get-Http([string]$Url, [string]$Accept = 'application/json, text/html;q=0.9, */*;q=0.8') {
+    try {
+        $content = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3 -Headers @{ Accept = $Accept }).Content
+        if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
+        return [string]$content
+    } catch { return $null }
 }
 
+# 127.0.0.1 rather than localhost: Windows tries IPv6 (::1) first.
 function Test-Healthy([int]$Port) {
-    $body = Get-Http "http://localhost:$Port/actuator/health"
+    $body = Get-Http "http://127.0.0.1:$Port/actuator/health"
     return [bool]($body -and $body -match '"UP"')
 }
 

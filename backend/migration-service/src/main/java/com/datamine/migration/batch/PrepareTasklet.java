@@ -105,11 +105,19 @@ final class PrepareTasklet implements Tasklet {
             List<Prepared> prepared = new ArrayList<>();
             Map<String, TaskSnapshot> toEmpty = new LinkedHashMap<>();
             List<String> existingTargets = new ArrayList<>();
+            // Every source table first, so that keys referencing an identity get the same type (see linkKeys).
+            Map<Long, TableMeta> sources = new LinkedHashMap<>();
             for (TaskSnapshot task : ctx.tables()) {
-                TableMeta meta = sourceMeta
-                        .table(ctx.sourceSchema(), task.sourceTable())
-                        .orElseThrow(() -> new IllegalStateException(
-                                "Source table " + ctx.sourceSchema() + "." + task.sourceTable() + " was not found"));
+                sources.put(
+                        task.id(),
+                        sourceMeta
+                                .table(ctx.sourceSchema(), task.sourceTable())
+                                .orElseThrow(() -> new IllegalStateException("Source table " + ctx.sourceSchema() + "."
+                                        + task.sourceTable() + " was not found")));
+            }
+            builder.linkKeys(sources.values());
+            for (TaskSnapshot task : ctx.tables()) {
+                TableMeta meta = sources.get(task.id());
                 RowTransformer rows = new RowTransformer(
                         meta.columns(), types::canonical, names::column, task.columns(), task.computed());
                 Optional<TableMeta> existing = targetMeta.table(ctx.targetSchema(), task.targetTable());
