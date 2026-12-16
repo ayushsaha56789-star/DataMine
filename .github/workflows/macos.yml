@@ -28,9 +28,17 @@ env:
 
 jobs:
   macos:
-    name: macOS · scripts, sample PostgreSQL, API test
-    runs-on: macos-latest
+    name: macOS ${{ matrix.arch }} · scripts, sample PostgreSQL, API test
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: Intel, runner: macos-26-intel, optional: false }
+          # GitHub's free Apple silicon runners are often short of capacity: optional, so a wait never fails the run
+          - { arch: Apple silicon, runner: macos-latest, optional: true }
+    continue-on-error: ${{ matrix.optional }}
     env:
       NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
     steps:
@@ -67,6 +75,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: macos-logs
+          name: macos-${{ matrix.runner }}-logs
           path: .runtime/logs
           retention-days: 7
