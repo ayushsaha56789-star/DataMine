@@ -29,7 +29,7 @@ find_pg_bin() {
   if [ -z "$found" ]; then
     found="$(ls -d /usr/lib/postgresql/*/bin/pg_ctl /usr/pgsql-*/bin/pg_ctl /opt/homebrew/opt/postgresql@*/bin/pg_ctl \
       /usr/local/opt/postgresql@*/bin/pg_ctl /Applications/Postgres.app/Contents/Versions/latest/bin/pg_ctl \
-      2>/dev/null | sort -V | tail -n 1)"
+      2>/dev/null | { sort -V 2>/dev/null || sort; } | tail -n 1)"
   fi
   [ -n "$found" ] || die "PostgreSQL server programs (pg_ctl, initdb) not found. Install PostgreSQL 12+ or set PG_BIN; or use Docker: docker compose -f compose.samples.yml up -d postgres"
   dirname "$found"

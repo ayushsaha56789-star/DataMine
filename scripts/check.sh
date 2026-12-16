@@ -42,7 +42,7 @@ else
   info "Docker not found: only needed for compose.yml (whole platform) and compose.samples.yml (sample databases)."
 fi
 pg_bin="$(command -v pg_ctl 2>/dev/null || ls -d /usr/lib/postgresql/*/bin/pg_ctl /opt/homebrew/opt/postgresql@*/bin/pg_ctl \
-  /usr/local/opt/postgresql@*/bin/pg_ctl 2>/dev/null | sort -V | tail -n 1)"
+  /usr/local/opt/postgresql@*/bin/pg_ctl 2>/dev/null | { sort -V 2>/dev/null || sort; } | tail -n 1)"
 if [ -n "$pg_bin" ]; then
   ok "PostgreSQL server programs  ${C_DIM}$(dirname "$pg_bin") (scripts/sample-pg.sh can run a sample database)${C_0}"
 else

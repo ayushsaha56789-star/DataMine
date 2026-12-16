@@ -9,13 +9,97 @@ Three ways to run it. Pick one:
 | [C. Docker Compose](#c-docker-compose) | A shared server, or no Java/Node on the machine | Docker with Compose v2 |
 
 Then add [sample databases](#sample-databases) to migrate between, [try it](#try-it-in-five-minutes), and
-[run the tests](#tests).
+[run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools).
+
+## Install the tools
+
+Java 21 and Node.js 24 (or 26) for ways A and B, Git to get the code, Docker only for way C and the sample
+databases. Maven is not needed: the project brings its own wrapper.
+
+### Windows 10 / 11
+
+In PowerShell (winget comes with Windows):
+
+```powershell
+winget install --id Git.Git -e
+winget install --id EclipseAdoptium.Temurin.21.JDK -e
+winget install --id OpenJS.NodeJS.LTS -e
+winget install --id Docker.DockerDesktop -e      # optional: way C and the sample databases
+```
+
+Close PowerShell and open a new one (so the new programs are on PATH), then:
+
+```powershell
+git config --global core.longpaths true          # node_modules has deep folders
+mkdir C:\dev; cd C:\dev                           # a short folder keeps paths short
+git clone https://github.com/ayushsaha56789-star/DataMine.git
+cd DataMine
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned   # once: allow local scripts to run
+.\scripts\check.ps1
+.\scripts\start.ps1                                 # first time: builds everything (a few minutes)
+```
+
+Without changing the policy, run each script as `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1`.
+Keep Git's default line-ending setting: the repository already decides them (`.gitattributes`), so the
+Docker scripts stay valid on Windows too. Sample PostgreSQL without Docker (`sample-pg.sh`) is Linux and macOS
+only; on Windows use `docker compose -f compose.samples.yml up -d postgres`.
+
+### macOS 13 or later
+
+In Terminal, with [Homebrew](https://brew.sh):
+
+```bash
+brew install git
+brew install --cask temurin@21                    # Java 21
+brew install node@24                              # Node.js 24 (or use nvm: nvm install 24)
+echo 'export PATH="$(brew --prefix node@24)/bin:$PATH"' >> ~/.zprofile && source ~/.zprofile
+brew install --cask docker                        # optional: Docker Desktop, for way C and the samples
+brew install postgresql@17                        # optional: sample PostgreSQL without Docker
+```
+
+Then:
 
 ```bash
 git clone https://github.com/ayushsaha56789-star/DataMine.git
 cd DataMine
-scripts/check.sh            # Windows: .\scripts\check.ps1   (what is installed, free ports, disk, memory)
+scripts/check.sh
+scripts/start.sh                                  # first time: builds everything (a few minutes)
+scripts/sample-pg.sh start                        # optional: a sample PostgreSQL on port 55432
 ```
+
+On Apple silicon (M1 and later), the SQL Server and Db2 sample images are built for Intel only: Docker Desktop
+runs them through emulation (turn on "Use Rosetta" in its settings), slowly. PostgreSQL and Oracle run natively.
+
+### Linux (Debian, Ubuntu)
+
+```bash
+sudo apt install git openjdk-21-jdk
+# Node.js 24 with nvm: install nvm (github.com/nvm-sh/nvm), open a new terminal, then:
+nvm install 24
+# optional: Docker Engine + compose plugin, then once: sudo usermod -aG docker $USER
+# optional: sudo apt install postgresql      (for scripts/sample-pg.sh)
+git clone https://github.com/ayushsaha56789-star/DataMine.git
+cd DataMine
+scripts/check.sh
+scripts/start.sh
+```
+
+### The same commands on every system
+
+| Linux / macOS | Windows (PowerShell) |
+|---|---|
+| `scripts/check.sh` | `.\scripts\check.ps1` |
+| `scripts/start.sh` (`--no-ui`, `--dev-ui`, `--build`) | `.\scripts\start.ps1` (`-NoUi`, `-DevUi`, `-Build`) |
+| `scripts/status.sh` | `.\scripts\status.ps1` |
+| `scripts/stop.sh` | `.\scripts\stop.ps1` |
+| `scripts/build.sh` (`--backend`, `--ui`, `--tests`) | `.\scripts\build.ps1` (`-Backend`, `-Ui`, `-Tests`) |
+| `cd backend && ./mvnw verify` | `cd backend; .\mvnw.cmd verify` |
+| `node tests/cross-engine.mjs` | `node tests\cross-engine.mjs` |
+
+Docker commands (`docker compose ...`) and the `npm` commands are the same everywhere.
+
+**Getting a newer version** on a machine that already has DataMine: `git pull`, then `scripts/start.sh --build`
+(Windows: `.\scripts\start.ps1 -Build`), or `docker compose up -d --build` for way C. Your data stays.
 
 ## A. Demo mode
 
@@ -172,3 +256,9 @@ More in [tests/README.md](../tests/README.md).
 | Little disk space | A first build needs about 1.5 GB: Maven's files (`~/.m2`, move with `MAVEN_ARGS=-Dmaven.repo.local=/elsewhere`), `frontend/node_modules`, the jars. `DATAMINE_RUNTIME_DIR` moves logs and data |
 | Little memory | The six services need about 2 GB together (heaps are capped in the scripts); add `DATAMINE_JAVA_OPTS` to change them |
 | Start over completely | `scripts/stop.sh`, delete `.runtime/`, `scripts/start.sh` (Docker: `docker compose down -v`) |
+| Windows: "running scripts is disabled on this system" | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1` |
+| Windows: `npm ci` fails with "path too long" | `git config --global core.longpaths true`, and keep the project in a short folder such as `C:\dev\DataMine` |
+| Windows: the services stop when you close the PowerShell window that started them | Leave that window open (minimised is fine), or use Docker (way C) |
+| A `.ps1` script fails | The manual steps work on every system: section B, "By hand" (`backend\mvnw.cmd -DskipTests package`, then `java -jar ...` per service, and `npm start` in `frontend`) |
+| macOS: `java` or `node` not found after installing | Open a new Terminal; for Homebrew's `node@24` add it to PATH as shown in "Install the tools" |
+| macOS / Linux: "permission denied" when running a script | The execute bit was lost (for example with a ZIP download instead of `git clone`): `chmod +x scripts/*.sh backend/mvnw`, or run it as `bash scripts/start.sh` |

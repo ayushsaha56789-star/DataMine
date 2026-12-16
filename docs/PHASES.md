@@ -359,3 +359,17 @@ The first impression, reworked on request:
   * Production build 433 kB (111 kB over the network), no warnings, Prettier clean.
   * The 30-screen tour in dark and light: 0 browser problems.
   * `tests/ui-e2e.mjs` 40/40 against the real services.
+
+### Setup on Windows, macOS and Linux (16 December 2026)
+* `docs/SETUP.md` (and a PDF) gains "Install the tools", with the exact commands per system:
+  * Windows: winget for Git, Java 21, Node.js LTS and Docker Desktop; long paths; the script policy.
+  * macOS: Homebrew for Java 21, Node.js 24 with PATH, Docker Desktop and PostgreSQL; Apple silicon notes.
+  * Linux: apt and nvm.
+  * Plus a table of the same commands on every system, how to update a machine to a newer version, and
+    troubleshooting rows for each system.
+* **Fixed**:
+  * `scripts/build.ps1` called `mvnw.cmd` by its bare name, which PowerShell does not run from the current
+    folder: the first start on Windows would have failed at the build step.
+  * The PowerShell scripts now turn off Windows PowerShell 5.1's progress bar, which makes every web request
+    (the health checks) very slow.
+  * The bash scripts fall back to a plain `sort` where `sort -V` is missing (older macOS).

@@ -22,8 +22,9 @@ if ($doBackend) {
     $mvnArgs = @('-B', '-ntp')
     if (-not $Tests) { $mvnArgs += '-DskipTests' }
     $mvnArgs += $goal
-    $wrapper = if ($OnWindows) { 'mvnw.cmd' } else { './mvnw' }
-    Write-Info "backend\$wrapper $($mvnArgs -join ' ')"
+    # A full path: PowerShell does not run programs from the current folder by their bare name.
+    $wrapper = if ($OnWindows) { [IO.Path]::Combine($Root, 'backend', 'mvnw.cmd') } else { [IO.Path]::Combine($Root, 'backend', 'mvnw') }
+    Write-Info "backend\$(Split-Path -Leaf $wrapper) $($mvnArgs -join ' ')"
     Push-Location (Join-Path $Root 'backend')
     try { & $wrapper @mvnArgs } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Stop-WithError "the backend build failed (exit code $LASTEXITCODE)" }

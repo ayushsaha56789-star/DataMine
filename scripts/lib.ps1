@@ -8,6 +8,8 @@ $UiDist = [IO.Path]::Combine($Root, 'frontend', 'dist', 'datamine-ui', 'browser'
 $UiPort = if ($env:DATAMINE_UI_PORT) { [int]$env:DATAMINE_UI_PORT } else { 4200 }
 $GatewayUrl = if ($env:DATAMINE_GATEWAY_URL) { $env:DATAMINE_GATEWAY_URL } else { 'http://127.0.0.1:8080' }
 $OnWindows = ($PSVersionTable.PSEdition -eq 'Desktop') -or $IsWindows
+# Windows PowerShell 5.1 draws a progress bar for every web request, which makes the health checks very slow.
+$ProgressPreference = 'SilentlyContinue'
 
 # In start order: discovery first, the gateway last.
 $Services = @(

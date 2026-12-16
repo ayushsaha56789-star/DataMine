@@ -27,13 +27,14 @@
 
 Sign in as **admin / Admin@123**. Something to migrate: `scripts/sample-pg.sh start` (PostgreSQL, no Docker) or
 `docker compose -f compose.samples.yml up -d` (PostgreSQL, Oracle, SQL Server, Db2 with the same sample data).
-The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
+New computer? [Install the tools](docs/SETUP.md#install-the-tools) has the exact commands for **Windows, macOS
+and Linux**. The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
 
 ## Documentation
 
 | Document | What's in it |
 |---|---|
-| [docs/SETUP.md](docs/SETUP.md) | Setting up and running DataMine: demo, scripts, Docker, sample databases, tests, troubleshooting |
+| [docs/SETUP.md](docs/SETUP.md) · [PDF](docs/SETUP.pdf) | Setting up and running DataMine on Windows, macOS and Linux: tools to install, demo, scripts, Docker, sample databases, tests, troubleshooting |
 | [docs/PLAN.md](docs/PLAN.md) · [PDF](docs/PLAN.pdf) | Project plan: scope, architecture, flows, phases, decisions |
 | [docs/PHASES.md](docs/PHASES.md) | Delivery phases and their status |
 | [docs/BACKLOG.md](docs/BACKLOG.md) · [PDF](docs/BACKLOG.pdf) | Hardening backlog: what is not done yet, by priority, with effort and "done when" |
