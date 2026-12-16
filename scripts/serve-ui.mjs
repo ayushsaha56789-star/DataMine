@@ -99,7 +99,12 @@ function serveFile(req, res) {
       return res.end('Not found');
     }
     file = index;
-    stat = fs.statSync(file);
+    stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat) {
+      // The bundle is being rebuilt (or was deleted): answer instead of crashing, the page can simply be reloaded.
+      res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': '3' });
+      return res.end('The DataMine UI is being built. Reload in a moment (or build it: scripts/build.sh --ui).');
+    }
   }
   const hashed = /-[A-Z0-9]{8}\.[a-z0-9]+$/.test(file);
   res.writeHead(200, {
@@ -109,12 +114,21 @@ function serveFile(req, res) {
     'x-content-type-options': 'nosniff',
   });
   if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  // The file can vanish between stat and read during a rebuild: end the response, keep the server up.
+  fs.createReadStream(file)
+    .on('error', () => res.destroy())
+    .pipe(res);
 }
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/api' || req.url.startsWith('/api/')) proxy(req, res);
-  else serveFile(req, res);
+  try {
+    if (req.url === '/api' || req.url.startsWith('/api/')) proxy(req, res);
+    else serveFile(req, res);
+  } catch (e) {
+    console.error(`${req.method} ${req.url}: ${e.message}`);
+    if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Internal error');
+  }
 });
 server.on('error', (e) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is already in use.` : e.message);

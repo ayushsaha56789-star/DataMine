@@ -34,7 +34,7 @@ npm run format         # Prettier; npm run format:check only checks
 | Route | Screen | Permission |
 |---|---|---|
 | `/login` | Sign in | — |
-| `/` | Dashboard: KPIs, rows per day, targets, recent migrations, activity, services | `DASHBOARD_VIEW` |
+| `/` | Overview: greeting with live data-flow scene, KPIs with mini charts, the live migration (per-table progress, speed, time left), a first-run checklist, rows per day, targets, recent migrations, engines and environments, activity timeline, services | `DASHBOARD_VIEW` |
 | `/connections` | Connection cards, create/edit drawer with live JDBC URL and "test before save" | `CONNECTION_READ` |
 | `/explorer` | Schemas → tables → columns, keys, indexes, sample rows, row count | `CONNECTION_USE` |
 | `/schema-sync` | Wizard: source → target → tables → options → plan (per-table SQL, warnings) → apply | `SCHEMA_READ` (apply: `SCHEMA_SYNC`) |
@@ -57,7 +57,8 @@ src/
 ├── environments/      environment.ts (real) / environment.mock.ts; backend.ts / backend.mock.ts (extra interceptors)
 └── app/
     ├── core/          models (mirror docs/API.md), API services, auth + guards + error interceptor, theme, formatting
-    ├── shared/        UI building blocks: icons, badges, charts, pickers, drawer, dialogs, toasts, SQL viewer, palette
+    ├── shared/        UI building blocks: icons, badges, charts, pickers, drawer, dialogs, toasts, SQL viewer, palette;
+    │                  fx.ts (rotating headline word, data-flow scene, 3D tilt) and spotlight.ts (cards glow under the mouse)
     ├── layout/        the signed-in shell (sidebar, top bar)
     ├── features/      one folder per area: auth, dashboard, connections, explorer, schema, migrations, admin, profile
     └── mock/          the demo backend: sample catalogue, transforms in TypeScript, state, request router
@@ -74,3 +75,17 @@ Conventions:
 * The demo backend is swapped in at build time (`fileReplacements` in `angular.json`), so it is not part of the
   production bundle.
 * Formatting: Prettier (`.prettierrc`: single quotes, 120 columns); TypeScript and templates are strict.
+
+Motion and effects:
+
+* Animations use CSS (transforms, `offset-path`, opacity), so they cost no JavaScript per frame: the data packets of
+  the overview's scene travel along CSS motion paths, charts draw themselves in, numbers count up.
+* `prefers-reduced-motion: reduce` switches them off: the global rule in `styles/_base.scss` shortens every CSS
+  animation, and the JavaScript-driven ones (rotating word, data packets, tilt, count-up) check
+  `prefersReducedMotion()` from `shared/spotlight.ts`.
+* The card glow follows the mouse through one passive listener for the whole app (`installSpotlight`), and only
+  on devices that can hover. Nothing runs on touch screens.
+* `index.html` shows a small branded splash until the app has started, and applies the saved theme before the
+  first paint (no dark flash for light-theme users).
+* Overview polling: every 3 s while a migration is live (stats and the live migration's tables), the clock for
+  elapsed time and time left every second. Both pause while the tab is hidden.

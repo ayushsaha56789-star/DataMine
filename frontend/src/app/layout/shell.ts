@@ -56,7 +56,10 @@ const COLLAPSED_KEY = 'dm.sidebar.collapsed';
   imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, Logo, Avatar, ThemeToggle, CommandPalette],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
-  host: { '(document:keydown.escape)': 'menuOpen.set(false); accentOpen.set(false)' },
+  host: {
+    '(document:keydown.escape)': 'menuOpen.set(false); accentOpen.set(false)',
+    '(window:scroll)': 'onScroll()',
+  },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Shell {
@@ -73,6 +76,12 @@ export class Shell {
   protected readonly menuOpen = signal(false);
   protected readonly accentOpen = signal(false);
   protected readonly running = signal(0);
+  /** The page is scrolled: the top bar gets a frosted background so content passing under it stays readable. */
+  protected readonly scrolled = signal(false);
+
+  protected onScroll(): void {
+    this.scrolled.set(window.scrollY > 8);
+  }
   protected readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
   protected readonly nav = computed(() =>

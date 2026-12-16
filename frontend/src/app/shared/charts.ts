@@ -159,10 +159,15 @@ export interface ChartPoint {
             [attr.stroke]="'url(#' + gid + 's)'"
             stroke-width="3"
             stroke-linecap="round"
+            pathLength="1"
             class="line"
           />
+          @if (last(); as lp) {
+            <circle [attr.cx]="lp.x" [attr.cy]="lp.y" r="5" class="end-ping" />
+            <circle [attr.cx]="lp.x" [attr.cy]="lp.y" r="4.5" class="end-dot" />
+          }
           @for (p of points(); track $index; let i = $index) {
-            @if (i % labelEvery() === 0 || i === points().length - 1) {
+            @if (labelAt().has(i)) {
               <text
                 [attr.x]="p.x"
                 [attr.y]="height() - 6"
@@ -223,18 +228,38 @@ export interface ChartPoint {
       font-family: var(--font-body);
     }
     .area {
-      animation: fade-in 1s var(--ease-out) both;
+      animation: reveal 1.5s var(--ease-out) both;
     }
     .line {
-      stroke-dasharray: 3000;
-      stroke-dashoffset: 3000;
-      animation: draw 1.6s var(--ease-out) forwards;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      animation: draw 1.5s var(--ease-out) forwards;
       filter: drop-shadow(0 6px 12px rgba(var(--a-rgb), 0.45));
     }
     @keyframes draw {
       to {
         stroke-dashoffset: 0;
       }
+    }
+    @keyframes reveal {
+      from {
+        clip-path: inset(0 100% 0 0);
+      }
+      to {
+        clip-path: inset(0 0 0 0);
+      }
+    }
+    .end-dot {
+      fill: var(--surface-solid);
+      stroke: var(--a2);
+      stroke-width: 3;
+      animation: fade-in 0.4s 1.3s var(--ease-out) both;
+    }
+    .end-ping {
+      fill: var(--a2);
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: ping 2.2s 1.5s var(--ease-out) infinite both;
     }
     .cursor {
       stroke: var(--border-strong);
@@ -302,6 +327,26 @@ export class AreaChart {
     return Math.max(1, Math.ceil(n / fit));
   });
 
+  /** Which points get an x-axis label: every few, plus the last one, never two labels on top of each other. */
+  protected readonly labelAt = computed(() => {
+    const n = this.data().length;
+    const every = this.labelEvery();
+    const shown: number[] = [];
+    for (let i = 0; i < n; i += every) shown.push(i);
+    const last = n - 1;
+    if (n > 0 && shown[shown.length - 1] !== last) {
+      // The last label is right-aligned: drop the one before it when they would touch.
+      if (shown.length > 1 && (last - shown[shown.length - 1]) * this.step() < 64) shown.pop();
+      shown.push(last);
+    }
+    return new Set(shown);
+  });
+
+  protected readonly last = computed(() => {
+    const pts = this.points();
+    return pts.length > 1 ? pts[pts.length - 1] : null;
+  });
+
   protected readonly points = computed(() => {
     const d = this.data();
     const h = this.height();
@@ -344,21 +389,46 @@ export class AreaChart {
   }
 }
 
+/**
+ * A smooth line through the points that never overshoots them (monotone cubic interpolation, Fritsch–Carlson):
+ * a day with 0 rows stays on the zero line instead of the curve dipping below it.
+ */
 function smoothPath(pts: { x: number; y: number }[]): string {
-  if (pts.length === 0) return '';
-  if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
-  let d = `M ${pts[0].x} ${pts[0].y}`;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[i - 1] ?? pts[i];
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const p3 = pts[i + 2] ?? p2;
-    const t = 0.18;
-    const c1x = p1.x + (p2.x - p0.x) * t;
-    const c1y = p1.y + (p2.y - p0.y) * t;
-    const c2x = p2.x - (p3.x - p1.x) * t;
-    const c2y = p2.y - (p3.y - p1.y) * t;
-    d += ` C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`;
+  const n = pts.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${pts[0].x} ${pts[0].y}`;
+  const f = (v: number) => Math.round(v * 10) / 10;
+  const dx: number[] = [];
+  const slope: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = pts[i + 1].x - pts[i].x;
+    slope[i] = dx[i] ? (pts[i + 1].y - pts[i].y) / dx[i] : 0;
+  }
+  const tan: number[] = new Array(n);
+  tan[0] = slope[0];
+  tan[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) tan[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (slope[i] === 0) {
+      tan[i] = 0;
+      tan[i + 1] = 0;
+      continue;
+    }
+    const a = tan[i] / slope[i];
+    const b = tan[i + 1] / slope[i];
+    const len = a * a + b * b;
+    if (len > 9) {
+      const k = 3 / Math.sqrt(len);
+      tan[i] = k * a * slope[i];
+      tan[i + 1] = k * b * slope[i];
+    }
+  }
+  let d = `M ${f(pts[0].x)} ${f(pts[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d +=
+      ` C ${f(pts[i].x + h)} ${f(pts[i].y + tan[i] * h)},` +
+      ` ${f(pts[i + 1].x - h)} ${f(pts[i + 1].y - tan[i + 1] * h)}, ${f(pts[i + 1].x)} ${f(pts[i + 1].y)}`;
   }
   return d;
 }

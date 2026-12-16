@@ -108,6 +108,47 @@
   }
 }
 
+// Pointer spotlight (installSpotlight in shared/spotlight.ts writes --mx / --my): a soft glow inside the card and a
+// brighter rim on its border, both following the mouse. Only on devices that can hover.
+.card::before,
+.card::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.45s var(--ease-out);
+}
+.card::before {
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 0%), rgba(var(--a-rgb), 0.12), transparent 55%);
+}
+.card::after {
+  inset: -1px;
+  padding: 1px;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(var(--a-rgb), 0.8),
+    rgba(var(--a2-rgb), 0.35) 45%,
+    transparent 75%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+@media (hover: hover) {
+  .card:hover::before,
+  .card:hover::after {
+    opacity: 1;
+  }
+}
+
 // Gradient hairline border
 .grad-border {
   border: 1px solid transparent;
@@ -120,6 +161,60 @@
   box-shadow:
     0 0 0 1px rgba(var(--a-rgb), 0.45),
     var(--glow);
+}
+
+// Status pills ("All systems go", "4-day streak") and trend chips ("+12%").
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  background: var(--surface-hover);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+
+  dm-icon {
+    font-size: 16px;
+  }
+  &.ok {
+    color: var(--success);
+    background: var(--success-bg);
+    border-color: transparent;
+  }
+  &.bad,
+  &.hot {
+    color: var(--danger);
+    background: var(--danger-bg);
+    border-color: transparent;
+  }
+  &.fire {
+    color: var(--warning);
+    background: var(--warning-bg);
+    border-color: transparent;
+  }
+}
+
+.delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+
+  &.up {
+    color: var(--success);
+    background: var(--success-bg);
+  }
+  &.down {
+    color: var(--danger);
+    background: var(--danger-bg);
+  }
 }
 
 // ── Buttons ───────────────────────────────────────────────────

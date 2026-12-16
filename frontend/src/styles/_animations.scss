@@ -314,6 +314,18 @@
   }
 }
 
+// An animatable angle for rotating conic gradients (light running around a border).
+@property --spin {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes spin-angle {
+  to {
+    --spin: 360deg;
+  }
+}
+
 // ── Classes for animate.enter / animate.leave ─────────────────
 .a-fade-in {
   animation: fade-in 0.25s var(--ease-out) both;

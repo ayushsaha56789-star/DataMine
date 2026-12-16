@@ -33,6 +33,8 @@ const TONES: Record<Tone, string> = {
   `,
   styles: `
     :host {
+      position: relative;
+      isolation: isolate;
       display: flex;
       align-items: flex-start;
       gap: 14px;
@@ -51,6 +53,49 @@ const TONES: Record<Tone, string> = {
     :host(:hover) {
       transform: translateY(-3px);
       border-color: rgba(var(--a-rgb), 0.35);
+    }
+    /* pointer spotlight, as on .card (see installSpotlight) */
+    :host::before,
+    :host::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      border-radius: inherit;
+      opacity: 0;
+      transition: opacity 0.45s var(--ease-out);
+    }
+    :host::before {
+      inset: 0;
+      z-index: -1;
+      background: radial-gradient(
+        360px circle at var(--mx, 50%) var(--my, 0%),
+        rgba(var(--a-rgb), 0.12),
+        transparent 60%
+      );
+    }
+    :host::after {
+      inset: -1px;
+      padding: 1px;
+      background: radial-gradient(
+        200px circle at var(--mx, 50%) var(--my, 0%),
+        rgba(var(--a-rgb), 0.85),
+        rgba(var(--a2-rgb), 0.35) 45%,
+        transparent 75%
+      );
+      -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      mask-composite: exclude;
+    }
+    @media (hover: hover) {
+      :host(:hover)::before,
+      :host(:hover)::after {
+        opacity: 1;
+      }
     }
     :host(:hover) .si {
       transform: rotate(-8deg) scale(1.06);
@@ -71,6 +116,7 @@ const TONES: Record<Tone, string> = {
       flex-direction: column;
       gap: 2px;
       min-width: 0;
+      flex: 1;
     }
     small {
       color: var(--text-3);

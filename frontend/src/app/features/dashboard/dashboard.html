@@ -1,44 +1,86 @@
-<div class="page">
-  <section class="hero card card-pad-lg grad-border">
+<div class="page dash">
+  <!-- ── Hero: greeting, actions and the live data-flow scene ── -->
+  <section class="hero card" [class.is-live]="!!live()">
+    <div class="aurora" aria-hidden="true"><i class="au1"></i><i class="au2"></i><i class="au3"></i></div>
+
     <div class="hero-text">
-      <span class="eyebrow"><dm-icon name="waving_hand" /> {{ greeting }}</span>
-      <h1>Hey {{ auth.firstName() }}, <span class="grad-text">let's move some data.</span></h1>
-      <p class="text-2">
-        @if (mig(); as m) {
-          @if (m.running > 0) {
-            {{ m.running }} migration{{ m.running === 1 ? ' is' : 's are' }} running right now.
+      <span class="eyebrow"><dm-icon [name]="greetingIcon" /> {{ greeting }} · {{ today }}</span>
+      <h1>
+        <span class="sr-only">Hey {{ auth.firstName() }}, let's move some data.</span>
+        <span class="headline" aria-hidden="true">
+          Hey {{ auth.firstName() }},<br />
+          let's <dm-word-rotator [words]="verbs" /> some data.
+        </span>
+      </h1>
+      <p class="lede">
+        @if (live(); as r) {
+          <strong>{{ r.name }}</strong> is moving data from {{ r.sourceConnectionName }} to
+          {{ r.targetConnectionName }} right now.
+        } @else if (mig(); as m) {
+          @if (m.total === 0) {
+            Connect two databases and DataMine copies structure and data between them, in any direction.
           } @else {
-            Nothing running at the moment. {{ m.rowsMigrated | compact }} rows moved so far.
+            All quiet. {{ m.rowsMigrated | compact }} rows moved so far, {{ m.completed }} migration{{
+              m.completed === 1 ? '' : 's'
+            }}
+            finished.
           }
         } @else {
           Your control room for schema sync and data migration across Oracle, SQL Server, PostgreSQL and Db2.
         }
       </p>
-      <div class="row wrap gap-8 mt-8">
-        <a *dmCan="'MIGRATION_RUN'" class="btn btn-primary" routerLink="/migrations/new">
-          <dm-icon name="rocket_launch" /> New migration
+
+      <div class="cta">
+        <a *dmCan="'MIGRATION_RUN'" class="btn btn-primary btn-lg go" routerLink="/migrations/new">
+          <dm-icon name="rocket_launch" /> New migration <dm-icon name="arrow_forward" class="nudge" />
         </a>
-        <a *dmCan="'SCHEMA_READ'" class="btn btn-outline" routerLink="/schema-sync">
+        <a *dmCan="'SCHEMA_READ'" class="btn btn-outline btn-lg" routerLink="/schema-sync">
           <dm-icon name="account_tree" /> Schema sync
         </a>
-        <a *dmCan="'CONNECTION_WRITE'" class="btn btn-ghost" routerLink="/connections" [queryParams]="{ new: 1 }">
+        <a
+          *dmCan="'CONNECTION_WRITE'"
+          class="btn btn-ghost btn-lg"
+          routerLink="/connections"
+          [queryParams]="{ new: 1 }"
+        >
           <dm-icon name="add_link" /> Add connection
         </a>
       </div>
+
+      <div class="hero-foot">
+        @if (live()) {
+          <span class="pill hot"><span class="dot live danger"></span> Live migration</span>
+        } @else if (health(); as h) {
+          <span class="pill" [class.ok]="h.status === 'UP'" [class.bad]="h.status !== 'UP'">
+            <span class="dot" [class.success]="h.status === 'UP'" [class.danger]="h.status !== 'UP'"></span>
+            {{ h.status === 'UP' ? 'All systems go' : servicesUp() + '/' + h.services.length + ' services up' }}
+          </span>
+        }
+        @if (streak() > 1) {
+          <span class="pill fire"
+            ><dm-icon name="local_fire_department" [fill]="true" /> {{ streak() }}-day streak</span
+          >
+        }
+        <button type="button" class="kbd-hint" (click)="openPalette()">
+          <span class="kbd">Ctrl</span><span class="kbd">K</span>&nbsp;jump anywhere
+        </button>
+      </div>
     </div>
 
-    <div class="flow" aria-hidden="true">
-      <div class="node a"><dm-db-badge type="ORACLE" size="lg" /></div>
-      <div class="node b"><dm-db-badge type="POSTGRESQL" size="lg" /></div>
-      <div class="node c"><dm-db-badge type="SQLSERVER" size="lg" /></div>
-      <div class="node d"><dm-db-badge type="DB2" size="lg" /></div>
-      <div class="lane l1"><i></i><i></i><i></i></div>
-      <div class="lane l2"><i></i><i></i><i></i></div>
-      <div class="hub floaty"><dm-icon name="diamond" [fill]="true" /></div>
+    <div class="hero-art">
+      <dm-data-flow [route]="liveRoute()" />
+      <span class="flow-caption" [class.hot]="!!live()">
+        @if (live(); as r) {
+          <span class="dot live"></span> {{ engineLabel(r.sourceType) }} → {{ engineLabel(r.targetType) }}
+        } @else {
+          <dm-icon name="sync_alt" [size]="16" /> Any engine to any engine
+        }
+      </span>
     </div>
   </section>
 
-  <section class="grid grid-4 stagger">
+  <!-- ── Key numbers ── -->
+  <section class="kpis stagger">
     @if (auth.can('CONNECTION_READ')) {
       <dm-stat
         style="--i: 0"
@@ -46,7 +88,27 @@
         icon="cable"
         [value]="conn()?.total"
         [hint]="conn() ? conn()!.healthy + ' healthy · ' + conn()!.failing + ' failing' : null"
-      />
+      >
+        @if (conn(); as c) {
+          @if (c.total > 0) {
+            <div
+              class="mini-bar"
+              role="img"
+              [attr.aria-label]="c.healthy + ' healthy, ' + c.failing + ' failing, ' + c.untested + ' untested'"
+            >
+              @if (c.healthy) {
+                <i class="ok" [style.flex-grow]="c.healthy"></i>
+              }
+              @if (c.failing) {
+                <i class="bad" [style.flex-grow]="c.failing"></i>
+              }
+              @if (c.untested) {
+                <i class="unk" [style.flex-grow]="c.untested"></i>
+              }
+            </div>
+          }
+        }
+      </dm-stat>
     }
     @if (auth.can('MIGRATION_READ')) {
       <dm-stat
@@ -55,8 +117,14 @@
         icon="rocket_launch"
         tone="info"
         [value]="mig()?.total"
-        [hint]="mig() ? mig()!.running + ' running · ' + mig()!.completed + ' done' : null"
-      />
+        [hint]="mig() ? mig()!.completed + ' done · ' + mig()!.failed + ' failed' : null"
+      >
+        @if (mig(); as m) {
+          @if (m.running > 0) {
+            <span class="live-tag"><span class="dot live danger"></span> {{ m.running }} running now</span>
+          }
+        }
+      </dm-stat>
       <dm-stat
         style="--i: 2"
         label="Rows migrated"
@@ -65,16 +133,40 @@
         format="compact"
         [value]="mig()?.rowsMigrated"
         [hint]="mig() ? (rows14() | compact) + ' in the last 14 days' : null"
-      />
+      >
+        @if (rows14() > 0) {
+          <div class="spark-row">
+            <dm-sparkline [values]="spark()" [width]="84" [height]="30" />
+            @if (trend() !== null) {
+              <span class="delta" [class.up]="trend()! >= 0" [class.down]="trend()! < 0">
+                <dm-icon [name]="trend()! >= 0 ? 'trending_up' : 'trending_down'" [size]="15" />
+                {{ trend()! >= 0 ? '+' : '' }}{{ trend() }}%
+              </span>
+            }
+          </div>
+        }
+      </dm-stat>
       <dm-stat
         style="--i: 3"
         label="Success rate"
         icon="verified"
         tone="warning"
         format="percent"
-        [value]="mig()?.successRate"
-        [hint]="mig() ? mig()!.failed + ' failed · ' + mig()!.stopped + ' stopped' : null"
-      />
+        [value]="finishedRuns() ? mig()?.successRate : null"
+        [hint]="
+          mig()
+            ? finishedRuns()
+              ? mig()!.completed + ' of ' + finishedRuns() + ' finished cleanly'
+              : 'No runs finished yet'
+            : null
+        "
+      >
+        @if (mig(); as m) {
+          @if (finishedRuns()) {
+            <dm-progress class="rate-bar" [value]="m.successRate" height="thin" tone="success" />
+          }
+        }
+      </dm-stat>
     }
     @if (admin(); as a) {
       @if (!auth.can('MIGRATION_READ')) {
@@ -99,6 +191,171 @@
   </section>
 
   @if (auth.can('MIGRATION_READ')) {
+    <!-- ── Live migration + first-run checklist (or health) ── -->
+    <section class="grid two-one">
+      <div class="card live-card" [class.on]="!!live()">
+        <div class="section-title">
+          <h3><dm-icon name="sensors" /> Live now</h3>
+          @if (live(); as r) {
+            <a class="btn btn-sm btn-ghost" [routerLink]="['/migrations', r.id]">
+              Watch it <dm-icon name="arrow_forward" />
+            </a>
+          } @else {
+            <a class="btn btn-sm btn-ghost" routerLink="/migrations">All migrations</a>
+          }
+        </div>
+
+        @if (live(); as r) {
+          <a class="live-body" [routerLink]="['/migrations', r.id]">
+            <div class="live-head">
+              <span class="live-badge"
+                ><span class="dot live danger"></span>
+                {{ r.status === 'RUNNING' ? 'Live' : (r.status | lowercase) }}</span
+              >
+              <strong class="ellipsis">{{ r.name }}</strong>
+            </div>
+            <div class="live-route">
+              <dm-db-badge [type]="r.sourceType" />
+              <div class="pipe" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              <dm-db-badge [type]="r.targetType" />
+              <small class="text-3 route-names">
+                {{ r.sourceConnectionName }} · {{ r.sourceSchema }} → {{ r.targetConnectionName }} ·
+                {{ r.targetSchema }}
+              </small>
+            </div>
+            <div class="live-progress">
+              <div class="pct"><span [dmCountUp]="r.progress" format="decimal"></span><small>%</small></div>
+              <dm-progress class="grow" [value]="r.progress" height="thick" [striped]="true" />
+            </div>
+            <div class="live-stats">
+              <div>
+                <span class="stat-label">Rows</span>
+                <strong [dmCountUp]="r.rowsWritten"></strong>
+                <small class="text-3">of {{ r.rowsTotal | num }}</small>
+              </div>
+              <div>
+                <span class="stat-label">Speed</span>
+                <strong>{{ liveRate() | compact }}</strong>
+                <small class="text-3">rows / s</small>
+              </div>
+              <div>
+                <span class="stat-label">Tables</span>
+                <strong
+                  >{{ r.tablesCompleted }}<span class="text-3">/{{ r.tableCount }}</span></strong
+                >
+                <small class="text-3">finished</small>
+              </div>
+              <div>
+                <span class="stat-label">{{ liveEta() ? 'Time left' : 'Running for' }}</span>
+                <strong>{{ liveEta() ?? liveElapsed() }}</strong>
+                <small class="text-3">{{ liveEta() ? 'at this speed' : 'so far' }}</small>
+              </div>
+            </div>
+            @if (liveTables().length) {
+              <div class="live-tables">
+                @for (t of liveTables(); track t.id; let i = $index) {
+                  <div class="lt" [class]="'lt ' + t.status.toLowerCase()" [style.--i]="i">
+                    <dm-icon class="lt-icon" [name]="tableIcon(t.status)" [fill]="t.status !== 'RUNNING'" [size]="17" />
+                    <span class="lt-name ellipsis">{{ t.sourceTable }}</span>
+                    <dm-progress
+                      class="lt-bar"
+                      [value]="t.progress"
+                      height="thin"
+                      [striped]="t.status === 'RUNNING'"
+                      [tone]="tone(t.status)"
+                    />
+                    <small class="lt-rows text-3">{{ t.rowsWritten | compact }} / {{ t.rowsTotal | compact }}</small>
+                  </div>
+                }
+                @if (moreTables() > 0) {
+                  <small class="text-3">and {{ moreTables() }} more table{{ moreTables() === 1 ? '' : 's' }}</small>
+                }
+              </div>
+            }
+          </a>
+        } @else if (mig()) {
+          <div class="quiet">
+            <div class="quiet-art" aria-hidden="true">
+              <span class="orb"></span>
+              <span class="orb late"></span>
+              <dm-icon name="bedtime" [fill]="true" />
+            </div>
+            <div class="min0">
+              <strong>Nothing running right now</strong>
+              <p class="text-2 small">
+                @if (lastFinished(); as f) {
+                  Last one: <strong>{{ f.name }}</strong>, {{ f.rowsWritten | num }} rows,
+                  {{ f.endedAt ? (f.endedAt | ago) : 'recently' }}.
+                } @else {
+                  Start a migration and watch every table move here, live.
+                }
+              </p>
+              <a *dmCan="'MIGRATION_RUN'" class="btn btn-primary btn-sm mt-8" routerLink="/migrations/new">
+                <dm-icon name="rocket_launch" /> Start one
+              </a>
+            </div>
+          </div>
+        } @else {
+          <div class="skeleton" style="height: 150px"></div>
+        }
+      </div>
+
+      @if (showChecklist()) {
+        <div class="card checklist">
+          <div class="section-title">
+            <h3><dm-icon name="flag" /> Get started</h3>
+            <button type="button" class="icon-btn" (click)="hideChecklist()" aria-label="Hide the checklist">
+              <dm-icon name="close" />
+            </button>
+          </div>
+          <div class="check-head">
+            <dm-ring [value]="(stepsDone() / steps().length) * 100" [size]="58" [stroke]="7">
+              <strong class="ring-small">{{ stepsDone() }}/{{ steps().length }}</strong>
+            </dm-ring>
+            <p class="text-2 small">
+              @if (nextStep(); as n) {
+                Next up: <strong>{{ n.title.toLowerCase() }}</strong>. A few minutes from an empty install to your first
+                copied tables.
+              }
+            </p>
+          </div>
+          <ol class="steps">
+            @for (s of steps(); track s.key; let i = $index) {
+              <li [class.done]="s.done" [class.next]="nextStep()?.key === s.key" [style.--i]="i">
+                <span class="check"><dm-icon [name]="s.done ? 'check' : s.icon" [size]="17" /></span>
+                <div class="grow min0">
+                  <strong>{{ s.title }}</strong>
+                  <small class="text-3">{{ s.text }}</small>
+                </div>
+                @if (nextStep()?.key === s.key) {
+                  <a class="btn btn-primary btn-sm" [routerLink]="s.link" [queryParams]="s.query ?? null">{{
+                    s.cta
+                  }}</a>
+                }
+              </li>
+            }
+          </ol>
+        </div>
+      } @else if (mig(); as m) {
+        <div class="card health-card">
+          <dm-ring [value]="m.successRate" [size]="104" [stroke]="10" tone="success">
+            <strong class="ring-pct">{{ m.successRate.toFixed(0) }}%</strong>
+          </dm-ring>
+          <div>
+            <span class="stat-label">Health check</span>
+            <p class="semibold">{{ m.completed }} of {{ m.completed + m.failed + m.stopped }} runs finished cleanly</p>
+            <small class="text-3">Completed against failed and stopped</small>
+            @if (streak() > 1) {
+              <span class="chip warning mt-8"
+                ><dm-icon name="local_fire_department" [fill]="true" /> {{ streak() }} days in a row</span
+              >
+            }
+          </div>
+        </div>
+      }
+    </section>
+
+    <!-- ── Trends ── -->
     <section class="grid two-one">
       <div class="card">
         <div class="section-title">
@@ -106,16 +363,26 @@
           <span class="hint">last 14 days</span>
         </div>
         @if (mig()) {
-          <dm-area-chart [data]="rowsChart()" [height]="230" />
+          <div class="chart-kpi">
+            <strong [dmCountUp]="rows14()" format="compact"></strong>
+            <span class="text-3 small">rows in 14 days</span>
+            @if (trend() !== null) {
+              <span class="delta" [class.up]="trend()! >= 0" [class.down]="trend()! < 0">
+                <dm-icon [name]="trend()! >= 0 ? 'trending_up' : 'trending_down'" [size]="15" />
+                {{ trend()! >= 0 ? '+' : '' }}{{ trend() }}% vs the week before
+              </span>
+            }
+          </div>
+          <dm-area-chart [data]="rowsChart()" [height]="210" />
         } @else {
-          <div class="skeleton" style="height: 230px"></div>
+          <div class="skeleton" style="height: 250px"></div>
         }
       </div>
 
       <div class="card">
         <div class="section-title">
           <h3><dm-icon name="donut_large" /> Targets</h3>
-          <span class="hint">migrations by target engine</span>
+          <span class="hint">by target engine</span>
         </div>
         @if (targetSlices().length) {
           <div class="donut-wrap">
@@ -138,6 +405,7 @@
       </div>
     </section>
 
+    <!-- ── Recent migrations + engines ── -->
     <section class="grid two-one">
       <div class="card">
         <div class="section-title">
@@ -161,15 +429,7 @@
                   [value]="r.progress"
                   height="thin"
                   [striped]="r.status === 'RUNNING'"
-                  [tone]="
-                    r.status === 'FAILED'
-                      ? 'danger'
-                      : r.status === 'COMPLETED'
-                        ? 'success'
-                        : r.status === 'STOPPED' || r.status === 'COMPLETED_WITH_WARNINGS'
-                          ? 'warning'
-                          : 'accent'
-                  "
+                  [tone]="tone(r.status)"
                 />
                 <small class="text-3">
                   {{ r.rowsWritten | num }} / {{ r.rowsTotal | num }} rows · {{ r.tablesCompleted }}/{{ r.tableCount }}
@@ -192,52 +452,57 @@
         }
       </div>
 
-      <div class="col gap-16">
-        @if (mig(); as m) {
-          <div class="card live">
-            <dm-ring [value]="m.successRate" [size]="104" [stroke]="10" tone="success">
-              <strong class="ring-pct">{{ m.successRate.toFixed(0) }}%</strong>
-            </dm-ring>
-            <div>
-              <span class="stat-label">Health check</span>
-              <p class="semibold">
-                {{ m.completed }} of {{ m.completed + m.failed + m.stopped }} runs finished cleanly
-              </p>
-              <small class="text-3">Completed vs failed and stopped</small>
-            </div>
+      @if (auth.can('CONNECTION_READ')) {
+        <div class="card">
+          <div class="section-title">
+            <h3><dm-icon name="database" /> Engines</h3>
+            <a class="btn btn-sm btn-ghost" routerLink="/connections">Manage</a>
           </div>
-        }
-
-        @if (auth.can('CONNECTION_READ')) {
-          <div class="card">
-            <div class="section-title">
-              <h3><dm-icon name="database" /> Engines</h3>
-              <a class="btn btn-sm btn-ghost" routerLink="/connections">Manage</a>
-            </div>
-            @if (conn(); as c) {
-              @for (s of engineSlices(); track s.label) {
-                <div class="engine-row">
-                  <span class="sw" [style.background]="engineColor(s.label)"></span>
-                  <span class="grow">{{ s.label }}</span>
-                  <strong>{{ s.value }}</strong>
-                </div>
-              } @empty {
-                <p class="text-3 small">No connections yet.</p>
-              }
-              <div class="row gap-8 wrap mt-12">
-                <span class="chip success"><dm-icon name="check_circle" [fill]="true" /> {{ c.healthy }} healthy</span>
-                <span class="chip danger"><dm-icon name="error" [fill]="true" /> {{ c.failing }} failing</span>
-                <span class="chip"><dm-icon name="help" /> {{ c.untested }} untested</span>
+          @if (conn(); as c) {
+            @for (s of engineSlices(); track s.label; let i = $index) {
+              <div class="engine-row" [style.--i]="i">
+                <span class="sw" [style.background]="engineColor(s.label)"></span>
+                <span class="grow">{{ s.label }}</span>
+                <span class="engine-bar"
+                  ><i [style.width.%]="(s.value / c.total) * 100" [style.background]="engineColor(s.label)"></i
+                ></span>
+                <strong>{{ s.value }}</strong>
               </div>
-            } @else {
-              <div class="skeleton" style="height: 120px"></div>
+            } @empty {
+              <p class="text-3 small">No connections yet.</p>
             }
-          </div>
-        }
-      </div>
+            @if (envSlices().length) {
+              <div class="env">
+                <span class="stat-label">By environment</span>
+                <div class="env-bar" role="img" [attr.aria-label]="'Connections by environment'">
+                  @for (e of envSlices(); track e.key) {
+                    <i [class]="'env-' + e.key.toLowerCase()" [style.flex-grow]="e.value"></i>
+                  }
+                </div>
+                <div class="env-legend">
+                  @for (e of envSlices(); track e.key) {
+                    <span
+                      ><span [class]="'sw env-' + e.key.toLowerCase()"></span>{{ e.label }}
+                      <strong>{{ e.value }}</strong></span
+                    >
+                  }
+                </div>
+              </div>
+            }
+            <div class="row gap-8 wrap mt-12">
+              <span class="chip success"><dm-icon name="check_circle" [fill]="true" /> {{ c.healthy }} healthy</span>
+              <span class="chip danger"><dm-icon name="error" [fill]="true" /> {{ c.failing }} failing</span>
+              <span class="chip"><dm-icon name="help" /> {{ c.untested }} untested</span>
+            </div>
+          } @else {
+            <div class="skeleton" style="height: 120px"></div>
+          }
+        </div>
+      }
     </section>
   }
 
+  <!-- ── Activity, people and services ── -->
   <section class="grid two-one">
     @if (admin(); as a) {
       <div class="card">
@@ -245,31 +510,33 @@
           <h3><dm-icon name="bolt" /> Recent activity</h3>
           <a *dmCan="'AUDIT_READ'" class="btn btn-sm btn-ghost" routerLink="/admin/audit">Audit trail</a>
         </div>
-        @for (e of a.recentActivity; track e.id) {
-          <div class="list-row activity">
-            <dm-avatar [name]="e.username" size="sm" />
-            <span class="act-icon" [class.fail]="e.outcome === 'FAILURE'"
-              ><dm-icon [name]="actionIcon(e.action)" [size]="16"
-            /></span>
-            <div class="grow min0">
-              <div class="ellipsis">
-                <strong>{{ e.username || 'system' }}</strong>
-                <span class="text-2"> · {{ actionLabel(e.action) }}</span>
-                @if (e.target) {
-                  <span class="text-3"> · {{ e.target }}</span>
-                }
+        <div class="timeline">
+          @for (e of a.recentActivity; track e.id; let i = $index) {
+            <div class="tl-item" [style.--i]="i">
+              <span class="tl-icon" [class.fail]="e.outcome === 'FAILURE'"
+                ><dm-icon [name]="actionIcon(e.action)" [size]="16"
+              /></span>
+              <dm-avatar [name]="e.username" size="sm" />
+              <div class="grow min0">
+                <div class="ellipsis">
+                  <strong>{{ e.username || 'system' }}</strong>
+                  <span class="text-2"> · {{ actionLabel(e.action) }}</span>
+                  @if (e.target) {
+                    <span class="text-3"> · {{ e.target }}</span>
+                  }
+                </div>
+                <small class="text-3">{{ e.timestamp | ago }} · {{ e.service }}</small>
               </div>
-              <small class="text-3">{{ e.timestamp | ago }} · {{ e.service }}</small>
+              @if (e.outcome === 'FAILURE') {
+                <span class="chip danger">failed</span>
+              }
             </div>
-            @if (e.outcome === 'FAILURE') {
-              <span class="chip danger">failed</span>
-            }
-          </div>
-        } @empty {
-          <p class="text-3 small">
-            {{ auth.can('AUDIT_READ') ? 'Nothing happened yet.' : 'Activity is visible to roles with audit access.' }}
-          </p>
-        }
+          } @empty {
+            <p class="text-3 small">
+              {{ auth.can('AUDIT_READ') ? 'Nothing happened yet.' : 'Activity is visible to roles with audit access.' }}
+            </p>
+          }
+        </div>
       </div>
 
       <div class="col gap-16">
@@ -282,20 +549,20 @@
             <div>
               <span class="stat-label">Users</span>
               <div class="stat-value">
-                {{ a.enabledUsers }}<small class="text-3"> / {{ a.users }}</small>
+                <span [dmCountUp]="a.enabledUsers"></span><small class="text-3"> / {{ a.users }}</small>
               </div>
             </div>
             <div>
               <span class="stat-label">Roles</span>
-              <div class="stat-value">{{ a.roles }}</div>
+              <div class="stat-value" [dmCountUp]="a.roles"></div>
             </div>
             <div>
               <span class="stat-label">Sign-ins 24 h</span>
-              <div class="stat-value">{{ a.logins24h }}</div>
+              <div class="stat-value" [dmCountUp]="a.logins24h"></div>
             </div>
             <div>
               <span class="stat-label">Failed 24 h</span>
-              <div class="stat-value" [class.text-danger]="a.failedLogins24h > 0">{{ a.failedLogins24h }}</div>
+              <div class="stat-value" [class.text-danger]="a.failedLogins24h > 0" [dmCountUp]="a.failedLogins24h"></div>
             </div>
           </div>
         </div>

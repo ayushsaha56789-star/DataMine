@@ -31,6 +31,40 @@
     font-size: clamp(2.4rem, 5vw, 4.2rem);
     line-height: 1.02;
     letter-spacing: -0.045em;
+
+    // the gradient drifts slowly across the words
+    .grad-text {
+      background-image: linear-gradient(110deg, var(--a1), var(--a2), var(--a1));
+      background-size: 220% 100%;
+      animation: gradient-pan 7s ease-in-out infinite;
+    }
+  }
+}
+
+.proof {
+  display: flex;
+  gap: 28px;
+
+  div {
+    display: flex;
+    flex-direction: column;
+  }
+  strong {
+    font-family: var(--font-display);
+    font-size: 1.9rem;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    background: var(--grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  span {
+    color: var(--text-3);
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 }
 
@@ -90,6 +124,46 @@
   animation-delay: calc(var(--i) * -7s);
 }
 
+// A beam from each engine into the gem, with data dropping along it (it turns with the planet).
+.beam {
+  position: absolute;
+  top: 26px;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 68px;
+  border-radius: 2px;
+  background: linear-gradient(var(--c), transparent);
+  opacity: 0.55;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    top: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: 0 0 10px 2px var(--c);
+    animation: beam-drop 1.9s ease-in infinite;
+    animation-delay: calc(var(--i) * -0.47s);
+  }
+}
+
+@keyframes beam-drop {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(64px);
+    opacity: 0;
+  }
+}
+
 .features {
   list-style: none;
   padding: 0;
@@ -137,8 +211,50 @@
   animation: fade-up 0.7s 0.12s var(--ease-out) both;
 }
 
-.login-card {
+// A light that runs around the card's border, and its soft glow behind the card.
+.card-glow {
+  position: relative;
   width: min(430px, 100%);
+  border-radius: var(--radius-lg);
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    background: conic-gradient(
+      from var(--spin),
+      transparent 0deg,
+      transparent 200deg,
+      var(--a1) 270deg,
+      var(--a2) 320deg,
+      transparent 360deg
+    );
+    animation: spin-angle 6s linear infinite;
+    pointer-events: none;
+  }
+  &::before {
+    z-index: 2;
+    padding: 1.5px;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  &::after {
+    z-index: -1;
+    filter: blur(22px);
+    opacity: 0.55;
+  }
+}
+
+.login-card {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -184,6 +300,9 @@
   .orbit,
   .features {
     display: none;
+  }
+  .proof {
+    justify-content: center;
   }
   .hero {
     align-items: center;

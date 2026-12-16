@@ -134,8 +134,8 @@ export class SchemaApi {
   apply(req: ApplyRequest): Observable<ApplyResult> {
     return this.http.post<ApplyResult>(`${this.base}/apply`, req);
   }
-  history(page = 0, size = 20): Observable<Page<SyncRun>> {
-    return this.http.get<Page<SyncRun>>(`${this.base}/history`, { params: toParams({ page, size }) });
+  history(page = 0, size = 20, o: Opts = {}): Observable<Page<SyncRun>> {
+    return this.http.get<Page<SyncRun>>(`${this.base}/history`, { params: toParams({ page, size }), ...o });
   }
   historyDetail(id: number): Observable<SyncRun> {
     return this.http.get<SyncRun>(`${this.base}/history/${id}`);

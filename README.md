@@ -10,8 +10,9 @@
   stop/restart, row-count validation and **optional data transforms** (rename/drop/retype columns,
   trim, case, replace, mask, hash, value maps, date formats, computed columns, row filters).
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
-* **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, plus a
-  demo mode that runs entirely in the browser.
+* **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
+  overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
+  a demo mode that runs entirely in the browser.
 
 > Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
 > [docs/PHASES.md](docs/PHASES.md). What comes next is in the [hardening backlog](docs/BACKLOG.md).

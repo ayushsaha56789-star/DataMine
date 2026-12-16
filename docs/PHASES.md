@@ -307,3 +307,40 @@ Standalone components, signals, zoneless change detection, strict TypeScript and
 * Suggested releases: 1.0.1 (owed checks and CI), 1.1 (ready for a shared environment), 1.2 (scale), 2.0
   (features).
 * The PDF tool now lets a long table continue on the next page instead of leaving the page empty.
+
+## After version 1 — UI refresh (16 December 2026)
+The first impression, reworked on request:
+* **Overview** (the dashboard):
+  * **Hero**: a greeting whose verb rolls through move / sync / reshape / validate / migrate, soft moving aurora
+    colours, and a scene of the four engines around the DataMine gem with data packets flowing along the links.
+    When a migration runs, its source and target light up and the flow speeds up.
+  * **Pills**: system status, a streak of days with migrations, and a Ctrl K hint.
+  * **KPI tiles**: a connection health bar, a live counter, a 14-day sparkline with the week-over-week trend, and
+    a success-rate bar.
+  * **Live now**: the running migration with an animated pipe between the engines, percentage, rows, speed (from
+    the server), time left, and each table's progress. Without one, a calm state with the last finished run.
+  * **Get started**: a five-step checklist for new installs (connection, test, schema sync, migration, clean
+    finish) with the next step highlighted; it hides itself when done or when dismissed.
+  * The chart shows the 14-day total and its trend; engines get usage bars and a breakdown by environment;
+    activity becomes a timeline.
+* **Sign-in page**: beams carrying data from each orbiting engine into the gem, a drifting gradient headline,
+  counters (4 engines, 16 directions, 23 transforms), a light running around the sign-in card, and a slight 3D
+  tilt towards the mouse.
+* **Everywhere**: cards and KPI tiles glow around the mouse pointer (border and inner light), the sticky top bar
+  turns to frosted glass once the page scrolls, and a branded loading splash shows until the app starts, already
+  in the saved theme.
+* **Fixed on the way**:
+  * The rows chart's smoothing dipped below zero between days: it now uses monotone curves.
+  * The chart's last two date labels could overlap.
+  * `scripts/serve-ui.mjs` crashed when a request arrived while the UI was being rebuilt; it now answers 503
+    ("reload in a moment") and keeps running.
+  * `tests/lib/common.mjs` was committed unformatted.
+* **Motion is optional**: with the system's reduced-motion setting, the word stays still, the packets and the tilt
+  are off, and every CSS animation is cut short.
+* **Verified**:
+  * Production build: initial bundle 431 kB (111 kB over the network), 3 kB more than before; no budget warnings;
+    Prettier clean.
+  * Screenshot review of the overview and sign-in in dark, light, phone size and reduced motion; the full 30-screen
+    tour in dark and light with 0 browser problems.
+  * The first-run overview on a fresh real backend.
+  * `tests/ui-e2e.mjs` 40/40 against the real services and the sample PostgreSQL.

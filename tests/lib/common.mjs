@@ -172,4 +172,3 @@ export function checker() {
   };
   return { check, failures: () => failures };
 }
-

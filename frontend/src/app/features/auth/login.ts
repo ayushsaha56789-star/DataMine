@@ -5,13 +5,15 @@ import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth.service';
 import { problemMessage } from '../../core/format';
 import { LANDING } from '../../core/http';
+import { DB_META } from '../../core/db-meta';
 import { DatabaseType } from '../../core/models';
-import { ThemeToggle, DbBadge, Icon, Logo } from '../../shared/ui';
-import { AutofocusDirective } from '../../shared/directives';
+import { AutofocusDirective, CountUpDirective } from '../../shared/directives';
+import { TiltDirective } from '../../shared/fx';
+import { DbBadge, Icon, Logo, ThemeToggle } from '../../shared/ui';
 
 @Component({
   selector: 'dm-login',
-  imports: [FormsModule, Icon, Logo, DbBadge, ThemeToggle, AutofocusDirective],
+  imports: [FormsModule, Icon, Logo, DbBadge, ThemeToggle, AutofocusDirective, CountUpDirective, TiltDirective],
   templateUrl: './login.html',
   styleUrl: './login.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,6 +25,13 @@ export class LoginPage {
 
   protected readonly mock = environment.mock;
   protected readonly engines: DatabaseType[] = ['ORACLE', 'SQLSERVER', 'POSTGRESQL', 'DB2'];
+  protected readonly engineColor = (type: DatabaseType) => DB_META[type].from;
+  /** Numbers under the headline: engines, ordered engine pairs (same engine included), transforms. */
+  protected readonly proof = [
+    { value: 4, label: 'engines' },
+    { value: 16, label: 'directions' },
+    { value: 23, label: 'transforms' },
+  ];
   protected readonly features = [
     { icon: 'account_tree', title: 'Schema sync', text: 'Compare, map types, generate & apply DDL' },
     { icon: 'rocket_launch', title: 'Parallel migration', text: 'Spring Batch chunks, stop & resume' },

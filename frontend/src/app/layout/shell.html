@@ -49,7 +49,7 @@
   <div class="scrim" (click)="mobileOpen.set(false)"></div>
 
   <div class="main">
-    <header class="topbar">
+    <header class="topbar" [class.scrolled]="scrolled()">
       <button class="icon-btn menu-btn" (click)="mobileOpen.set(true)" aria-label="Open navigation">
         <dm-icon name="menu" />
       </button>

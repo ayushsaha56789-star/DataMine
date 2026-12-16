@@ -63,6 +63,15 @@ async function go(path, wait = 1400) {
 await page.evaluateOnNewDocument((t) => {
   localStorage.setItem('dm.theme', t);
 }, theme);
+// No scrollbars: a full-page capture otherwise widens the page by the scrollbar's width at the last moment, and
+// charts that redraw for the new width are caught half-drawn (the real page is fine).
+await page.evaluateOnNewDocument(() => {
+  document.addEventListener('DOMContentLoaded', () => {
+    const style = document.createElement('style');
+    style.textContent = 'html { scrollbar-width: none } ::-webkit-scrollbar { display: none }';
+    document.head.appendChild(style);
+  });
+});
 
 await go('/login', 1500);
 await shot('01-login', false);
