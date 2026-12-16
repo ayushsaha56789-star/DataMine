@@ -9,6 +9,7 @@ import { ConfirmService, ToastService } from '../../core/ui.services';
 import { AgoPipe, CanDirective } from '../../shared/directives';
 import { Drawer } from '../../shared/overlays';
 import { DbBadge, EmptyState, Icon } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 interface RuleDraft {
   sourceDb: DatabaseType | '';
@@ -21,7 +22,7 @@ interface RuleDraft {
 /** The type matrix between two engines, and the custom rules that override it. */
 @Component({
   selector: 'dm-type-mappings',
-  imports: [FormsModule, Icon, DbBadge, EmptyState, Drawer, CanDirective, AgoPipe],
+  imports: [PageArt, FormsModule, Icon, DbBadge, EmptyState, Drawer, CanDirective, AgoPipe],
   templateUrl: './type-mappings.html',
   styleUrl: './type-mappings.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

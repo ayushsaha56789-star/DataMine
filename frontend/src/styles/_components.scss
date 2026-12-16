@@ -5,31 +5,64 @@
   display: flex;
   flex-direction: column;
   gap: 22px;
-  animation: page-in 0.5s var(--ease-out) both;
+  animation: fade-in 0.35s var(--ease-out) both;
 }
 
+// The page's sections arrive one after another (a list that animates its own items is left alone).
+.page > :is(header, section, .card, .grid):not(.stagger) {
+  animation: fade-up 0.55s var(--ease-out) both;
+}
+@for $i from 2 through 8 {
+  .page > :nth-child(#{$i}) {
+    animation-delay: #{($i - 1) * 55}ms;
+  }
+}
+
+// Page header: a glass banner with the page's art (<dm-page-art>, shared/page-art.ts), title, subtitle, actions.
 .page-head {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px 24px;
+  gap: 16px 20px;
   flex-wrap: wrap;
+  padding: 22px 24px;
+  border-radius: var(--radius-xl);
+  border: 1px solid rgba(var(--a-rgb), 0.26);
+  background:
+    linear-gradient(120deg, rgba(var(--a-rgb), 0.13), rgba(var(--a2-rgb), 0.06) 50%, transparent 80%), var(--surface);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: var(--shadow);
 
   .titles {
     display: flex;
+    flex: 1 1 320px;
     flex-direction: column;
     gap: 6px;
     min-width: 0;
   }
+  h1 {
+    font-size: clamp(1.6rem, 1.2rem + 1.2vw, 2.2rem);
+    letter-spacing: -0.035em;
+  }
   .subtitle {
     color: var(--text-2);
-    max-width: 640px;
+    max-width: 680px;
   }
   .actions {
     display: flex;
     gap: 10px;
     flex-wrap: wrap;
     align-items: center;
+  }
+}
+
+@media (max-width: 600px) {
+  .page-head {
+    padding: 18px;
   }
 }
 
@@ -214,6 +247,17 @@
   &.down {
     color: var(--danger);
     background: var(--danger-bg);
+  }
+}
+
+@keyframes empty-ripple {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(1.55);
+    opacity: 0;
   }
 }
 
@@ -596,6 +640,19 @@ button.chip,
   }
 }
 
+// Rows arrive one after another (the first dozen; the rest together).
+.table tbody tr {
+  animation: fade-up 0.4s var(--ease-out) both;
+}
+@for $i from 1 through 12 {
+  .table tbody tr:nth-child(#{$i}) {
+    animation-delay: #{$i * 28}ms;
+  }
+}
+.table tbody tr:nth-child(n + 13) {
+  animation-delay: 360ms;
+}
+
 .null-cell {
   color: var(--text-3);
   font-style: italic;
@@ -903,11 +960,30 @@ button.chip,
     border-radius: 28px;
     background: var(--grad-soft);
     border: 1px solid rgba(var(--a-rgb), 0.25);
-    margin-bottom: 6px;
+    box-shadow: 0 18px 40px -22px rgba(var(--a-rgb), 0.8);
+    margin-bottom: 10px;
     animation: floaty 5s ease-in-out infinite;
+
+    // two rings rippling out of the tile
+    &::before,
+    &::after {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      border: 1.5px solid rgba(var(--a-rgb), 0.4);
+      animation: empty-ripple 3.2s var(--ease-out) infinite;
+      pointer-events: none;
+    }
+    &::after {
+      animation-delay: -1.6s;
+    }
     dm-icon {
       font-size: 40px;
-      color: var(--accent-ink);
+      background: var(--grad);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
     }
   }
   h3 {

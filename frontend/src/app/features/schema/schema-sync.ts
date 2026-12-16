@@ -24,6 +24,7 @@ import { ConnSchemaPicker, TablePicker } from '../../shared/pickers';
 import { SqlViewer } from '../../shared/sql-viewer';
 import { DbBadge, EmptyState, Icon, Stepper } from '../../shared/ui';
 import { ACTION_META, RUN_STATUS_META, TARGET_STATUS_LABEL } from './plan-meta';
+import { PageArt } from '../../shared/page-art';
 
 type Filter = 'ALL' | PlanAction | 'WARN';
 
@@ -41,6 +42,7 @@ const DEFAULT_OPTIONS: SyncOptions = {
 @Component({
   selector: 'dm-schema-sync',
   imports: [
+    PageArt,
     FormsModule,
     RouterLink,
     Icon,

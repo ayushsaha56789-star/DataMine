@@ -19,6 +19,7 @@ import { NumPipe } from '../../shared/directives';
 import { ConnSchemaPicker, TablePicker } from '../../shared/pickers';
 import { DbBadge, Icon, Stepper } from '../../shared/ui';
 import { TransformEditor } from './transform-editor';
+import { PageArt } from '../../shared/page-art';
 
 const DEFAULT_OPTIONS: MigrationOptions = {
   chunkSize: 1000,
@@ -37,7 +38,18 @@ const DEFAULT_OPTIONS: MigrationOptions = {
 /** Wizard: source → target → tables → optional transforms → options → review & create. */
 @Component({
   selector: 'dm-migration-wizard',
-  imports: [FormsModule, RouterLink, Icon, DbBadge, Stepper, ConnSchemaPicker, TablePicker, TransformEditor, NumPipe],
+  imports: [
+    PageArt,
+    FormsModule,
+    RouterLink,
+    Icon,
+    DbBadge,
+    Stepper,
+    ConnSchemaPicker,
+    TablePicker,
+    TransformEditor,
+    NumPipe,
+  ],
   templateUrl: './migration-wizard.html',
   styleUrl: './migration-wizard.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

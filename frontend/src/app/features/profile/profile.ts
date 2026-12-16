@@ -8,6 +8,7 @@ import { ToastService } from '../../core/ui.services';
 import { AgoPipe } from '../../shared/directives';
 import { Avatar, Icon } from '../../shared/ui';
 import { passwordProblem, Strength } from '../admin/password';
+import { PageArt } from '../../shared/page-art';
 
 const PERMISSION_TEXT: Record<string, string> = {
   DASHBOARD_VIEW: 'See the dashboard',
@@ -27,7 +28,7 @@ const PERMISSION_TEXT: Record<string, string> = {
 /** Your account: name and email, appearance, password, and what your roles allow. */
 @Component({
   selector: 'dm-profile',
-  imports: [FormsModule, Icon, Avatar, Strength, AgoPipe],
+  imports: [PageArt, FormsModule, Icon, Avatar, Strength, AgoPipe],
   templateUrl: './profile.html',
   styleUrl: './profile.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

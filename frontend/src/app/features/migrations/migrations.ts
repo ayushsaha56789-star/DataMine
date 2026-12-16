@@ -9,6 +9,7 @@ import { ProgressBar } from '../../shared/charts';
 import { AgoPipe, CanDirective, DurationPipe, NumPipe } from '../../shared/directives';
 import { Stat } from '../../shared/stat';
 import { DbBadge, EmptyState, Icon, Pager, StatusChip } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 const FILTERS: (MigrationStatus | null)[] = [
   null,
@@ -25,6 +26,7 @@ const FILTERS: (MigrationStatus | null)[] = [
 @Component({
   selector: 'dm-migrations',
   imports: [
+    PageArt,
     RouterLink,
     Icon,
     DbBadge,

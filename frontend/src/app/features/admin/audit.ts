@@ -5,6 +5,7 @@ import { downloadText, problemMessage } from '../../core/format';
 import { AuditEventDto, Outcome, Page } from '../../core/models';
 import { AgoPipe, DateTimePipe } from '../../shared/directives';
 import { Avatar, EmptyState, Icon, Pager } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 /** Every action the services record (see the backend's AuditLogger calls). */
 const ACTIONS = [
@@ -34,7 +35,7 @@ const ACTIONS = [
 
 @Component({
   selector: 'dm-audit',
-  imports: [FormsModule, Icon, Avatar, EmptyState, Pager, AgoPipe, DateTimePipe],
+  imports: [PageArt, FormsModule, Icon, Avatar, EmptyState, Pager, AgoPipe, DateTimePipe],
   templateUrl: './audit.html',
   styleUrls: ['./admin.scss', './audit.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

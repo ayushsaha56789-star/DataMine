@@ -5,6 +5,7 @@ import { problemMessage } from '../../core/format';
 import { HealthStatus, ServiceHealth, SystemHealth } from '../../core/models';
 import { DateTimePipe } from '../../shared/directives';
 import { Icon } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 interface ServiceInfo {
   label: string;
@@ -57,7 +58,7 @@ const REFRESH_SECONDS = 15;
 /** Microservice health as the gateway sees it, refreshed every few seconds. */
 @Component({
   selector: 'dm-system',
-  imports: [Icon, DateTimePipe],
+  imports: [PageArt, Icon, DateTimePipe],
   templateUrl: './system.html',
   styleUrl: './system.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

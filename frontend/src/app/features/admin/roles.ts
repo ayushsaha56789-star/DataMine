@@ -8,6 +8,7 @@ import { PermissionDto, RoleDto } from '../../core/models';
 import { ConfirmService, ToastService } from '../../core/ui.services';
 import { Drawer } from '../../shared/overlays';
 import { Icon } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 interface RoleDraft {
   name: string;
@@ -32,7 +33,7 @@ const SWATCHES = [
 /** Role cards, an editable permission matrix and a role editor. */
 @Component({
   selector: 'dm-roles',
-  imports: [FormsModule, Icon, Drawer],
+  imports: [PageArt, FormsModule, Icon, Drawer],
   templateUrl: './roles.html',
   styleUrls: ['./admin.scss', './roles.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,

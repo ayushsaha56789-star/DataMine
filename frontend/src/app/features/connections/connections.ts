@@ -18,10 +18,11 @@ import { AgoPipe, CanDirective } from '../../shared/directives';
 import { Stat } from '../../shared/stat';
 import { DbBadge, EmptyState, Icon } from '../../shared/ui';
 import { ConnectionForm } from './connection-form';
+import { PageArt } from '../../shared/page-art';
 
 @Component({
   selector: 'dm-connections',
-  imports: [Icon, DbBadge, EmptyState, Stat, CanDirective, AgoPipe, ConnectionForm],
+  imports: [PageArt, Icon, DbBadge, EmptyState, Stat, CanDirective, AgoPipe, ConnectionForm],
   templateUrl: './connections.html',
   styleUrl: './connections.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -10,6 +10,7 @@ import { AgoPipe } from '../../shared/directives';
 import { Drawer } from '../../shared/overlays';
 import { Avatar, EmptyState, Icon, Pager } from '../../shared/ui';
 import { generatePassword, passwordProblem, Strength } from './password';
+import { PageArt } from '../../shared/page-art';
 
 interface UserDraft {
   username: string;
@@ -22,7 +23,7 @@ interface UserDraft {
 
 @Component({
   selector: 'dm-users',
-  imports: [FormsModule, Icon, Avatar, EmptyState, Pager, Drawer, Strength, AgoPipe],
+  imports: [PageArt, FormsModule, Icon, Avatar, EmptyState, Pager, Drawer, Strength, AgoPipe],
   templateUrl: './users.html',
   styleUrl: './admin.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -344,3 +344,18 @@ The first impression, reworked on request:
     tour in dark and light with 0 browser problems.
   * The first-run overview on a fresh real backend.
   * `tests/ui-e2e.mjs` 40/40 against the real services and the sample PostgreSQL.
+
+### Every page in the same style (16 December 2026)
+* **Page headers**: all 13 pages (connections, explorer, schema sync, sync history, type mappings, migrations, new
+  migration, migration detail, users, roles, audit, system health, profile) open with the Overview's look. Each
+  header is a glass banner with drifting aurora colours, the page's icon in a floating gradient tile with a
+  turning halo, and a large faded watermark of that icon. One shared style plus one line per page
+  (`<dm-page-art>`).
+* **Motion**: the sections of every page arrive one after another, and so do the first rows of every table.
+* **Empty states**: the icon is in the accent gradient, with rings rippling out of its tile.
+* **404 page**: the gem with two orbiting rings, a "404" that glitches now and then, "This page took a wrong
+  JOIN." with the matching `SELECT … → 0 rows`, and buttons back home or to the command palette.
+* **Verified**:
+  * Production build 433 kB (111 kB over the network), no warnings, Prettier clean.
+  * The 30-screen tour in dark and light: 0 browser problems.
+  * `tests/ui-e2e.mjs` 40/40 against the real services.

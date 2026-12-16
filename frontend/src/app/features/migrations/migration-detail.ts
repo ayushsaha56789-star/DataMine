@@ -29,6 +29,7 @@ import { ConfettiService, ConfirmService, ToastService } from '../../core/ui.ser
 import { ProgressBar, ProgressRing } from '../../shared/charts';
 import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
 import { DbBadge, EmptyState, Icon, StatusChip, TaskStatusChip } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 const MAX_LOG_LINES = 3000;
 
@@ -36,6 +37,7 @@ const MAX_LOG_LINES = 3000;
 @Component({
   selector: 'dm-migration-detail',
   imports: [
+    PageArt,
     RouterLink,
     Icon,
     DbBadge,

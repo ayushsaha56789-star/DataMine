@@ -8,14 +8,28 @@ import { Drawer } from '../../shared/overlays';
 import { SqlViewer } from '../../shared/sql-viewer';
 import { DbBadge, EmptyState, Icon, Pager } from '../../shared/ui';
 import { RUN_STATUS_META } from './plan-meta';
+import { PageArt } from '../../shared/page-art';
 
 /** Every schema apply, newest first, with the statements that ran. */
 @Component({
   selector: 'dm-sync-history',
-  imports: [RouterLink, Icon, DbBadge, EmptyState, Pager, Drawer, SqlViewer, AgoPipe, DateTimePipe, DurationPipe],
+  imports: [
+    PageArt,
+    RouterLink,
+    Icon,
+    DbBadge,
+    EmptyState,
+    Pager,
+    Drawer,
+    SqlViewer,
+    AgoPipe,
+    DateTimePipe,
+    DurationPipe,
+  ],
   template: `
     <div class="page">
       <header class="page-head">
+        <dm-page-art icon="history" />
         <div class="titles">
           <span class="eyebrow"><dm-icon name="history" /> Schema sync</span>
           <h1>Sync history</h1>

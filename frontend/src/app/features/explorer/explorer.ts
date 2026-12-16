@@ -7,13 +7,14 @@ import { cellText, problemMessage } from '../../core/format';
 import { CellValue, ConnectionDto, PreviewData, TableDetail, TableSummary } from '../../core/models';
 import { CanDirective, NumPipe } from '../../shared/directives';
 import { DbBadge, EmptyState, Icon } from '../../shared/ui';
+import { PageArt } from '../../shared/page-art';
 
 type Tab = 'columns' | 'keys' | 'data';
 
 /** Browse a connection: schemas → tables → columns, keys, indexes and sample rows. */
 @Component({
   selector: 'dm-explorer',
-  imports: [RouterLink, Icon, DbBadge, EmptyState, CanDirective, NumPipe],
+  imports: [PageArt, RouterLink, Icon, DbBadge, EmptyState, CanDirective, NumPipe],
   templateUrl: './explorer.html',
   styleUrl: './explorer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

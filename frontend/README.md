@@ -58,7 +58,8 @@ src/
 └── app/
     ├── core/          models (mirror docs/API.md), API services, auth + guards + error interceptor, theme, formatting
     ├── shared/        UI building blocks: icons, badges, charts, pickers, drawer, dialogs, toasts, SQL viewer, palette;
-    │                  fx.ts (rotating headline word, data-flow scene, 3D tilt) and spotlight.ts (cards glow under the mouse)
+    │                  fx.ts (rotating headline word, data-flow scene, 3D tilt), spotlight.ts (cards glow under the mouse),
+    │                  page-art.ts (the animated art of every page header)
     ├── layout/        the signed-in shell (sidebar, top bar)
     ├── features/      one folder per area: auth, dashboard, connections, explorer, schema, migrations, admin, profile
     └── mock/          the demo backend: sample catalogue, transforms in TypeScript, state, request router
@@ -85,6 +86,9 @@ Motion and effects:
   `prefersReducedMotion()` from `shared/spotlight.ts`.
 * The card glow follows the mouse through one passive listener for the whole app (`installSpotlight`), and only
   on devices that can hover. Nothing runs on touch screens.
+* Every page header (`header.page-head`, styled in `styles/_components.scss`) is a glass banner; its first child
+  `<dm-page-art icon="…" />` adds drifting aurora colours, a floating gradient tile with the page's icon and a large
+  faded watermark. The sections of a page, and the first rows of every table, arrive one after another.
 * `index.html` shows a small branded splash until the app has started, and applies the saved theme before the
   first paint (no dark flash for light-theme users).
 * Overview polling: every 3 s while a migration is live (stats and the live migration's tables), the clock for
