@@ -89,7 +89,7 @@ uses an in-browser fake backend that is swapped in at build time and never ships
 | EditorConfig | — | Shared editor settings for all file types |
 | Git + GitHub | — | Version control, one commit per phase |
 | GitHub Actions | `checkout` 7, `setup-java` 6, `setup-node` 7, `upload-artifact` 7 | Checks on every push (`.github/workflows/`): backend, UI, the scripts on Linux, Windows (PowerShell 5.1 and 7) and macOS, the platform in Docker, and nightly all four engines in 16 directions |
-| GitHub-hosted runners | `ubuntu-latest`, `windows-latest`, `macos-26-intel`, `macos-latest` (Apple silicon, optional) | Where those checks run |
+| GitHub-hosted runners | `ubuntu-latest`, `windows-latest`, `macos-26-intel`, `macos-latest` (Apple silicon, on demand) | Where those checks run |
 
 ## Architecture at a glance
 

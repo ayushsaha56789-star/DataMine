@@ -241,7 +241,7 @@ The P0 checks and CI (backlog 0.1 to 0.3 and 1.1), as GitHub Actions workflows:
 * **CI**, on every push and pull request: backend tests (live PostgreSQL included) and formatting, the UI builds
   and formatting, the Linux scripts with the API and browser tests, the whole platform in Docker with a restart,
   and the PowerShell scripts on Windows in PowerShell 5.1 and 7.
-* **macOS**: the shell scripts on an Intel Mac (Apple silicon too, when GitHub has a machine free).
+* **macOS**: the shell scripts on an Intel Mac; Apple silicon on demand (GitHub rarely has one free).
 * **Engines**: Oracle, SQL Server, PostgreSQL and Db2 samples, schema sync and copy in all 16 directions: 16/16
   pass. Nightly and on changes to the engine.
 

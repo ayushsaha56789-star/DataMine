@@ -386,8 +386,9 @@ Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it prov
     (`smoke.mjs --expect-data`); on Windows, in PowerShell 5.1 and 7, `start.ps1`, `status.ps1`, the smoke test
     and `stop.ps1`.
   * `macos.yml`: the shell scripts on an Intel Mac (`macos-26-intel`), with Postgres.app for the sample
-    PostgreSQL. Apple silicon (`macos-latest`) runs with `continue-on-error`, because GitHub's queue for it often
-    never starts the job.
+    PostgreSQL. Apple silicon (`macos-latest`) only on demand ("Run workflow" → "Also on Apple silicon"): GitHub's
+    queue for it often never starts the job, and a job that never starts marks the run as failed even with
+    `continue-on-error`.
   * `engines.yml`: the four sample databases in Docker, then `tests/cross-engine.mjs --require` over all 16
     directions. Nightly, on demand, and on changes to the engine, the samples or the test.
   * `.github/scripts/noted.sh` runs a step and, if it fails, turns the end of its output into annotations, which
@@ -416,17 +417,20 @@ Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it prov
     17, Intel and Apple silicon) instead, which `sample-pg.sh` and now `check.sh` find. `docs/SETUP.md` has the
     Intel Mac steps.
 * **Version** 1.0.1 in the Maven build, `frontend/package.json` and `tests/package.json`.
-* **Verified** on GitHub:
-  * CI at `6bec6e9`: every job passes, Linux, Docker with the restart, and Windows in both PowerShells. At
-    `9380700` the Docker restart check failed once on the registry delay, fixed above.
-  * Engines at `6bec6e9`: 16 of 16 directions pass.
+* **Verified** on GitHub at `b96142a` (the release code; the tagged commit after it adds this documentation and
+  the on-demand switch for Apple silicon, and is tagged only once its own CI and macOS runs pass):
+  * CI: every job passes: backend, UI, Linux, Docker with the restart, Windows in PowerShell 5.1 and 7. (At
+    `9380700` the Docker restart check had failed on the registry delay.)
+  * macOS on the Intel Mac: Postgres.app, `check.sh`, the sample PostgreSQL, `start.sh` (full build), the smoke
+    test, the API test and `stop.sh` all pass.
+  * Engines: 16 of 16 directions pass (the same at `6bec6e9`).
 
     | From \ to | PostgreSQL | Oracle | SQL Server | Db2 |
     |---|---|---|---|---|
     | **PostgreSQL** | 6 s | 15 s | 6 s | 20 s |
-    | **Oracle** | 7 s | 5 s | 10 s | 20 s |
-    | **SQL Server** | 4 s | 5 s | 4 s | 16 s |
-    | **Db2** | 13 s | 13 s | 14 s | 26 s |
+    | **Oracle** | 7 s | 5 s | 12 s | 20 s |
+    | **SQL Server** | 4 s | 5 s | 6 s | 20 s |
+    | **Db2** | 13 s | 14 s | 14 s | 26 s |
 
 * **Left for later**: live tests per engine inside the Maven build (the Engines workflow covers the four engines
   through the API), and "require status checks to pass" for `main`, which is a repository setting.

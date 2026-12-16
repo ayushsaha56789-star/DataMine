@@ -100,8 +100,8 @@ Better: make it part of CI (1.1) on `windows-latest` and `macos-latest`.
 **Done when.** The scripts work there, and CI repeats it on every change.
 
 **Status: done in 1.0.1.** CI runs start, status, the smoke test and stop on Windows in Windows PowerShell 5.1 and
-PowerShell 7, and the shell scripts on an Intel Mac (`macos.yml`; Apple silicon runs too when GitHub has a machine
-free, without failing the check). Windows needed four fixes (the `mvnw.cmd` path, npm warnings, health checks,
+PowerShell 7, and the shell scripts on an Intel Mac (`macos.yml`; Apple silicon on demand, because GitHub often
+has no such machine free). Windows needed four fixes (the `mvnw.cmd` path, npm warnings, health checks,
 the progress bar).
 
 ## 1. Before real use

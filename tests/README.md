@@ -60,7 +60,7 @@ The same scripts run on GitHub for every push (see `.github/workflows`):
 |---|---|---|
 | CI | every push and pull request | Backend tests with live PostgreSQL; UI builds; on Linux the scripts, `smoke.mjs`, `cross-engine.mjs` and `ui-e2e.mjs`; the same tests against the Docker platform, plus a restart that keeps the data; the PowerShell scripts on Windows (5.1 and 7) with `smoke.mjs` |
 | Engines | nightly, on demand, when the engine changes | The four sample databases in Docker and `cross-engine.mjs --require`: all 16 directions |
-| macOS | nightly, on demand, when the scripts change | The shell scripts on an Intel Mac (and Apple silicon when a machine is free) with the sample PostgreSQL from Postgres.app, `smoke.mjs` and `cross-engine.mjs` |
+| macOS | nightly, on demand, when the scripts change | The shell scripts on an Intel Mac (Apple silicon on demand: Run workflow → "Also on Apple silicon") with the sample PostgreSQL from Postgres.app, `smoke.mjs` and `cross-engine.mjs` |
 
 When a step fails, its last output lines become an annotation on the run (`.github/scripts/noted.sh`); the tests
 also annotate their own failures, and `cross-engine.mjs` writes its grid to the run's summary.

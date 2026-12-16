@@ -1,10 +1,16 @@
 # The shell scripts on macOS: Postgres.app for the sample database, check.sh, sample-pg.sh, start.sh, the
-# smoke and API tests, stop. Separate from CI because GitHub's macOS runners are sometimes short of capacity: a
-# job that waits for one should not hold up every build. Nightly, on demand, and when the scripts change.
+# smoke and API tests, stop. On an Intel Mac; Apple silicon on demand. Separate from CI because GitHub's macOS
+# runners are sometimes short of capacity: a job that waits for one should not hold up every build. Nightly, on
+# demand, and when the scripts change.
 name: macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      apple_silicon:
+        description: Also on Apple silicon (may wait long for a machine)
+        type: boolean
+        default: false
   schedule:
     - cron: '0 3 * * *'
   push:
@@ -33,12 +39,13 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { arch: Intel, runner: macos-26-intel, optional: false }
-          # GitHub's free Apple silicon runners are often short of capacity: optional, so a wait never fails the run
-          - { arch: Apple silicon, runner: macos-latest, optional: true }
-    continue-on-error: ${{ matrix.optional }}
+      # Apple silicon only when asked for (Actions → macOS → Run workflow → "Also on Apple silicon"): GitHub's free
+      # Apple silicon runners are so short of capacity that the job is often never started, and a job that never
+      # starts marks the run as failed, even when it is allowed to fail.
+      matrix: >-
+        ${{ fromJSON(inputs.apple_silicon
+        && '{"include":[{"arch":"Intel","runner":"macos-26-intel"},{"arch":"Apple silicon","runner":"macos-latest"}]}'
+        || '{"include":[{"arch":"Intel","runner":"macos-26-intel"}]}') }}
     env:
       NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
     steps:

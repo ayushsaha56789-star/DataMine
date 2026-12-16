@@ -18,7 +18,8 @@ for every system.
   * the whole platform in Docker, the same tests, and a restart that must keep the data;
   * the PowerShell scripts on Windows, in Windows PowerShell 5.1 and in PowerShell 7.
 * **[macOS workflow](.github/workflows/macos.yml)**: the shell scripts on macOS with the sample PostgreSQL, on an
-  Intel Mac. Apple silicon runs too, but does not fail the check, because GitHub often has no such machine free.
+  Intel Mac. Apple silicon on demand (Actions → macOS → Run workflow), because GitHub often has no such machine
+  free and a job that never starts would mark every push as failed.
 * **[Engines workflow](.github/workflows/engines.yml)**: the Oracle, SQL Server, PostgreSQL and Db2 samples in
   Docker, and schema sync, full copy, row counts, Unicode text and foreign keys checked in all 16 directions. Runs
   nightly, on demand, and when the engine changes. First full run: 16 of 16 directions pass.
