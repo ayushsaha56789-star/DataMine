@@ -13,6 +13,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 6 | Frontend (Angular 22): design system, all screens, dark/light, mock mode | ✅ Done |
 | 7 | Integration: run scripts, Docker, sample databases, end-to-end tests, setup guide | ✅ Done |
 | 8 | Hardening backlog (documented, not built yet) | ✅ Done |
+| 1.0.1 | Release: checks on GitHub, all four engines in all 16 directions, Windows, macOS and Docker proven | ✅ Done |
 
 ---
 
@@ -373,3 +374,59 @@ The first impression, reworked on request:
   * The PowerShell scripts now turn off Windows PowerShell 5.1's progress bar, which makes every web request
     (the health checks) very slow.
   * The bash scripts fall back to a plain `sort` where `sort -V` is missing (older macOS).
+
+## Release 1.0.1 — proven on every system (16 December 2026)
+Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it proven. The list of changes is in
+[CHANGELOG.md](../CHANGELOG.md); the tag is `v1.0.1`.
+* **Workflows** (GitHub Actions, in `.github/workflows/`):
+  * `ci.yml`, on every push and pull request: backend tests with the live PostgreSQL tests and Spotless; the UI's
+    Prettier check, production and demo builds; the Linux scripts with the sample PostgreSQL, then
+    `tests/smoke.mjs`, `tests/cross-engine.mjs --engines postgresql` (sync and copy through the API) and
+    `tests/ui-e2e.mjs`; the Docker platform with the same tests and a restart that must keep the data
+    (`smoke.mjs --expect-data`); on Windows, in PowerShell 5.1 and 7, `start.ps1`, `status.ps1`, the smoke test
+    and `stop.ps1`.
+  * `macos.yml`: the shell scripts on an Intel Mac (`macos-26-intel`), with Postgres.app for the sample
+    PostgreSQL. Apple silicon (`macos-latest`) runs with `continue-on-error`, because GitHub's queue for it often
+    never starts the job.
+  * `engines.yml`: the four sample databases in Docker, then `tests/cross-engine.mjs --require` over all 16
+    directions. Nightly, on demand, and on changes to the engine, the samples or the test.
+  * `.github/scripts/noted.sh` runs a step and, if it fails, turns the end of its output into annotations, which
+    GitHub shows on the run's page without sign-in.
+* **Cross-engine test flow**: for each direction, sync the tables, copy the data, then add the foreign keys (the
+  target may still hold rows from another direction until the copy replaces them). One "Cross-engine results"
+  annotation lists every direction.
+* **Found and fixed by the new checks** (each is in the changelog):
+  * Oracle metadata: `ORA-17027` because the `LONG` column default was read after later columns
+    (`MetadataReader.readColumns` now reads in order; the Oracle driver also gets
+    `useFetchSizeWithLongColumn`).
+  * Oracle to PostgreSQL and SQL Server: a foreign key column `NUMBER(19)` referencing an identity `NUMBER` became
+    `NUMERIC(19)` against a `BIGINT` key. `TableModelBuilder.linkKeys` gives such columns the key's type; used by
+    the schema plan and by the migration's prepare step. New test
+    `SyncPlannerTest.keysReferencingADecimalIdentityGetItsBigintType`.
+  * Windows: `mvnw.cmd` by full path, npm's warnings no longer stop PowerShell 5.1 (`Invoke-Native`), and the
+    health checks ask for JSON, convert the bytes and use `127.0.0.1`.
+  * Docker: the nginx cache rule's regular expression is quoted, so the UI container starts.
+  * After the Docker restart, the gateway reported two services DOWN for a while: Eureka's read-only response
+    cache (refreshed every 30 s) hid their new registrations. The discovery server now sets
+    `use-read-only-response-cache: false`; measured with the discovery server and one service, a registration is
+    visible after 0.02 s (4.5 s and up to 30 s before). `tests/smoke.mjs` also gives the services up to 60 s
+    (`SMOKE_WAIT_SECONDS`) to show UP.
+  * macOS on Intel: Homebrew has no Intel bottles any more (PostgreSQL, Node.js and Git compile from source), so
+    `brew install postgresql@17` ran for over ten minutes. The macOS job installs Postgres.app 2.9.7 (PostgreSQL
+    17, Intel and Apple silicon) instead, which `sample-pg.sh` and now `check.sh` find. `docs/SETUP.md` has the
+    Intel Mac steps.
+* **Version** 1.0.1 in the Maven build, `frontend/package.json` and `tests/package.json`.
+* **Verified** on GitHub:
+  * CI at `6bec6e9`: every job passes, Linux, Docker with the restart, and Windows in both PowerShells. At
+    `9380700` the Docker restart check failed once on the registry delay, fixed above.
+  * Engines at `6bec6e9`: 16 of 16 directions pass.
+
+    | From \ to | PostgreSQL | Oracle | SQL Server | Db2 |
+    |---|---|---|---|---|
+    | **PostgreSQL** | 6 s | 15 s | 6 s | 20 s |
+    | **Oracle** | 7 s | 5 s | 10 s | 20 s |
+    | **SQL Server** | 4 s | 5 s | 4 s | 16 s |
+    | **Db2** | 13 s | 13 s | 14 s | 26 s |
+
+* **Left for later**: live tests per engine inside the Maven build (the Engines workflow covers the four engines
+  through the API), and "require status checks to pass" for `main`, which is a repository setting.

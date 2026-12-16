@@ -46,7 +46,7 @@ only; on Windows use `docker compose -f compose.samples.yml up -d postgres`.
 
 ### macOS 13 or later
 
-In Terminal, with [Homebrew](https://brew.sh):
+In Terminal, with [Homebrew](https://brew.sh) (on an Intel Mac, see the note below first):
 
 ```bash
 brew install git
@@ -69,6 +69,19 @@ scripts/sample-pg.sh start                        # optional: a sample PostgreSQ
 
 On Apple silicon (M1 and later), the SQL Server and Db2 sample images are built for Intel only: Docker Desktop
 runs them through emulation (turn on "Use Rosetta" in its settings), slowly. PostgreSQL and Oracle run natively.
+
+**Intel Mac**: Homebrew no longer has ready-built packages for Intel Macs, so `brew install git`, `node@24` and
+`postgresql@17` compile from source, which can take an hour. Install those three another way (the Java and
+Docker casks are fine):
+
+```bash
+xcode-select --install                            # Git, from Apple's command line tools
+# Node.js 24 with nvm: install nvm (github.com/nvm-sh/nvm), open a new Terminal, then:
+nvm install 24
+```
+
+For the sample PostgreSQL, install [Postgres.app](https://postgresapp.com) (drag it into Applications):
+`scripts/sample-pg.sh` finds it. It runs on Apple silicon too.
 
 ### Linux (Debian, Ubuntu)
 
@@ -163,7 +176,7 @@ scripts/start.sh
 ```
 
 **By hand**, without the scripts: `cd backend && ./mvnw -DskipTests package`, then
-`java -jar <module>/target/<module>-1.0.0-SNAPSHOT.jar` for discovery-server first, then auth-service,
+`java -jar <module>/target/<module>-1.0.1.jar` for discovery-server first, then auth-service,
 connection-service, schema-service, migration-service and api-gateway; and `cd frontend && npm start` for the UI
 (development server with live reload, forwards `/api` to the gateway).
 
@@ -261,4 +274,5 @@ More in [tests/README.md](../tests/README.md).
 | Windows: the services stop when you close the PowerShell window that started them | Leave that window open (minimised is fine), or use Docker (way C) |
 | A `.ps1` script fails | The manual steps work on every system: section B, "By hand" (`backend\mvnw.cmd -DskipTests package`, then `java -jar ...` per service, and `npm start` in `frontend`) |
 | macOS: `java` or `node` not found after installing | Open a new Terminal; for Homebrew's `node@24` add it to PATH as shown in "Install the tools" |
+| macOS: `brew install` compiles for a long time | An Intel Mac: Homebrew builds from source there. Use the Intel Mac steps in "Install the tools" (nvm, Postgres.app) |
 | macOS / Linux: "permission denied" when running a script | The execute bit was lost (for example with a ZIP download instead of `git clone`): `chmod +x scripts/*.sh backend/mvnw`, or run it as `bash scripts/start.sh` |

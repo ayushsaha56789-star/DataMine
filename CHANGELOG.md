@@ -1,0 +1,92 @@
+# Changelog
+
+What changed in each version of DataMine. The details of how each part was built and checked are in
+[docs/PHASES.md](docs/PHASES.md); what is still to come is in [docs/BACKLOG.md](docs/BACKLOG.md).
+
+## 1.0.1 (16 December 2026)
+
+Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps
+for every system.
+
+### Checked automatically on GitHub
+
+* **[CI workflow](.github/workflows/ci.yml)**, on every push and pull request:
+  * the backend tests, with the live PostgreSQL tests switched on, and Java formatting;
+  * the UI formatting, production and demo builds;
+  * DataMine started with the scripts on Linux (with the sample PostgreSQL), followed by the smoke test, the API
+    test and the 40-check browser test;
+  * the whole platform in Docker, the same tests, and a restart that must keep the data;
+  * the PowerShell scripts on Windows, in Windows PowerShell 5.1 and in PowerShell 7.
+* **[macOS workflow](.github/workflows/macos.yml)**: the shell scripts on macOS with the sample PostgreSQL, on an
+  Intel Mac. Apple silicon runs too, but does not fail the check, because GitHub often has no such machine free.
+* **[Engines workflow](.github/workflows/engines.yml)**: the Oracle, SQL Server, PostgreSQL and Db2 samples in
+  Docker, and schema sync, full copy, row counts, Unicode text and foreign keys checked in all 16 directions. Runs
+  nightly, on demand, and when the engine changes. First full run: 16 of 16 directions pass.
+* When a check fails, the reason shows on the run's summary page (no need to open the logs).
+* **New test** `tests/smoke.mjs`: the UI answers, sign-in works, all six services are up within a minute (and
+  with `--expect-data`, saved data is still there).
+
+### Fixed (found by the new checks)
+
+* **Oracle as a source**: reading a table's columns failed with `ORA-17027: Stream has already been closed`. The
+  column default is a `LONG`, which Oracle streams and closes once a later column is read; the columns are now
+  read in order.
+* **Oracle to PostgreSQL and Oracle to SQL Server**: foreign keys to an identity key could not be created. The
+  identity `NUMBER` became `BIGINT` but the referencing `NUMBER(19)` became `NUMERIC(19)`, and the engines refuse
+  keys between different types. A column that references a whole-number identity key now takes the key's type,
+  with a note in the plan.
+* **Windows**:
+  * `scripts/build.ps1` called `mvnw.cmd` by its bare name, which PowerShell does not run from the current
+    folder: the first start failed at the build step.
+  * Windows PowerShell 5.1 stopped on npm's warnings, which npm writes to the error stream.
+  * The health checks never saw the services as up: Windows PowerShell returns the health answer as bytes, and
+    `localhost` may go to IPv6 first. The scripts now ask for JSON, read the bytes as text and use `127.0.0.1`.
+  * Windows PowerShell 5.1's progress bar made every web request very slow; it is turned off in the scripts.
+* **Docker**: the UI container did not start. nginx rejected its configuration because a regular expression with
+  `{8}` must be quoted.
+* **After a restart**, the gateway could not reach a service for up to 30 seconds after it was up (the UI showed
+  errors meanwhile): the registry answered from a copy it refreshes every 30 s. It now answers from the live
+  registry; measured, a new service is visible after 0.02 s.
+* **Intel Macs**: Homebrew no longer has ready-built packages for them, so `brew install` of Git, Node.js and
+  PostgreSQL compiles for up to an hour. The setup guide gives other ways for Intel Macs (Apple's command line
+  tools, nvm, Postgres.app), and the scripts find Postgres.app.
+* `scripts/serve-ui.mjs` crashed when a request arrived while the UI was being rebuilt; it now answers 503
+  ("reload in a moment") and keeps running.
+* The bash scripts fall back to a plain `sort` where `sort -V` is missing (older macOS).
+
+### UI and setup
+
+* **Overview**:
+  * a hero with rolling verbs and the four engines exchanging data around the gem;
+  * KPI tiles with a health bar, sparkline, trend and success rate;
+  * a "Live now" card for the running migration;
+  * a first-run checklist and an activity timeline.
+* **Sign-in page**: data beams, counters, a light running around the card, a slight 3D tilt.
+* **Every page**: a glass header with the page's icon, sections and table rows that arrive one after another,
+  rippling empty states, a new 404 page.
+* Cards glow around the mouse pointer, the top bar turns to frosted glass on scroll, and a loading splash shows in
+  the saved theme. With the system's reduced-motion setting, the animations are off.
+* The rows chart no longer dips below zero between days, and its last date labels no longer overlap.
+* [docs/SETUP.md](docs/SETUP.md) (and its PDF): the exact commands to install the tools on Windows (winget),
+  macOS (Homebrew) and Linux (apt, nvm), the same commands side by side, and troubleshooting for each system.
+
+## 1.0.0 (December 2026)
+
+The first complete version: phases 0 to 8 in [docs/PHASES.md](docs/PHASES.md). It was not tagged; it is commit
+`930aad4`.
+
+* Schema sync and data migration between Oracle, SQL Server, PostgreSQL and Db2, in any direction:
+  * type mapping with custom rules;
+  * DDL generation and apply with confirmation;
+  * parallel Spring Batch copies with stop / resume;
+  * row-count validation;
+  * 23 data transforms with a preview on real rows.
+* Encrypted connection profiles, a metadata explorer, users, roles and permissions, an audit trail, service
+  health.
+* Six Spring Boot services behind a gateway with Eureka; H2 or PostgreSQL for DataMine's own data.
+* The Angular 22 UI:
+  * dark and light themes, five accents and a command palette;
+  * an overview dashboard and every screen above;
+  * a demo mode that runs in the browser.
+* Run scripts for Linux, macOS and Windows, Docker Compose for the platform and for sample databases of all four
+  engines, end-to-end tests, and a setup guide.

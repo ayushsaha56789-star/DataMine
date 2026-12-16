@@ -1,4 +1,4 @@
-# The shell scripts on macOS: Homebrew PostgreSQL for the sample database, check.sh, sample-pg.sh, start.sh, the
+# The shell scripts on macOS: Postgres.app for the sample database, check.sh, sample-pg.sh, start.sh, the
 # smoke and API tests, stop. Separate from CI because GitHub's macOS runners are sometimes short of capacity: a
 # job that waits for one should not hold up every build. Nightly, on demand, and when the scripts change.
 name: macOS
@@ -53,8 +53,16 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: PostgreSQL programs for the sample database
-        run: brew install postgresql@17
+      # Not Homebrew: it has no ready-built PostgreSQL for Intel Macs and would compile it for most of an hour.
+      # Postgres.app runs on both kinds of Mac, and scripts/sample-pg.sh finds it (as on a user's Mac).
+      - name: PostgreSQL programs for the sample database (Postgres.app)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/postgres.dmg" \
+            https://github.com/PostgresApp/PostgresApp/releases/download/v2.9.7/Postgres-2.9.7-17.dmg
+          hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$RUNNER_TEMP/pgapp" "$RUNNER_TEMP/postgres.dmg"
+          sudo cp -R "$RUNNER_TEMP/pgapp/Postgres.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/pgapp"
+          /Applications/Postgres.app/Contents/Versions/latest/bin/pg_ctl --version
       - name: Check the machine
         run: .github/scripts/noted.sh "check.sh" scripts/check.sh
       - name: Sample PostgreSQL (no Docker)

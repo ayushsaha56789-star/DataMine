@@ -3,9 +3,13 @@
 //
 //   node tests/smoke.mjs                  (DataMine at http://localhost:4200, see tests/README.md for settings)
 //   node tests/smoke.mjs --expect-data    also require saved connections and migrations (after a restart)
+//
+// Right after a start, the gateway may not have the newest registry yet: the services get SMOKE_WAIT_SECONDS
+// (default 60) to show UP.
 import { Api, BASE_URL, checker } from './lib/common.mjs';
 
 const expectData = process.argv.includes('--expect-data');
+const waitSeconds = Number(process.env.SMOKE_WAIT_SECONDS ?? 60);
 const { check, failures } = checker();
 
 const page = await fetch(`${BASE_URL}/`).catch((e) => ({ ok: false, status: e.cause?.code ?? e.message }));
@@ -22,10 +26,24 @@ try {
 }
 if (signedIn) {
   check('signing in through /api', true);
-  const health = await api.get('/system/health');
-  const up = health.services.filter((s) => s.status === 'UP').map((s) => s.name);
-  const down = health.services.filter((s) => s.status !== 'UP').map((s) => `${s.name} ${s.status}`);
-  check('all six services are UP', health.status === 'UP' && up.length === 6, down.join(', ') || up.join(', '));
+  const started = Date.now();
+  let allUp = false;
+  let detail = '';
+  for (;;) {
+    try {
+      const health = await api.get('/system/health');
+      const up = health.services.filter((s) => s.status === 'UP').map((s) => s.name);
+      const down = health.services.filter((s) => s.status !== 'UP').map((s) => `${s.name} ${s.status}`);
+      allUp = health.status === 'UP' && up.length === 6;
+      detail = down.join(', ') || up.join(', ');
+    } catch (e) {
+      detail = e.message;
+    }
+    if (allUp || Date.now() - started > waitSeconds * 1000) break;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  const waited = Math.round((Date.now() - started) / 1000);
+  check('all six services are UP', allUp, detail + (waited ? ` (after ${waited} s)` : ''));
   if (expectData) {
     const connections = await api.get('/connections');
     const migrations = await api.get('/migrations?size=1');

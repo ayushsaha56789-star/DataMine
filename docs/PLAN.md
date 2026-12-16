@@ -1,8 +1,9 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.7, December 2026. Status: all phases done (0 to 8): version 1 is complete, and what comes next is in
-the hardening backlog (docs/BACKLOG.md). Decisions confirmed (section 8).
+Version 1.8, December 2026. Status: all phases done (0 to 8), and release 1.0.1 proved them on every system:
+checks on GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker. What comes
+next is in the hardening backlog (docs/BACKLOG.md). Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -235,6 +236,21 @@ reason, the approach and a "done when". The priorities:
 Suggested releases: 1.0.1 (the owed checks and CI), 1.1 (ready for a shared environment), 1.2 (scale), 2.0
 (features).
 
+### Release 1.0.1 — proven on every system (DONE, tag `v1.0.1`)
+The P0 checks and CI (backlog 0.1 to 0.3 and 1.1), as GitHub Actions workflows:
+* **CI**, on every push and pull request: backend tests (live PostgreSQL included) and formatting, the UI builds
+  and formatting, the Linux scripts with the API and browser tests, the whole platform in Docker with a restart,
+  and the PowerShell scripts on Windows in PowerShell 5.1 and 7.
+* **macOS**: the shell scripts on an Intel Mac (Apple silicon too, when GitHub has a machine free).
+* **Engines**: Oracle, SQL Server, PostgreSQL and Db2 samples, schema sync and copy in all 16 directions: 16/16
+  pass. Nightly and on changes to the engine.
+
+The checks found and fixed: Oracle `ORA-17027` while reading column metadata; foreign keys from Oracle identity
+keys with mismatched types on PostgreSQL and SQL Server; four Windows script problems; the UI container's nginx
+configuration; services invisible to the gateway for up to 30 s after a restart (Eureka's response cache); and
+Intel Macs, where Homebrew now compiles PostgreSQL, Node.js and Git (the guide gives other ways). The list is in
+`CHANGELOG.md`.
+
 Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
 
 ## 6. Setup and testing approach
@@ -245,7 +261,8 @@ Estimates are working time and assume no major surprises; each phase is committe
 | Any machine with Docker | `docker compose up -d --build` starts the services, the UI and a PostgreSQL for DataMine's data; `docker compose -f compose.samples.yml up -d` starts sample Oracle, SQL Server, PostgreSQL and Db2 databases. |
 | No backend at all | `npm run start:mock` in `frontend`: demo mode with fake data inside the browser. |
 | This PC | `scripts/sample-pg.sh start`: a private PostgreSQL 18 with the sample on port 55432 (no Docker, no root); run scripts and logs under `.runtime/`. |
-| Automated tests | Unit tests per module; live tests against PostgreSQL when `DATAMINE_IT_PG_*` is set; `tests/cross-engine.mjs` (every engine pair through the API), `tests/ui-e2e.mjs` (the UI in Chrome), `tests/screenshots.mjs`. |
+| Automated tests | Unit tests per module; live tests against PostgreSQL when `DATAMINE_IT_PG_*` is set; `tests/smoke.mjs` (everything up, sign-in), `tests/cross-engine.mjs` (every engine pair through the API), `tests/ui-e2e.mjs` (the UI in Chrome), `tests/screenshots.mjs`. |
+| GitHub (every push) | `.github/workflows/ci.yml`, `macos.yml` and `engines.yml` run the tests above on Linux, Windows, macOS and in Docker, and the four engines nightly. Results on the repository's Actions page. |
 
 Notes for this PC: the home partition is 99% full (under 1 GB free). A full local build needs about 1.5 GB (Maven
 files, node_modules, jars), so builds during development run in a temporary folder on the larger partition. The

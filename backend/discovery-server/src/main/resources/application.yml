@@ -19,6 +19,9 @@ eureka:
     enable-self-preservation: false
     eviction-interval-timer-in-ms: 10000
     wait-time-in-ms-when-sync-empty: 0
+    # Answer from the live registry, not a copy refreshed every 30 s: otherwise a service that has just started
+    # stays invisible to the gateway (and the UI gets 503s) for up to 30 s. Measured: 0.02 s instead of seconds.
+    use-read-only-response-cache: false
 
 management:
   endpoints:

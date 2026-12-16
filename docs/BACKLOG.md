@@ -14,10 +14,10 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 
 | # | Item | Priority | Effort |
 |---|---|---|---|
-| 0.1 | Run the Docker platform end to end | P0 | S |
-| 0.2 | Run the Oracle, SQL Server and Db2 samples and the full 4 × 4 cross-engine test | P0 | M |
-| 0.3 | Run the PowerShell scripts on Windows, and the shell scripts on macOS | P0 | S |
-| 1.1 | Continuous integration (GitHub Actions) | P1 | S–M |
+| 0.1 | ✅ Run the Docker platform end to end (done in 1.0.1) | P0 | S |
+| 0.2 | ✅ Run the Oracle, SQL Server and Db2 samples and the full 4 × 4 cross-engine test (done in 1.0.1) | P0 | M |
+| 0.3 | ✅ Run the PowerShell scripts on Windows, and the shell scripts on macOS (done in 1.0.1) | P0 | S |
+| 1.1 | ✅ Continuous integration (GitHub Actions) (done in 1.0.1) | P1 | S–M |
 | 1.2 | Versioned database changes with Flyway | P1 | M |
 | 1.3 | Secrets: refuse development values, secret files, key rotation | P1 | M |
 | 1.4 | Short-lived tokens with refresh and revocation | P1 | M–L |
@@ -47,7 +47,9 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 4.5 | Released images, versions and a changelog | P2 | M |
 
 Suggested releases:
-* **1.0.1**: 0.1 to 0.3 and 1.1 (prove what exists, and keep it proven).
+* **1.0.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): 0.1 to 0.3 and 1.1 (prove what exists, and keep it
+  proven). Left from these items: live tests per engine inside the Maven build (the cross-engine workflow covers
+  the four engines through the API), and turning on "require status checks" for `main` in the repository settings.
 * **1.1**: 1.2 to 1.9 and 4.1 (ready for a shared environment).
 * **1.2**: section 2 and 4.2 to 4.5 (scale, reliability).
 * **2.0**: section 3, chosen by what users ask for.
@@ -67,6 +69,11 @@ container started on the development PC: the user there may not use the Docker d
 **Done when.** Both tests pass against the containers, a restart (`down` / `up`) keeps the data, and
 `docker compose ps` shows every container healthy.
 
+**Status: done in 1.0.1.** The CI workflow's Docker job builds the images, waits for every container to be healthy,
+runs the smoke, API and browser tests, restarts the platform and checks that the data is still there. It found
+that the UI container did not start (an unquoted nginx regular expression), and that after the restart the gateway
+could not see the services for up to 30 s (Eureka's response cache); both fixed.
+
 ### 0.2 Oracle, SQL Server and Db2 samples and the 4 × 4 test — P0, M
 **Why.** The engine and the live tests ran against PostgreSQL only. The other three dialects are covered by unit
 tests (type mapping, DDL, SQL), not by real servers, and their sample scripts have never run.
@@ -78,6 +85,11 @@ Add live tests to the Maven build for each engine, switched on by environment va
 
 **Done when.** 16/16 directions pass and the seed scripts load on a fresh container.
 
+**Status: done in 1.0.1.** The Engines workflow loads all four samples on fresh containers and runs the 16
+directions: 16/16 pass. It found two Oracle problems (`ORA-17027` while reading column metadata, and foreign keys
+to identity keys with a different type on the target); both fixed. Not done: live tests per engine inside the
+Maven build. The Engines workflow covers the four engines through the API instead.
+
 ### 0.3 PowerShell and macOS — P0, S
 **Why.** The `.ps1` scripts were written for Windows PowerShell 5.1 and PowerShell 7 and reviewed by hand, but
 never run; the shell scripts ran on Linux only.
@@ -86,6 +98,11 @@ never run; the shell scripts ran on Linux only.
 Better: make it part of CI (1.1) on `windows-latest` and `macos-latest`.
 
 **Done when.** The scripts work there, and CI repeats it on every change.
+
+**Status: done in 1.0.1.** CI runs start, status, the smoke test and stop on Windows in Windows PowerShell 5.1 and
+PowerShell 7, and the shell scripts on an Intel Mac (`macos.yml`; Apple silicon runs too when GitHub has a machine
+free, without failing the check). Windows needed four fixes (the `mvnw.cmd` path, npm warnings, health checks,
+the progress bar).
 
 ## 1. Before real use
 
@@ -104,6 +121,10 @@ Later, a nightly job that also starts the Oracle and SQL Server samples, and Win
 Protect `main` so that it needs green checks.
 
 **Done when.** Every pull request shows the checks and `main` cannot be broken by a merge.
+
+**Status: done in 1.0.1**, as `.github/workflows/ci.yml`, `engines.yml` (the nightly job, with Db2 as well) and
+`macos.yml`. Left: turning on "Require status checks to pass" for `main` under the repository's Settings →
+Branches, which only the owner can do.
 
 ### 1.2 Versioned database changes with Flyway — P1, M
 **Why.** Each service creates and changes its own tables with Hibernate's `ddl-auto: update`. That cannot rename or
