@@ -26,7 +26,7 @@ if ($doBackend) {
     $wrapper = if ($OnWindows) { [IO.Path]::Combine($Root, 'backend', 'mvnw.cmd') } else { [IO.Path]::Combine($Root, 'backend', 'mvnw') }
     Write-Info "backend\$(Split-Path -Leaf $wrapper) $($mvnArgs -join ' ')"
     Push-Location (Join-Path $Root 'backend')
-    try { & $wrapper @mvnArgs } finally { Pop-Location }
+    try { Invoke-Native $wrapper $mvnArgs } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { Stop-WithError "the backend build failed (exit code $LASTEXITCODE)" }
     foreach ($s in $Services) {
         $jar = Get-ServiceJar $s.Name
@@ -47,11 +47,11 @@ if ($doUi) {
         $modules = Join-Path $frontend 'node_modules\.package-lock.json'
         if (-not (Test-Path $modules) -or ((Get-Item 'package-lock.json').LastWriteTime -gt (Get-Item $modules).LastWriteTime)) {
             Write-Info 'npm ci'
-            & $npm ci --no-audit --no-fund
+            Invoke-Native $npm @('ci', '--no-audit', '--no-fund')
             if ($LASTEXITCODE -ne 0) { Stop-WithError "npm ci failed (exit code $LASTEXITCODE)" }
         }
         Write-Info 'npm run build'
-        & $npm run build
+        Invoke-Native $npm @('run', 'build')
         if ($LASTEXITCODE -ne 0) { Stop-WithError "the UI build failed (exit code $LASTEXITCODE)" }
     } finally { Pop-Location }
     if (-not (Test-Path (Join-Path $UiDist 'index.html'))) { Stop-WithError "the UI build did not produce $UiDist\index.html" }

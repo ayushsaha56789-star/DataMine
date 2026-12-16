@@ -134,7 +134,7 @@ if ($withUi) {
             $frontend = Join-Path $Root 'frontend'
             if (-not (Test-Path (Join-Path $frontend 'node_modules'))) {
                 Push-Location $frontend
-                try { & $(if ($OnWindows) { 'npm.cmd' } else { 'npm' }) ci --no-audit --no-fund } finally { Pop-Location }
+                try { Invoke-Native $(if ($OnWindows) { 'npm.cmd' } else { 'npm' }) @('ci', '--no-audit', '--no-fund') } finally { Pop-Location }
             }
             $ng = [IO.Path]::Combine($frontend, 'node_modules', '@angular', 'cli', 'bin', 'ng.js')
             Start-Background $node.Source @($ng, 'serve', '--port', "$UiPort") $frontend 'ui' | Out-Null

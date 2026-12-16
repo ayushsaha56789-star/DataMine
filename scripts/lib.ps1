@@ -60,6 +60,14 @@ function Invoke-Quiet([string]$Program, [string[]]$Arguments) {
     try { return (& $Program @Arguments 2>&1 | Out-String) } catch { return '' } finally { $ErrorActionPreference = $old }
 }
 
+# Runs a native program (npm, mvnw) with its output shown as it comes. Its stderr lines never stop the script
+# (Windows PowerShell 5.1 turns them into errors when the output is redirected, as in CI): check $LASTEXITCODE.
+function Invoke-Native([string]$Program, [string[]]$Arguments) {
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Program @Arguments } finally { $ErrorActionPreference = $old }
+}
+
 # Java major version, 0 when Java is missing.
 function Get-JavaMajor {
     if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return 0 }

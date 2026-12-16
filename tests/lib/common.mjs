@@ -145,7 +145,12 @@ export class Api {
       );
     });
     const text = await res.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null; // not JSON, e.g. a proxy's error page: the status and the text say what happened
+    }
     if (!res.ok && !allow.includes(res.status)) {
       const detail = data?.detail ?? text.slice(0, 300);
       const fields = data?.errors ? ` ${JSON.stringify(data.errors)}` : '';
@@ -162,13 +167,34 @@ export class Api {
   del = (url, opts) => this.call('DELETE', url, undefined, opts);
 }
 
-/** PASS/FAIL lines and a total, for scripts that check many things. */
+/** PASS/FAIL lines and a total, for scripts that check many things. Failures are annotated in GitHub Actions. */
 export function checker() {
   let failures = 0;
   const check = (name, ok, extra = '') => {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? `  · ${extra}` : ''}`);
-    if (!ok) failures++;
+    if (!ok) {
+      failures++;
+      annotate('error', name, extra || 'failed');
+    }
     return ok;
   };
   return { check, failures: () => failures };
+}
+
+const inActions = () => process.env.GITHUB_ACTIONS === 'true';
+const escapeData = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const escapeProperty = (s) => escapeData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
+
+/**
+ * In GitHub Actions, an annotation on the run (shown on the run page, and readable through the API without
+ * signing in for a public repository). Does nothing elsewhere.
+ */
+export function annotate(level, title, message) {
+  if (inActions()) console.log(`::${level} title=${escapeProperty(title)}::${escapeData(message)}`);
+}
+
+/** In GitHub Actions, Markdown added to the run's summary page. Does nothing elsewhere. */
+export function summary(markdown) {
+  if (inActions() && process.env.GITHUB_STEP_SUMMARY)
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }

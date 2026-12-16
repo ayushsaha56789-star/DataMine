@@ -1,0 +1,98 @@
+# All four engines for real: the Oracle, SQL Server, PostgreSQL and Db2 samples in Docker (compose.samples.yml),
+# DataMine started with scripts/start.sh, then tests/cross-engine.mjs in all 16 directions (schema sync, full copy,
+# row counts, Unicode). Runs nightly, on demand, and when the engine, the samples or this test change.
+name: Engines
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'samples/**'
+      - 'compose.samples.yml'
+      - 'tests/cross-engine.mjs'
+      - 'tests/lib/**'
+      - '.github/workflows/engines.yml'
+
+concurrency:
+  group: engines-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: Every direction between Oracle, SQL Server, PostgreSQL and Db2
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free disk space (the database images are large)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Start the sample databases (they load in the background)
+        run: docker compose -f compose.samples.yml up -d
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Start DataMine (backend only)
+        run: scripts/start.sh --no-ui
+      - name: Wait until every sample is loaded
+        run: |
+          for s in postgres oracle sqlserver db2; do
+            until [ "$(docker inspect -f '{{.State.Health.Status}}' "datamine-sample-$s")" = healthy ]; do
+              if [ "$SECONDS" -gt 1800 ]; then
+                echo "::error title=Sample $s::not healthy after 30 minutes"
+                docker logs --tail 80 "datamine-sample-$s"
+                exit 1
+              fi
+              sleep 10
+            done
+            echo "$s healthy after ${SECONDS}s"
+          done
+          # SQL Server's sample is loaded by a short-lived second container
+          until [ "$(docker inspect -f '{{.State.Status}}' datamine-sample-sqlserver-seed)" = exited ]; do sleep 5; done
+          docker logs datamine-sample-sqlserver-seed | tail -n 5
+          test "$(docker inspect -f '{{.State.ExitCode}}' datamine-sample-sqlserver-seed)" = 0
+      - name: Every direction (16)
+        env:
+          DATAMINE_API: http://localhost:8080/api
+        run: node tests/cross-engine.mjs --require
+      - name: Report the sample loads and the service logs
+        if: always()
+        run: |
+          note() { # an annotation that can be read on the run page and through the API
+            body="$(tail -c 3800 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+            echo "::notice title=$1::$body"
+          }
+          docker compose -f compose.samples.yml ps -a | note "Sample containers"
+          for s in oracle sqlserver db2; do
+            docker logs --tail 25 "datamine-sample-$s" 2>&1 | note "Container log, $s"
+          done
+          docker logs datamine-sample-sqlserver-seed 2>&1 | tail -n 15 | note "SQL Server sample load"
+          docker exec datamine-sample-db2 cat /tmp/datamine-sample.log 2>/dev/null | grep -E "SQL[0-9]+[NW]|DB2[0-9]+|error" | tail -n 25 | note "Db2 sample load, problems"
+          grep -hE "ERROR|Exception" .runtime/logs/*.log 2>/dev/null | grep -v "dev-only" | tail -n 30 | note "DataMine errors"
+          scripts/stop.sh || true
+      - name: Keep the logs
+        if: failure()
+        run: |
+          mkdir -p logs
+          cp -r .runtime/logs logs/datamine 2>/dev/null || true
+          for s in postgres oracle sqlserver sqlserver-seed db2; do docker logs "datamine-sample-$s" > "logs/$s.log" 2>&1 || true; done
+          docker exec datamine-sample-db2 cat /tmp/datamine-sample.log > logs/db2-load.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: engines-logs
+          path: logs
+          retention-days: 7

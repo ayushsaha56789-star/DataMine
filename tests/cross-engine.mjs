@@ -4,11 +4,12 @@
 //
 //   node tests/cross-engine.mjs                       every sample that answers (others are skipped)
 //   node tests/cross-engine.mjs --engines postgresql,oracle
+//   node tests/cross-engine.mjs --require       a sample that does not answer is a failure, not a skip (CI)
 //
 // Start DataMine first (scripts/start.sh, or docker compose up) and the samples (scripts/sample-pg.sh start,
 // or docker compose -f compose.samples.yml up -d). Settings: tests/README.md. Each run replaces the tables in
 // the warehouse schemas; the source schema shop is only read.
-import { Api, EXPECTED_ROWS, SAMPLES, sleep } from './lib/common.mjs';
+import { annotate, Api, EXPECTED_ROWS, SAMPLES, sleep, summary } from './lib/common.mjs';
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -20,6 +21,7 @@ if (unknown.length) {
   console.error(`Unknown engine(s): ${unknown.join(', ')}. Use: ${Object.keys(SAMPLES).join(', ')}`);
   process.exit(2);
 }
+const required = process.argv.includes('--require');
 const TERMINAL = new Set(['COMPLETED', 'COMPLETED_WITH_WARNINGS', 'FAILED', 'STOPPED']);
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const run = Date.now().toString(36).slice(-4);
@@ -48,6 +50,7 @@ for (const key of wanted) {
   const where = `${sample.request.host}:${sample.request.port}/${sample.request.database}`;
   if (!test.success) {
     console.log(`  skip  ${sample.label.padEnd(11)} ${where}  (${test.message.split('\n')[0].slice(0, 110)})`);
+    if (required) annotate('error', `${sample.label} sample does not answer`, test.message);
     continue;
   }
   const counts = {};
@@ -55,6 +58,7 @@ for (const key of wanted) {
     counts[table] = (await api.get(`/connections/${conn.id}/tables/count?schema=shop&table=${table}`)).rows;
   }
   const intact = Object.entries(EXPECTED_ROWS).every(([t, n]) => counts[t] === n);
+  if (!intact) annotate('warning', `${sample.label}: shop differs from the sample`, JSON.stringify(counts));
   console.log(
     `  ok    ${sample.label.padEnd(11)} ${where}  ${test.databaseProduct} ${test.databaseVersion}` +
       (intact ? '' : `  (shop differs from the sample: ${JSON.stringify(counts)})`),
@@ -65,6 +69,7 @@ if (!ready.length) {
   console.log('\nNo sample database answers. Start one: scripts/sample-pg.sh start, or see samples/README.md.');
   process.exit(1);
 }
+const skipped = wanted.length - ready.length;
 
 // ---- 2. every direction: sync the schema, copy the data, check it
 async function direction(src, tgt) {
@@ -142,6 +147,7 @@ for (const src of ready) {
     } catch (e) {
       results.push({ src, tgt, ok: false, error: e.message });
       console.log(`  FAIL  ${label.padEnd(26)} ${e.message}`);
+      annotate('error', label, e.message);
     }
   }
 }
@@ -158,4 +164,25 @@ for (const src of ready) {
 }
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} directions passed.`);
-process.exit(failed ? 1 : 0);
+
+// On GitHub: the grid on the run's summary page, and the outcome as a notice.
+const cell = (src, tgt) => {
+  const r = results.find((x) => x.src === src && x.tgt === tgt);
+  return r.ok ? `✅ ${r.seconds.toFixed(0)} s` : '❌';
+};
+summary(
+  [
+    `### Cross-engine: ${results.length - failed}/${results.length} directions passed`,
+    '',
+    `| from \\ to | ${ready.map((r) => r.label).join(' | ')} |`,
+    `|---|${ready.map(() => '---').join('|')}|`,
+    ...ready.map((src) => `| **${src.label}** | ${ready.map((tgt) => cell(src, tgt)).join(' | ')} |`),
+  ].join('\n'),
+);
+annotate(
+  failed || (required && skipped) ? 'error' : 'notice',
+  'Cross-engine',
+  `${results.length - failed}/${results.length} directions passed` +
+    (skipped ? `, ${skipped} sample(s) not answering` : ''),
+);
+process.exit(failed || (required && skipped) ? 1 : 0);

@@ -1,5 +1,8 @@
 # DataMine
 
+[![CI](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/ci.yml)
+[![Engines](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/engines.yml/badge.svg)](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/engines.yml)
+
 **Move data between worlds.** DataMine is a web platform for moving schemas and data between
 **Oracle, SQL Server, PostgreSQL and IBM Db2**, in any direction:
 
