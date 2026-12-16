@@ -7,8 +7,15 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY . .
+# The wrapper first downloads Maven itself, in one try: retried here, because a busy or rate-limited
+# repo.maven.apache.org then fails the whole build (Maven retries the dependency downloads on its own).
 RUN --mount=type=cache,target=/root/.m2 \
-    sh ./mvnw -B -ntp -DskipTests package \
+    for try in 1 2 3 4; do \
+      sh ./mvnw -q -v >/dev/null && break; \
+      [ "$try" = 4 ] && { echo "Could not download Maven (4 tries)"; exit 1; }; \
+      echo "Maven download failed, try $try of 4; retrying in $((try * 15)) s"; sleep $((try * 15)); \
+    done \
+ && sh ./mvnw -B -ntp -DskipTests package \
  && mkdir -p /out \
  && for s in discovery-server api-gateway auth-service connection-service schema-service migration-service; do \
       cp "$s/target/$s"-*.jar "/out/$s.jar"; \

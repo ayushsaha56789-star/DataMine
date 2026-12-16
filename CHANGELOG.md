@@ -44,7 +44,8 @@ for every system.
     `localhost` may go to IPv6 first. The scripts now ask for JSON, read the bytes as text and use `127.0.0.1`.
   * Windows PowerShell 5.1's progress bar made every web request very slow; it is turned off in the scripts.
 * **Docker**: the UI container did not start. nginx rejected its configuration because a regular expression with
-  `{8}` must be quoted.
+  `{8}` must be quoted. And the image build failed whenever the one download of Maven itself failed; it now tries
+  four times.
 * **After a restart**, the gateway could not reach a service for up to 30 seconds after it was up (the UI showed
   errors meanwhile): the registry answered from a copy it refreshes every 30 s. It now answers from the live
   registry; measured, a new service is visible after 0.02 s.

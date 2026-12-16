@@ -406,7 +406,10 @@ Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it prov
     `SyncPlannerTest.keysReferencingADecimalIdentityGetItsBigintType`.
   * Windows: `mvnw.cmd` by full path, npm's warnings no longer stop PowerShell 5.1 (`Invoke-Native`), and the
     health checks ask for JSON, convert the bytes and use `127.0.0.1`.
-  * Docker: the nginx cache rule's regular expression is quoted, so the UI container starts.
+  * Docker: the nginx cache rule's regular expression is quoted, so the UI container starts. The image build
+    failed once because the Maven wrapper's single download of Maven failed (`wget: Failed to fetch`, after
+    0.4 s): `backend/Dockerfile` now runs `mvnw -v` up to four times, 15, 30 and 45 s apart, before the build
+    (checked with a wrapper that fails 0, 2 and 4 times).
   * After the Docker restart, the gateway reported two services DOWN for a while: Eureka's read-only response
     cache (refreshed every 30 s) hid their new registrations. The discovery server now sets
     `use-read-only-response-cache: false`; measured with the discovery server and one service, a registration is
@@ -417,8 +420,9 @@ Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it prov
     17, Intel and Apple silicon) instead, which `sample-pg.sh` and now `check.sh` find. `docs/SETUP.md` has the
     Intel Mac steps.
 * **Version** 1.0.1 in the Maven build, `frontend/package.json` and `tests/package.json`.
-* **Verified** on GitHub at `b96142a` (the release code; the tagged commit after it adds this documentation and
-  the on-demand switch for Apple silicon, and is tagged only once its own CI and macOS runs pass):
+* **Verified** on GitHub at `b96142a`, the release code. The commits after it add this documentation, Apple
+  silicon on demand and the Maven download retry; `v1.0.1` goes on the last one once its CI and Engines runs pass
+  (macOS ran on the commit before it, as the Dockerfile is not used there):
   * CI: every job passes: backend, UI, Linux, Docker with the restart, Windows in PowerShell 5.1 and 7. (At
     `9380700` the Docker restart check had failed on the registry delay.)
   * macOS on the Intel Mac: Postgres.app, `check.sh`, the sample PostgreSQL, `start.sh` (full build), the smoke
