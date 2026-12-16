@@ -81,14 +81,19 @@ async function direction(src, tgt) {
     targetSchema: 'warehouse',
     tables: [],
   };
+  // Tables now, keys later: the target may still hold another direction's rows, so the foreign keys are added
+  // once the copy has replaced them (a recreated parent table would otherwise orphan the old child rows).
   const request = { ...base, options: { existingTableStrategy: 'DROP_AND_CREATE' } };
   const plan = await api.post('/schema/plan', request);
   const recreate = plan.tables.filter((t) => t.action === 'RECREATE').map((t) => t.targetTable);
-  const applied = await api.post('/schema/apply', { ...request, confirmDropTables: recreate });
-  if (applied.status !== 'SUCCESS') {
-    const bad = applied.statements.find((s) => !s.success);
-    throw new Error(`schema apply ${applied.status}: ${bad?.error ?? ''}\n        ${bad?.sql ?? ''}`.trim());
-  }
+  const apply = async (phase, what) => {
+    const applied = await api.post('/schema/apply', { ...request, phase, confirmDropTables: recreate });
+    if (applied.status !== 'SUCCESS') {
+      const bad = applied.statements.find((s) => !s.success);
+      throw new Error(`${what} ${applied.status}: ${bad?.error ?? ''}\n        ${bad?.sql ?? ''}`.trim());
+    }
+  };
+  await apply('TABLES', 'schema apply (tables)');
 
   const created = await api.post('/migrations', {
     ...base,
@@ -109,6 +114,8 @@ async function direction(src, tgt) {
     const why = failed.map((t) => `${t.sourceTable}: ${t.errorMessage ?? t.validation}`).join('; ');
     throw new Error(`migration ${m.id} ${m.status}: ${m.errorMessage ?? why}`);
   }
+
+  await apply('FOREIGN_KEYS', 'schema apply (foreign keys)');
 
   const problems = [];
   for (const [table, n] of Object.entries(EXPECTED_ROWS)) {
@@ -178,6 +185,18 @@ summary(
     `|---|${ready.map(() => '---').join('|')}|`,
     ...ready.map((src) => `| **${src.label}** | ${ready.map((tgt) => cell(src, tgt)).join(' | ')} |`),
   ].join('\n'),
+);
+// every direction in one annotation (GitHub shows at most ten error annotations per step)
+annotate(
+  'notice',
+  'Cross-engine results',
+  results
+    .map((r) =>
+      r.ok
+        ? `PASS ${r.src.label} → ${r.tgt.label} (${r.seconds.toFixed(0)} s)`
+        : `FAIL ${r.src.label} → ${r.tgt.label}: ${r.error.split('\n')[0].slice(0, 160)}`,
+    )
+    .join('\n'),
 );
 annotate(
   failed || (required && skipped) ? 'error' : 'notice',

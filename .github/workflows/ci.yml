@@ -1,5 +1,6 @@
 # Every push and pull request: build and test everything, run DataMine for real on Linux, Windows and macOS, and in
-# Docker. Failures show as annotations on the run; logs and screenshots are kept as artifacts for a week.
+# Docker. A failing step leaves its last output lines as an annotation on the run (.github/scripts/noted.sh);
+# logs and screenshots are kept as artifacts for a week.
 name: CI
 
 on:
@@ -47,19 +48,21 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
       - name: Build and test
-        run: ./mvnw -B -ntp verify
+        env:
+          NOTE_ON_FAILURE: grep -l -E "FAILURE|ERROR" */target/surefire-reports/*.txt | xargs -r cat
+        run: ../.github/scripts/noted.sh "Backend build and tests" ./mvnw -B -ntp verify
       - name: Java formatting
-        run: ./mvnw -B -ntp spotless:check
+        run: ../.github/scripts/noted.sh "Java formatting" ./mvnw -B -ntp spotless:check
       - name: Keep the test reports
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: backend-test-reports
           path: backend/*/target/surefire-reports
@@ -73,32 +76,34 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - name: Formatting
-        run: npm run format:check
+        run: ../.github/scripts/noted.sh "UI formatting" npm run format:check
       - name: Production build
-        run: npm run build
+        run: ../.github/scripts/noted.sh "UI production build" npm run build
       - name: Demo build
-        run: npm run build:mock
+        run: ../.github/scripts/noted.sh "UI demo build" npm run build:mock
 
   linux:
     name: Linux · scripts, sample PostgreSQL, API and browser tests
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -106,29 +111,29 @@ jobs:
             frontend/package-lock.json
             tests/package-lock.json
       - name: Check the machine
-        run: scripts/check.sh
+        run: .github/scripts/noted.sh "check.sh" scripts/check.sh
       - name: Sample PostgreSQL (no Docker)
-        run: scripts/sample-pg.sh start
+        run: .github/scripts/noted.sh "sample-pg.sh" scripts/sample-pg.sh start
       - name: Start DataMine (builds the backend and the UI first)
-        run: scripts/start.sh
+        run: .github/scripts/noted.sh "start.sh" scripts/start.sh
       - name: Smoke test
-        run: node tests/smoke.mjs
+        run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
       - name: Schema sync and migration through the API
-        run: node tests/cross-engine.mjs --engines postgresql --require
+        run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Browser test (40 checks)
         working-directory: tests
         run: |
           npm ci
-          npm run ui
+          ../.github/scripts/noted.sh "Browser test" npm run ui
       - name: Status and stop
         if: always()
         run: |
           scripts/status.sh || true
-          scripts/stop.sh
+          .github/scripts/noted.sh "stop.sh" scripts/stop.sh
           scripts/sample-pg.sh stop
       - name: Keep logs and screenshots
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: linux-logs
           path: |
@@ -140,36 +145,41 @@ jobs:
     name: Docker · platform in containers, restart keeps data
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      NOTE_ON_FAILURE: docker compose ps -a; docker compose logs --no-color --tail 15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: tests/package-lock.json
       - name: Build the images and start the platform
-        run: docker compose up -d --build --wait --wait-timeout 900
+        run: .github/scripts/noted.sh "docker compose up" docker compose up -d --build --wait --wait-timeout 900
       - name: Sample PostgreSQL in Docker
-        run: docker compose -f compose.samples.yml up -d --wait --wait-timeout 300 postgres
+        run: >-
+          .github/scripts/noted.sh "Sample PostgreSQL" docker compose -f compose.samples.yml up -d --wait
+          --wait-timeout 300 postgres
       - name: Smoke test
-        run: node tests/smoke.mjs
+        run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
       - name: Schema sync and migration through the API
         env:
           SAMPLE_HOST: host.docker.internal
-        run: node tests/cross-engine.mjs --engines postgresql --require
+        run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Browser test (40 checks)
         working-directory: tests
         env:
           SAMPLE_HOST: host.docker.internal
           SAMPLE_PG_LOCAL_HOST: localhost
+          NOTE_ON_FAILURE: cd .. && docker compose ps -a && docker compose logs --no-color --tail 15
         run: |
           npm ci
-          npm run ui
+          ../.github/scripts/noted.sh "Browser test" npm run ui
       - name: A restart keeps the data
         run: |
           docker compose down
-          docker compose up -d --wait --wait-timeout 600
-          node tests/smoke.mjs --expect-data
+          .github/scripts/noted.sh "docker compose up again" docker compose up -d --wait --wait-timeout 600
+          .github/scripts/noted.sh "Data after the restart" node tests/smoke.mjs --expect-data
       - name: Container logs
         if: failure()
         run: |
@@ -179,7 +189,7 @@ jobs:
           docker compose -f compose.samples.yml logs --no-color --tail 100 > logs/samples.log
       - name: Keep logs and screenshots
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: docker-logs
           path: |
@@ -199,13 +209,13 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -214,16 +224,32 @@ jobs:
         run: .\scripts\check.ps1
       - name: Start, smoke test, status, stop
         run: |
-          .\scripts\start.ps1
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\scripts\status.ps1
-          node tests/smoke.mjs
+          # On failure, the last output lines and the service logs become annotations (job logs need a sign-in).
+          function Note([string]$Title, [string]$Text) {
+            if ($Text.Length -gt 3800) { $Text = $Text.Substring($Text.Length - 3800) }
+            Write-Output ("::error title=$Title::" + $Text.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A'))
+          }
+          function Note-Logs {
+            Get-ChildItem .runtime\logs\*.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Note "log $($_.Name)" ((Get-Content $_.FullName -Tail 15) -join "`n")
+            }
+          }
+          $out = & .\scripts\start.ps1 *>&1 | Out-String -Width 200
           $code = $LASTEXITCODE
-          .\scripts\stop.ps1
+          Write-Output $out
+          if ($code) { Note "start.ps1 (exit $code)" $out; Note-Logs; exit $code }
+          .\scripts\status.ps1
+          $smoke = node tests/smoke.mjs 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $smoke
+          if ($code) { Note 'Smoke test' $smoke; Note-Logs }
+          $stop = & .\scripts\stop.ps1 *>&1 | Out-String
+          Write-Output $stop
+          if ($LASTEXITCODE) { Note 'stop.ps1' $stop }
           exit $code
       - name: Keep logs
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: windows-${{ matrix.shell }}-logs
           path: .runtime/logs
@@ -233,14 +259,16 @@ jobs:
     name: macOS · scripts, sample PostgreSQL, API test
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -248,24 +276,24 @@ jobs:
       - name: PostgreSQL programs for the sample database
         run: brew install postgresql@17
       - name: Check the machine
-        run: scripts/check.sh
+        run: .github/scripts/noted.sh "check.sh" scripts/check.sh
       - name: Sample PostgreSQL (no Docker)
-        run: scripts/sample-pg.sh start
+        run: .github/scripts/noted.sh "sample-pg.sh" scripts/sample-pg.sh start
       - name: Start DataMine (builds the backend and the UI first)
-        run: scripts/start.sh
+        run: .github/scripts/noted.sh "start.sh" scripts/start.sh
       - name: Smoke test
-        run: node tests/smoke.mjs
+        run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
       - name: Schema sync and migration through the API
-        run: node tests/cross-engine.mjs --engines postgresql --require
+        run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Status and stop
         if: always()
         run: |
           scripts/status.sh || true
-          scripts/stop.sh
+          .github/scripts/noted.sh "stop.sh" scripts/stop.sh
           scripts/sample-pg.sh stop
       - name: Keep logs
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: macos-logs
           path: .runtime/logs

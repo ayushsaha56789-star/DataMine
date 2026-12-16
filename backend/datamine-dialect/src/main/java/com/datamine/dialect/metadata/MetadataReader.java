@@ -141,23 +141,34 @@ public final class MetadataReader {
         Map<String, List<ColumnMeta>> byTable = new TreeMap<>();
         try (ResultSet rs = md.getColumns(catalog, escape(schema), tablePattern, "%")) {
             while (rs.next()) {
+                // Read the row's columns in their order in the result set (2, 3, 4, 5, 6, 7, 9, 11, 12, 13, 17,
+                // 23): Oracle returns COLUMN_DEF as a LONG stream, which closes once a later column is read
+                // ("ORA-17027: Stream has already been closed").
                 if (!sameName(schema, trim(rs.getString("TABLE_SCHEM")))) continue;
                 String table = trim(rs.getString("TABLE_NAME"));
+                String name = trim(rs.getString("COLUMN_NAME"));
+                int dataType = rs.getInt("DATA_TYPE");
+                String typeName = trim(rs.getString("TYPE_NAME"));
                 int size = rs.getInt("COLUMN_SIZE");
                 boolean sizeNull = rs.wasNull();
                 int scale = rs.getInt("DECIMAL_DIGITS");
                 boolean scaleNull = rs.wasNull();
+                boolean nullable = rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls;
+                String remarks = trim(rs.getString("REMARKS"));
+                String defaultValue = trim(rs.getString("COLUMN_DEF"));
+                int position = rs.getInt("ORDINAL_POSITION");
+                boolean autoIncrement = "YES".equalsIgnoreCase(optionalString(rs, "IS_AUTOINCREMENT"));
                 ColumnMeta column = new ColumnMeta(
-                        trim(rs.getString("COLUMN_NAME")),
-                        rs.getInt("ORDINAL_POSITION"),
-                        rs.getInt("DATA_TYPE"),
-                        trim(rs.getString("TYPE_NAME")),
+                        name,
+                        position,
+                        dataType,
+                        typeName,
                         sizeNull ? null : size,
                         scaleNull ? null : scale,
-                        rs.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
-                        trim(rs.getString("COLUMN_DEF")),
-                        "YES".equalsIgnoreCase(optionalString(rs, "IS_AUTOINCREMENT")),
-                        trim(rs.getString("REMARKS")));
+                        nullable,
+                        defaultValue,
+                        autoIncrement,
+                        remarks);
                 byTable.computeIfAbsent(table, k -> new ArrayList<>()).add(column);
             }
         }

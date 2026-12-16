@@ -16,6 +16,9 @@ public final class DriverProperties {
                 p.setProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(connectTimeoutSeconds * 1000));
                 p.setProperty("oracle.jdbc.ReadTimeout", "0");
                 p.setProperty("defaultRowPrefetch", "500");
+                // LONG values (such as column defaults in the dictionary) come with the row, so they can be read
+                // in any order.
+                p.setProperty("oracle.jdbc.useFetchSizeWithLongColumn", "true");
             }
             case SQLSERVER -> {
                 p.setProperty("loginTimeout", String.valueOf(connectTimeoutSeconds));

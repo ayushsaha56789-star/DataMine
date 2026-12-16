@@ -30,19 +30,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Free disk space (the database images are large)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
       - name: Start the sample databases (they load in the background)
         run: docker compose -f compose.samples.yml up -d
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Start DataMine (backend only)
@@ -90,7 +90,7 @@ jobs:
           cp -r .runtime/logs logs/datamine 2>/dev/null || true
           for s in postgres oracle sqlserver sqlserver-seed db2; do docker logs "datamine-sample-$s" > "logs/$s.log" 2>&1 || true; done
           docker exec datamine-sample-db2 cat /tmp/datamine-sample.log > logs/db2-load.log 2>/dev/null || true
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: engines-logs
