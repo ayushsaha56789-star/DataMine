@@ -91,7 +91,158 @@ class PostgresMigrationTest {
                 "CREATE TABLE mig_src.big (id integer PRIMARY KEY, payload varchar(100))",
                 "INSERT INTO mig_src.big SELECT g, 'row ' || g FROM generate_series(1, " + BIG_ROWS + ") g",
                 "CREATE TABLE mig_src.messy (id integer PRIMARY KEY, amount varchar(20))",
-                "INSERT INTO mig_src.messy VALUES (1, '10.5'), (2, 'abc'), (3, ' 7 ')");
+                "INSERT INTO mig_src.messy VALUES (1, '10.5'), (2, 'abc'), (3, ' 7 ')",
+                """
+                CREATE TABLE mig_src.orders_live (id integer PRIMARY KEY, status varchar(20) NOT NULL,
+                  amount numeric(10,2), updated_at timestamp(6))""",
+                """
+                INSERT INTO mig_src.orders_live
+                SELECT g, 'NEW', g * 1.5, timestamp '2026-01-01 00:00:00' + g * interval '1 minute'
+                  FROM generate_series(1, 1000) g""",
+                // without a change time: only the first copy reads it
+                "INSERT INTO mig_src.orders_live VALUES (1001, 'NEW', 1, null)",
+                "CREATE TABLE mig_src.events (id bigint PRIMARY KEY, kind varchar(20))",
+                "INSERT INTO mig_src.events SELECT g, 'e' || g FROM generate_series(1, 500) g",
+                "CREATE TABLE mig_src.nokey (id integer PRIMARY KEY, kind varchar(20))",
+                "INSERT INTO mig_src.nokey VALUES (1, 'a')",
+                "CREATE TABLE mig_tgt.nokey (id integer, kind varchar(20))");
+    }
+
+    /** Insert or update, reading only rows changed since the last run (by a change time). */
+    @Test
+    void incrementalUpsertKeepsTheTargetInSync() throws Exception {
+        ApiClient api = new ApiClient(port);
+        String admin = ApiClient.admin();
+        Map<String, Object> body = request("Orders sync");
+        body.put("tables", List.of(Map.of("sourceTable", "orders_live", "incrementalColumn", "UPDATED_AT")));
+        body.put("options", Map.of("loadMode", "UPSERT", "chunkSize", 100));
+        body.put("startNow", true);
+        Response created = api.call(HttpMethod.POST, "/api/migrations", body, admin);
+        assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(201);
+        long id = created.body().get("id").asLong();
+
+        JsonNode first = finished(api, admin, id);
+        JsonNode table = first.get("tables").get(0);
+        assertThat(table.get("incrementalColumn").asString()).isEqualTo("updated_at");
+        assertThat(table.get("rowsWritten").asLong()).isEqualTo(1001);
+        assertThat(table.get("rowsInserted").asLong()).isEqualTo(1001);
+        assertThat(table.get("rowsUpdated").asLong()).isZero();
+        assertThat(table.get("lastMark").asString()).isEqualTo("2026-01-01T16:40");
+        assertThat(table.get("validation").asString()).isEqualTo("MATCH");
+        assertThat(count("mig_tgt.orders_live")).isEqualTo(1001);
+
+        sql(
+                "UPDATE mig_src.orders_live SET status = 'SHIPPED', updated_at = '2026-02-01 00:00:00' WHERE id <= 10",
+                """
+                INSERT INTO mig_src.orders_live
+                SELECT g, 'NEW', 2, timestamp '2026-02-01 00:00:01' FROM generate_series(1002, 1006) g""");
+        JsonNode second = start(api, admin, id);
+        table = second.get("tables").get(0);
+        // the 10 changed rows, the 5 new ones, and the row at the old mark (read again: harmless with UPSERT)
+        assertThat(table.get("rowsWritten").asLong()).isEqualTo(16);
+        assertThat(table.get("rowsUpdated").asLong()).isEqualTo(11);
+        assertThat(table.get("rowsInserted").asLong()).isEqualTo(5);
+        assertThat(second.get("rowsUpdated").asLong()).isEqualTo(11);
+        assertThat(table.get("windowFrom").asString()).isEqualTo("2026-01-01T16:40");
+        assertThat(table.get("windowTo").asString()).isEqualTo("2026-02-01T00:00:01");
+        assertThat(table.get("lastMark").asString()).isEqualTo("2026-02-01T00:00:01");
+        assertThat(table.get("validation").asString()).isEqualTo("MATCH");
+        assertThat(count("mig_tgt.orders_live")).isEqualTo(1006);
+        assertThat(count("mig_tgt.orders_live WHERE status = 'SHIPPED'")).isEqualTo(10);
+        assertThat(messages(api, admin, id))
+                .contains("Incremental by updated_at: rows from 2026-01-01T16:40 up to 2026-02-01T00:00:01 (16 rows)")
+                .anyMatch(m -> m.startsWith("Done: 16 rows written (11 updated, 5 inserted)"));
+
+        JsonNode third = start(api, admin, id);
+        assertThat(third.get("tables").get(0).get("rowsInserted").asLong()).isZero();
+        assertThat(count("mig_tgt.orders_live")).isEqualTo(1006);
+
+        Response reset = api.call(HttpMethod.POST, "/api/migrations/" + id + "/reset-incremental", null, admin);
+        assertThat(reset.status()).as(String.valueOf(reset.body())).isEqualTo(200);
+        assertThat(reset.body().get("tables").get(0).get("lastMark").isNull()).isTrue();
+        JsonNode full = start(api, admin, id);
+        table = full.get("tables").get(0);
+        assertThat(table.get("rowsWritten").asLong()).isEqualTo(1006);
+        assertThat(table.get("rowsUpdated").asLong()).isEqualTo(1006);
+        assertThat(table.get("validation").asString()).isEqualTo("MATCH");
+    }
+
+    /** Append, reading only rows added since the last run (by a growing id). */
+    @Test
+    void incrementalAppendCopiesOnlyNewRows() throws Exception {
+        ApiClient api = new ApiClient(port);
+        String admin = ApiClient.admin();
+        Map<String, Object> body = request("Events feed");
+        body.put("tables", List.of(Map.of("sourceTable", "events", "incrementalColumn", "id")));
+        body.put("options", Map.of("loadMode", "APPEND"));
+        body.put("startNow", true);
+        long id = api.call(HttpMethod.POST, "/api/migrations", body, admin)
+                .body()
+                .get("id")
+                .asLong();
+        assertThat(finished(api, admin, id).get("tables").get(0).get("lastMark").asString())
+                .isEqualTo("500");
+
+        sql("INSERT INTO mig_src.events SELECT g, 'e' || g FROM generate_series(501, 520) g");
+        JsonNode second = start(api, admin, id);
+        assertThat(second.get("tables").get(0).get("rowsWritten").asLong()).isEqualTo(20);
+        assertThat(second.get("tables").get(0).get("lastMark").asString()).isEqualTo("520");
+        assertThat(second.get("tables").get(0).get("validation").asString()).isEqualTo("MATCH");
+
+        JsonNode third = start(api, admin, id);
+        assertThat(third.get("tables").get(0).get("rowsWritten").asLong()).isZero();
+        assertThat(count("mig_tgt.events")).isEqualTo(520);
+    }
+
+    @Test
+    void incrementalSettingsAreCheckedWhenCreated() {
+        ApiClient api = new ApiClient(port);
+        String admin = ApiClient.admin();
+        Map<String, Object> emptyFirst = request("Bad incremental");
+        emptyFirst.put("tables", List.of(Map.of("sourceTable", "events", "incrementalColumn", "id")));
+        Response r = api.call(HttpMethod.POST, "/api/migrations", emptyFirst, admin);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.error("tables[0].incrementalColumn")).contains("append");
+
+        Map<String, Object> text = request("Bad incremental");
+        text.put("tables", List.of(Map.of("sourceTable", "events", "incrementalColumn", "kind")));
+        text.put("options", Map.of("loadMode", "UPSERT"));
+        r = api.call(HttpMethod.POST, "/api/migrations", text, admin);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.error("tables[0].incrementalColumn")).contains("number, date or timestamp");
+
+        Map<String, Object> limited = request("Bad incremental");
+        limited.put("tables", List.of(Map.of("sourceTable", "events", "incrementalColumn", "id", "rowLimit", 5)));
+        limited.put("options", Map.of("loadMode", "APPEND"));
+        r = api.call(HttpMethod.POST, "/api/migrations", limited, admin);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.error("tables[0].incrementalColumn")).contains("row limit");
+
+        Map<String, Object> missing = request("Bad incremental");
+        missing.put("tables", List.of(Map.of("sourceTable", "events", "incrementalColumn", "nope")));
+        missing.put("options", Map.of("loadMode", "APPEND"));
+        r = api.call(HttpMethod.POST, "/api/migrations", missing, admin);
+        assertThat(r.status()).isEqualTo(400);
+        assertThat(r.error("tables[0].incrementalColumn")).contains("no column nope");
+    }
+
+    @Test
+    void upsertNeedsAPrimaryKeyOnTheTarget() {
+        ApiClient api = new ApiClient(port);
+        String admin = ApiClient.admin();
+        Map<String, Object> body = request("No key");
+        body.put("tables", List.of(Map.of("sourceTable", "nokey")));
+        body.put("options", Map.of("loadMode", "UPSERT"));
+        body.put("startNow", true);
+        long id = api.call(HttpMethod.POST, "/api/migrations", body, admin)
+                .body()
+                .get("id")
+                .asLong();
+        JsonNode failed = waitFor(api, admin, id, Set.of("COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED"));
+        assertThat(failed.get("status").asString()).isEqualTo("FAILED");
+        assertThat(failed.get("errorMessage").asString())
+                .contains("primary key")
+                .contains("nokey");
     }
 
     @Test
@@ -393,6 +544,28 @@ class PostgresMigrationTest {
         body.put("targetConnectionId", "tgt");
         body.put("targetSchema", "MIG_TGT");
         return body;
+    }
+
+    /** Waits for the run to end and checks it completed. */
+    private static JsonNode finished(ApiClient api, String token, long id) {
+        JsonNode m = waitFor(api, token, id, Set.of("COMPLETED", "COMPLETED_WITH_WARNINGS", "FAILED", "STOPPED"));
+        assertThat(m.get("status").asString()).as(m.toString()).isEqualTo("COMPLETED");
+        return m;
+    }
+
+    /** Starts a new run and waits for it to complete. */
+    private static JsonNode start(ApiClient api, String token, long id) {
+        Response r = api.call(HttpMethod.POST, "/api/migrations/" + id + "/start", null, token);
+        assertThat(r.status()).as(String.valueOf(r.body())).isEqualTo(200);
+        return finished(api, token, id);
+    }
+
+    private static List<String> messages(ApiClient api, String token, long id) {
+        List<String> messages = new ArrayList<>();
+        api.call(HttpMethod.GET, "/api/migrations/" + id + "/logs", null, token)
+                .body()
+                .forEach(l -> messages.add(l.get("message").asString()));
+        return messages;
     }
 
     private static JsonNode get(ApiClient api, String token, long id) {

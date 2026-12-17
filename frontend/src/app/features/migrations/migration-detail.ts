@@ -15,7 +15,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MigrationsApi } from '../../core/api.services';
 import { AuthService, silent } from '../../core/auth.service';
 import { DB_META, STATUS_META } from '../../core/db-meta';
-import { downloadText, num, problemMessage, prettyEnum } from '../../core/format';
+import { downloadText, mark, num, problemMessage, prettyEnum } from '../../core/format';
 import {
   ACTIVE_STATUSES,
   LogLevel,
@@ -60,6 +60,7 @@ export class MigrationDetailPage implements OnInit {
   /** Route parameter (component input binding). */
   readonly id = input.required<string>();
 
+  protected readonly mark = mark;
   protected readonly auth = inject(AuthService);
   private readonly api = inject(MigrationsApi);
   private readonly toast = inject(ToastService);
@@ -202,24 +203,79 @@ export class MigrationDetailPage implements OnInit {
     return this.open().has(t.id);
   }
 
+  protected upsert(m: MigrationDetail): boolean {
+    return m.options.loadMode === 'UPSERT';
+  }
+
+  /** Tables that copy only new or changed rows. */
+  protected readonly incremental = computed(() => (this.m()?.tables ?? []).filter((t) => !!t.incrementalColumn));
+
   // ── Actions ─────────────────────────────────────────────────
   async start(): Promise<void> {
     const m = this.m();
     if (!m) return;
     if (m.status !== 'DRAFT') {
-      const ok = await this.confirm.ask({
-        title: 'Run it again from zero?',
-        message:
-          m.options.loadMode === 'TRUNCATE_INSERT'
-            ? `Run ${m.run + 1} empties the target tables and copies every row again.`
-            : `Run ${m.run + 1} appends every row again: the target may end up with duplicates.`,
-        confirmText: 'Run again',
-        icon: 'replay',
-        danger: m.options.loadMode === 'APPEND',
-      });
+      const ok = await this.confirm.ask({ ...this.runAgainText(m), confirmText: 'Run again', icon: 'replay' });
       if (!ok) return;
     }
     this.act('start', this.api.start(m.id), 'Migration started');
+  }
+
+  /** What "Run again" does, by load mode and incremental tables. */
+  private runAgainText(m: MigrationDetail): { title: string; message: string; danger: boolean } {
+    const run = `Run ${m.run + 1}`;
+    const incremental = this.incremental().length;
+    const all = incremental === m.tables.length;
+    const changed = all
+      ? ' It reads only rows that are new or changed since the last run.'
+      : incremental
+        ? ` ${incremental} of the tables read only rows that are new or changed since the last run.`
+        : '';
+    switch (m.options.loadMode) {
+      case 'TRUNCATE_INSERT':
+        return {
+          title: 'Run it again from zero?',
+          message: `${run} empties the target tables and copies every row again.`,
+          danger: false,
+        };
+      case 'UPSERT':
+        return {
+          title: all ? 'Copy what changed?' : 'Run it again?',
+          message: `${run} updates the rows already on the target and adds the others.${changed}`,
+          danger: false,
+        };
+      default:
+        return all
+          ? {
+              title: 'Copy what is new?',
+              message: `${run} adds the rows that are new since the last run.`,
+              danger: false,
+            }
+          : {
+              title: 'Run it again?',
+              message: `${run} appends every row again: the target may end up with duplicates.${changed}`,
+              danger: true,
+            };
+    }
+  }
+
+  /** The next run reads every row of this table (or of all incremental tables) again. */
+  async resetIncremental(t?: TableTask): Promise<void> {
+    const m = this.m();
+    if (!m) return;
+    const ok = await this.confirm.ask({
+      title: t ? `Read all of ${t.sourceTable} again?` : 'Read every row again?',
+      message:
+        (t ? 'The next run of this table' : 'The next run of the incremental tables') +
+        ' starts from the beginning instead of where the last run stopped.' +
+        (m.options.loadMode === 'APPEND' ? ' With “append”, rows already on the target are added again.' : ''),
+      confirmText: 'Start over',
+      icon: 'restart_alt',
+      danger: m.options.loadMode === 'APPEND',
+    });
+    if (ok) {
+      this.act('reset', this.api.resetIncremental(m.id, t?.id), 'The next run reads every row');
+    }
   }
 
   async stop(): Promise<void> {
@@ -345,7 +401,11 @@ export class MigrationDetailPage implements OnInit {
     const o = m.options;
     const yes = (b: boolean) => (b ? 'yes' : 'no');
     return [
-      { label: 'Load mode', value: o.loadMode === 'APPEND' ? 'Append' : 'Replace (empty first)' },
+      {
+        label: 'Load mode',
+        value:
+          o.loadMode === 'APPEND' ? 'Append' : o.loadMode === 'UPSERT' ? 'Insert or update' : 'Replace (empty first)',
+      },
       { label: 'Tables in parallel', value: String(o.parallelism) },
       { label: 'Rows per commit', value: num(o.chunkSize) },
       { label: 'Fetch size', value: num(o.fetchSize) },

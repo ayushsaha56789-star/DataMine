@@ -2,6 +2,8 @@ package com.datamine.migration.batch;
 
 import com.datamine.dialect.Dialect;
 import com.datamine.dialect.data.SqlBuilder;
+import com.datamine.dialect.data.ValueReader;
+import com.datamine.dialect.data.Watermarks;
 import com.datamine.dialect.ddl.DdlGenerator;
 import com.datamine.dialect.ddl.DdlOptions;
 import com.datamine.dialect.ddl.NameMapper;
@@ -9,11 +11,13 @@ import com.datamine.dialect.ddl.TableModelBuilder;
 import com.datamine.dialect.ddl.TargetTable;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.dialect.metadata.MetadataReader;
+import com.datamine.dialect.model.ColumnMeta;
 import com.datamine.dialect.model.ForeignKeyMeta;
 import com.datamine.dialect.model.ReferencingKey;
 import com.datamine.dialect.model.TableMeta;
 import com.datamine.dialect.sync.KeyStatement;
 import com.datamine.dialect.transform.RowTransformer;
+import com.datamine.dialect.types.CanonicalType;
 import com.datamine.dialect.types.TypeMapper;
 import com.datamine.migration.config.MigrationProperties;
 import com.datamine.migration.domain.LoadMode;
@@ -31,6 +35,7 @@ import org.springframework.batch.core.step.tasklet.Tasklet;
 import org.springframework.batch.infrastructure.repeat.RepeatStatus;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -46,8 +51,9 @@ import java.util.Set;
 
 /**
  * First step of a run: checks every table, creates missing target tables (with the column settings applied; indexes
- * and foreign keys come after the data), empties the targets for TRUNCATE_INSERT and counts the source rows for the
- * progress bars. On a resume it is skipped once it has completed, so nothing is emptied twice.
+ * and foreign keys come after the data), empties the targets for TRUNCATE_INSERT, fixes the window of incremental
+ * copies and counts the source rows for the progress bars. On a resume it is skipped once it has completed, so
+ * nothing is emptied twice and the windows stay as they were.
  */
 final class PrepareTasklet implements Tasklet {
 
@@ -76,7 +82,7 @@ final class PrepareTasklet implements Tasklet {
         this.properties = properties;
     }
 
-    private record Prepared(TaskSnapshot task, String targetName, long rowsTotal, boolean created) {}
+    private record Prepared(TaskSnapshot task, String targetName, long rowsTotal, boolean created, Window window) {}
 
     @Override
     public RepeatStatus execute(StepContribution contribution, ChunkContext chunkContext) throws Exception {
@@ -152,12 +158,22 @@ final class PrepareTasklet implements Tasklet {
                                 + ". Add the columns (for example with Schema sync) or change the column settings.");
                     }
                     if (ctx.options().getLoadMode() == LoadMode.TRUNCATE_INSERT) toEmpty.put(targetName, task);
+                    if (ctx.options().getLoadMode() == LoadMode.UPSERT) checkKey(table, rows);
                 }
-                long total = count(
-                        src,
-                        SqlBuilder.count(source, ctx.sourceSchema(), meta.name(), SqlGuard.wrap(task.whereClause())));
+                Window window = window(src, meta, task);
+                String where = SqlGuard.wrap(task.whereClause());
+                long total = window == null
+                        ? count(src, SqlBuilder.count(source, ctx.sourceSchema(), meta.name(), where), null)
+                        : count(
+                                src,
+                                SqlBuilder.count(
+                                        source,
+                                        ctx.sourceSchema(),
+                                        meta.name(),
+                                        SqlBuilder.and(where, window.condition(source))),
+                                window);
                 if (task.rowLimit() != null) total = Math.min(total, task.rowLimit());
-                prepared.add(new Prepared(task, targetName, total, created));
+                prepared.add(new Prepared(task, targetName, total, created, window));
             }
 
             removeForeignKeys(tgt, target, targetMeta, existingTargets);
@@ -166,13 +182,81 @@ final class PrepareTasklet implements Tasklet {
             for (Prepared p : prepared) {
                 long before = p.created() || toEmpty.containsKey(p.targetName())
                         ? 0
-                        : count(tgt, SqlBuilder.count(target, ctx.targetSchema(), p.targetName(), null));
+                        : count(tgt, SqlBuilder.count(target, ctx.targetSchema(), p.targetName(), null), null);
                 tables.prepared(p.task().id(), p.rowsTotal(), before, p.created());
+                if (p.window() != null) {
+                    tables.windowed(p.task().id(), p.window().from(), p.window().to());
+                    logger.info(id, p.task().sourceTable(), p.window().describe() + " (" + p.rowsTotal() + " rows)");
+                }
             }
             long rows = prepared.stream().mapToLong(Prepared::rowsTotal).sum();
             logger.info(id, null, "Prepared " + prepared.size() + " tables, " + rows + " rows to copy");
         }
         return RepeatStatus.FINISHED;
+    }
+
+    /**
+     * The window of an incremental copy: from the mark of the last completed copy up to the column's highest value
+     * now (among the rows the filter passes). Null for full copies. A TRUNCATE_INSERT run always copies everything.
+     */
+    private Window window(Connection src, TableMeta meta, TaskSnapshot task) throws SQLException {
+        if (!task.incremental() || ctx.options().getLoadMode() == LoadMode.TRUNCATE_INSERT) return null;
+        Dialect source = ctx.sourceDialect();
+        ColumnMeta column = meta.column(task.incrementalColumn())
+                .orElseThrow(() -> new IllegalStateException("Column " + task.incrementalColumn()
+                        + " of the incremental copy is no longer in the source table " + meta.name()));
+        CanonicalType type = source.toCanonical(column);
+        if (!Watermarks.supports(type.kind())) {
+            throw new IllegalStateException("Column " + column.name() + " of " + meta.name() + " is now "
+                    + type.kind().name().toLowerCase(Locale.ROOT)
+                    + ": an incremental copy needs a number, date or timestamp column");
+        }
+        String from = task.lastMark();
+        if (from != null) {
+            try {
+                Watermarks.decode(from, type.kind());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(meta.name() + ": " + e.getMessage(), e);
+            }
+        }
+        String to;
+        try (Statement st = src.createStatement()) {
+            st.setQueryTimeout(properties.queryTimeoutSeconds());
+            String sql = SqlBuilder.max(
+                    source, ctx.sourceSchema(), meta.name(), column.name(), SqlGuard.wrap(task.whereClause()));
+            try (ResultSet rs = st.executeQuery(sql)) {
+                Object max = rs.next() ? ValueReader.read(rs, 1, type) : null;
+                to = max == null ? null : Watermarks.encode(max);
+            }
+        }
+        boolean upsert = ctx.options().getLoadMode() == LoadMode.UPSERT;
+        if (from != null && to != null && Watermarks.compare(to, from, type.kind()) < 0) {
+            logger.warn(
+                    ctx.migrationId(),
+                    task.sourceTable(),
+                    "The highest " + column.name() + " in the source (" + to + ") is below where the last copy"
+                            + " stopped (" + from + "), so no rows are read. If the source table was reloaded, reset"
+                            + " the incremental copy to read it again.");
+        }
+        return new Window(column.name(), type, from, to, upsert);
+    }
+
+    /** Insert or update finds target rows by their primary key: it must exist and be among the copied columns. */
+    private static void checkKey(TableMeta table, RowTransformer rows) {
+        List<String> key =
+                table.primaryKey() == null ? List.of() : table.primaryKey().columns();
+        if (key.isEmpty()) {
+            throw new IllegalStateException("Insert or update needs a primary key on the target table " + table.name()
+                    + " to find existing rows, and it has none. Add one, or use another load mode.");
+        }
+        List<String> absent = key.stream()
+                .filter(k ->
+                        rows.outputColumns().stream().noneMatch(o -> o.name().equalsIgnoreCase(k)))
+                .toList();
+        if (!absent.isEmpty()) {
+            throw new IllegalStateException("Insert or update finds rows by the primary key of " + table.name()
+                    + ", but " + String.join(", ", absent) + " is not among the copied columns");
+        }
     }
 
     /**
@@ -263,10 +347,20 @@ final class PrepareTasklet implements Tasklet {
         }
     }
 
-    private long count(Connection c, String sql) throws SQLException {
-        try (Statement st = c.createStatement()) {
-            st.setQueryTimeout(properties.queryTimeoutSeconds());
-            try (ResultSet rs = st.executeQuery(sql)) {
+    /** @param window its values are bound to the statement; null when it has no parameters */
+    private long count(Connection c, String sql, Window window) throws SQLException {
+        if (window == null) {
+            try (Statement st = c.createStatement()) {
+                st.setQueryTimeout(properties.queryTimeoutSeconds());
+                try (ResultSet rs = st.executeQuery(sql)) {
+                    return rs.next() ? rs.getLong(1) : 0;
+                }
+            }
+        }
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setQueryTimeout(properties.queryTimeoutSeconds());
+            window.bind(ps, 1, ctx.sourceDialect());
+            try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? rs.getLong(1) : 0;
             }
         }

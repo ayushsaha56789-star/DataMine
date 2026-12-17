@@ -3,6 +3,36 @@
 What changed in each version of DataMine. The details of how each part was built and checked are in
 [docs/PHASES.md](docs/PHASES.md); what is still to come is in [docs/BACKLOG.md](docs/BACKLOG.md).
 
+## Unreleased (1.1.0, in progress)
+
+Release 1.1 makes everyday work faster and lets DataMine keep data in step without full reloads. Plan:
+[docs/PLAN.md](docs/PLAN.md), section 5.
+
+### Keep targets in sync (phase 9)
+
+* **New load mode "Insert or update"** (`UPSERT`): rows whose primary key is already in the target are updated,
+  the others are inserted. It works the same on Oracle, SQL Server, PostgreSQL and Db2, large values included.
+  The target needs a primary key (the run stops at once with the reason when it has none).
+* **Incremental copies**: choose a column that only grows for a table (an id, or a last-change time) under "New
+  or changed rows only" in the table's settings. The first run copies every row; each later run reads only the
+  rows after the point the previous run reached. The migration page shows this run's window and where the next
+  run starts, and "Read all again" starts over for one table or all of them.
+  * With "insert or update" and a last-change time, changed rows are updated in the target; with "append" and an
+    id, new rows are added.
+  * Rows deleted in the source stay in the target, and rows without a value in that column are copied by the
+    first run only.
+* **Inserted and updated rows** are counted apart, on the migration page, in the log ("1,000 updated, 2,000
+  inserted") and in the API. The row-count check expects the rows before the run plus the rows inserted.
+* "Duplicate" keeps a table's incremental setting, and "Run again" says what the next run will do in each load
+  mode.
+* **Upgrading from 1.0**: when a service starts, columns of its own database that store a choice (such as the
+  load mode, a status or a permission) are changed from a fixed list of values to text, so they accept values
+  added by new versions. 1.0 databases kept their data in this change (checked on copies of real 1.0
+  databases). It can be switched off with `datamine.enum-upkeep.enabled=false`.
+* **New test** `tests/incremental.mjs`: a round trip PostgreSQL → each engine → PostgreSQL, where the second run
+  of each leg must insert exactly the new rows and update the changed ones. It runs in CI (PostgreSQL) and in the
+  Engines workflow (all four engines).
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

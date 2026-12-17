@@ -167,6 +167,51 @@ export class Api {
   del = (url, opts) => this.call('DELETE', url, undefined, opts);
 }
 
+/**
+ * One saved connection per sample ("Sample PostgreSQL", ...), created or brought up to date, then tested.
+ * Prints a line per sample and returns the ones that answer: [{ key, label, conn }]. With `required`, a sample that
+ * does not answer is annotated as an error (CI); with `checkShop`, the row counts of the shop schema are checked.
+ */
+export async function sampleConnections(api, keys, { required = false, checkShop = false } = {}) {
+  const ready = [];
+  for (const key of keys) {
+    const sample = SAMPLES[key];
+    const name = `Sample ${sample.label}`;
+    const body = {
+      name,
+      environment: 'DEV',
+      description: 'DataMine sample database (samples/README.md)',
+      tags: ['sample'],
+      ...sample.request,
+    };
+    const found = (await api.get(`/connections?search=${encodeURIComponent(name)}`)).find(
+      (c) => c.name.toLowerCase() === name.toLowerCase(),
+    );
+    const conn = found ? await api.put(`/connections/${found.id}`, body) : await api.post('/connections', body);
+    const test = await api.post(`/connections/${conn.id}/test`);
+    const where = `${sample.request.host}:${sample.request.port}/${sample.request.database}`;
+    if (!test.success) {
+      console.log(`  skip  ${sample.label.padEnd(11)} ${where}  (${test.message.split('\n')[0].slice(0, 110)})`);
+      if (required) annotate('error', `${sample.label} sample does not answer`, test.message);
+      continue;
+    }
+    let note = '';
+    if (checkShop) {
+      const counts = {};
+      for (const table of Object.keys(EXPECTED_ROWS)) {
+        counts[table] = (await api.get(`/connections/${conn.id}/tables/count?schema=shop&table=${table}`)).rows;
+      }
+      if (!Object.entries(EXPECTED_ROWS).every(([t, n]) => counts[t] === n)) {
+        annotate('warning', `${sample.label}: shop differs from the sample`, JSON.stringify(counts));
+        note = `  (shop differs from the sample: ${JSON.stringify(counts)})`;
+      }
+    }
+    console.log(`  ok    ${sample.label.padEnd(11)} ${where}  ${test.databaseProduct} ${test.databaseVersion}${note}`);
+    ready.push({ key, label: sample.label, conn });
+  }
+  return ready;
+}
+
 /** PASS/FAIL lines and a total, for scripts that check many things. Failures are annotated in GitHub Actions. */
 export function checker() {
   let failures = 0;

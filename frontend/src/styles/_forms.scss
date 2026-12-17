@@ -345,6 +345,12 @@ input[type='checkbox'].check {
     background: rgba(var(--a-rgb), 0.09);
     box-shadow: var(--glow);
   }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+    transform: none;
+    border-color: var(--border);
+  }
   &.danger {
     .rc-title dm-icon {
       color: var(--danger);

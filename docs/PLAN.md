@@ -3,7 +3,7 @@
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
-1.1, productivity (phases 9 to 14, section 5). Decisions confirmed (section 8).
+1.1, productivity (phases 9 to 14, section 5): phase 9 is done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -36,7 +36,7 @@ scheduling, notifications and data comparison come in release 1.1.
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
 | 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
 | 8 | Hardening backlog (documented) | DONE | 5fd860b |
-| 9 | Keep targets in sync: insert-or-update, incremental copies | PLANNED (1.1) | |
+| 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | see PHASES.md |
 | 10 | Schedules and run history | PLANNED (1.1) | |
 | 11 | Notifications: in the app and webhooks | PLANNED (1.1) | |
 | 12 | Data compare: source and target row by row | PLANNED (1.1) | |
@@ -272,7 +272,7 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
 | 13 | SQL workspace | A read-only SQL editor for every connection: schema browser, results grid, CSV export, history and saved queries, with time and row limits, audited |
 | 14 | Faster everyday work | Search for connections, migrations and tables in the command palette, bulk start/stop/delete, keyboard shortcuts, migration reports to download or print |
 
-**Phase 9 — Keep targets in sync.**
+**Phase 9 — Keep targets in sync (DONE, 17 December 2026; details in [PHASES.md](PHASES.md)).**
 * Load mode `UPSERT` ("insert or update"): for each chunk, an UPDATE by primary key for every row, then an INSERT
   for the rows that did not exist. The same on all four engines, large values included. Inserted and updated rows
   are counted separately; the row-count check uses the inserted rows.

@@ -54,6 +54,22 @@
         <span class="help">First N by primary key: handy for a test run.</span>
       }
     </div>
+    <div class="field">
+      <label for="te-incr">New or changed rows only</label>
+      <select id="te-incr" class="select mono" [(ngModel)]="incrementalColumn">
+        <option value="">No: every row, every run</option>
+        @for (c of growingColumns(); track c.name) {
+          <option [value]="c.name">By {{ c.name }} · {{ c.displayType }}</option>
+        }
+      </select>
+      @if (errors()['incrementalColumn']) {
+        <span class="error-text">{{ errors()['incrementalColumn'] }}</span>
+      } @else if (incrementalColumn) {
+        <span class="help">Each run reads the rows above where the last one stopped.</span>
+      } @else {
+        <span class="help">For a growing ID, or a change time with “insert or update”.</span>
+      }
+    </div>
   </section>
 
   <section class="block">

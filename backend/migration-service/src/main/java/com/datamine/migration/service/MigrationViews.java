@@ -85,6 +85,7 @@ public class MigrationViews {
                 m.getStartedBy(),
                 t.read(),
                 t.skipped(),
+                t.updated(),
                 rate,
                 m.getWarnings(),
                 m.getErrorMessage(),
@@ -104,11 +105,17 @@ public class MigrationViews {
                 t.getRowLimit(),
                 json.tree(t.getColumnsJson()),
                 json.tree(t.getComputedJson()),
+                t.getIncrementalColumn(),
+                t.getLastMark(),
+                t.isWindowed() ? t.getWindowFrom() : null,
+                t.isWindowed() ? t.getWindowTo() : null,
                 t.getStatus(),
                 t.getRowsTotal(),
                 t.getRowsRead(),
                 t.getRowsWritten(),
                 t.getRowsSkipped(),
+                t.getRowsInserted(),
+                t.getRowsUpdated(),
                 progress(t),
                 rate,
                 t.getStartedAt(),
@@ -119,7 +126,8 @@ public class MigrationViews {
                 t.getTargetRowCount());
     }
 
-    private record Totals(int completed, long total, long read, long written, long skipped, double progress) {}
+    private record Totals(
+            int completed, long total, long read, long written, long skipped, long updated, double progress) {}
 
     private static Totals totals(Migration m) {
         List<TableTask> tables = m.getTables();
@@ -130,10 +138,11 @@ public class MigrationViews {
         long read = tables.stream().mapToLong(TableTask::getRowsRead).sum();
         long written = tables.stream().mapToLong(TableTask::getRowsWritten).sum();
         long skipped = tables.stream().mapToLong(TableTask::getRowsSkipped).sum();
+        long updated = tables.stream().mapToLong(TableTask::getRowsUpdated).sum();
         double progress;
         if (total > 0) progress = Math.min(100, (written + skipped) * 100.0 / total);
         else progress = tables.isEmpty() ? 0 : completed * 100.0 / tables.size();
-        return new Totals(completed, total, read, written, skipped, round(progress));
+        return new Totals(completed, total, read, written, skipped, updated, round(progress));
     }
 
     private static double progress(TableTask t) {

@@ -7,6 +7,7 @@ tests of the code are in the backend modules (`backend/mvnw verify`).
 |---|---|---|
 | `smoke.mjs` | The UI answers, sign-in works through the UI's `/api`, all six services are UP. `--expect-data` also requires saved connections and migrations (after a restart) | Node.js 22+ only |
 | `cross-engine.mjs` | Every direction between the running sample databases (PostgreSQL, Oracle, SQL Server, Db2, same engine included): schema sync `shop` → `warehouse`, a full data copy, row counts, accents and Japanese text intact. Prints a grid. | Node.js 22+ only (no `npm ci`) |
+| `incremental.mjs` | Keeping a target in sync, through every running sample engine X: PostgreSQL → X → PostgreSQL with "insert or update" and incremental copies by a change time. Between two runs the source gains 2,000 rows and 1,000 rows change; the second run of each leg must insert exactly the new rows, update the changed ones, and bring every change back to PostgreSQL. Then long text (CLOB, `NVARCHAR(MAX)`) of 12,000 and 20,000 characters inserted, updated in place and read back | Node.js 22+ only; the PostgreSQL sample always (it holds the feed) |
 | `ui-e2e.mjs` | The UI in headless Chrome against the real backend, about 40 checks: sign-in, a connection with test-before-save, the explorer, schema sync plan and apply, a migration with transforms and its preview, users, roles, audit, system health, and what a viewer may not see | `npm ci`, Chrome, the sample PostgreSQL |
 | `screenshots.mjs` | A tour of every screen in demo mode, saving pictures and any browser errors | `npm ci`, Chrome, demo mode (`cd frontend && npm run start:mock`) |
 
@@ -20,6 +21,8 @@ node tests/smoke.mjs                     # quick: UI, sign-in, six services UP
 node tests/cross-engine.mjs              # every sample that answers; others are skipped
 node tests/cross-engine.mjs --engines postgresql,sqlserver
 node tests/cross-engine.mjs --require    # a sample that does not answer is a failure (as in CI)
+node tests/incremental.mjs               # incremental copies through every sample that answers
+node tests/incremental.mjs --engines oracle
 
 cd tests && npm ci                       # once, for the browser tests
 npm run ui                               # pictures in tests/output/ui
@@ -28,15 +31,19 @@ npm run shots -- light                   # demo mode tour; pictures in tests/out
 
 Each run of `cross-engine.mjs` replaces the tables in the `warehouse` schemas through DataMine, in three steps:
 schema sync of the tables (drop-and-create with confirmation), a copy that empties each target first, then the
-foreign keys, once the data is consistent. `ui-e2e.mjs` empties the PostgreSQL `warehouse`
-schema itself before it starts and uses new names every run, so both can run again and again. Migrations they
-create stay in the list, which makes the dashboard more interesting.
+foreign keys, once the data is consistent. `incremental.mjs` builds its feed with DataMine itself
+(`public.feed_orders` in the PostgreSQL sample, from `shop.orders`), empties `warehouse.orders_sync` and
+`warehouse.customers_sync` in each engine and `public.orders_back` and `public.customers_back` in PostgreSQL with
+a copy of no rows, then runs the legs. `ui-e2e.mjs` empties
+the PostgreSQL `warehouse` schema itself before it starts and uses new names every run, so all of them can run
+again and again. Migrations they create stay in the list, which makes the dashboard more interesting.
 
 ## Settings
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATAMINE_URL` | `http://localhost:4200` | The UI; the API is reached at `<url>/api` |
+| `DATAMINE_API` | `<DATAMINE_URL>/api` | The API, when it is reached elsewhere, such as the gateway at `http://localhost:8080/api` |
 | `DATAMINE_USER`, `DATAMINE_ADMIN_PASSWORD` | `admin`, `Admin@123` | An administrator |
 | `SMOKE_WAIT_SECONDS` | 60 | How long `smoke.mjs` waits for all six services to show UP after a start |
 | `DATAMINE_SAMPLE_PASSWORD` | `DataMine2026` | Password of the sample databases |
@@ -49,7 +56,7 @@ create stay in the list, which makes the dashboard more interesting.
 | `CHROME_PATH` | found automatically | Chrome or Chromium for the browser tests |
 | `DATAMINE_TEST_OUTPUT` | `tests/output` | Where pictures go |
 
-`cross-engine.mjs` creates (or updates) one saved connection per sample, named `Sample PostgreSQL`,
+`cross-engine.mjs` and `incremental.mjs` create (or update) one saved connection per sample, named `Sample PostgreSQL`,
 `Sample Oracle`, `Sample SQL Server` and `Sample Db2`, which you can then use in the UI.
 
 ## In CI
@@ -58,8 +65,8 @@ The same scripts run on GitHub for every push (see `.github/workflows`):
 
 | Workflow | When | What |
 |---|---|---|
-| CI | every push and pull request | Backend tests with live PostgreSQL; UI builds; on Linux the scripts, `smoke.mjs`, `cross-engine.mjs` and `ui-e2e.mjs`; the same tests against the Docker platform, plus a restart that keeps the data; the PowerShell scripts on Windows (5.1 and 7) with `smoke.mjs` |
-| Engines | nightly, on demand, when the engine changes | The four sample databases in Docker and `cross-engine.mjs --require`: all 16 directions |
+| CI | every push and pull request | Backend tests with live PostgreSQL; UI builds; on Linux the scripts, `smoke.mjs`, `cross-engine.mjs`, `incremental.mjs` and `ui-e2e.mjs`; the same tests against the Docker platform, plus a restart that keeps the data; the PowerShell scripts on Windows (5.1 and 7) with `smoke.mjs` |
+| Engines | nightly, on demand, when the engine changes | The four sample databases in Docker, `cross-engine.mjs --require` (all 16 directions) and `incremental.mjs --require` (a round trip through each engine) |
 | macOS | nightly, on demand, when the scripts change | The shell scripts on an Intel Mac (Apple silicon on demand: Run workflow → "Also on Apple silicon") with the sample PostgreSQL from Postgres.app, `smoke.mjs` and `cross-engine.mjs` |
 
 When a step fails, its last output lines become an annotation on the run (`.github/scripts/noted.sh`); the tests

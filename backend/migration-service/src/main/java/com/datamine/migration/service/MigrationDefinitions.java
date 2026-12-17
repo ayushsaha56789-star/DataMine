@@ -5,13 +5,16 @@ import com.datamine.common.web.ApiException;
 import com.datamine.dialect.Dialect;
 import com.datamine.dialect.Dialects;
 import com.datamine.dialect.data.SqlBuilder;
+import com.datamine.dialect.data.Watermarks;
 import com.datamine.dialect.ddl.NameMapper;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.dialect.metadata.MetadataReader;
+import com.datamine.dialect.model.ColumnMeta;
 import com.datamine.dialect.model.TableMeta;
 import com.datamine.dialect.model.TableRef;
 import com.datamine.dialect.transform.RowTransformer;
 import com.datamine.dialect.types.CanonicalType;
+import com.datamine.migration.domain.LoadMode;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationOptions;
 import com.datamine.migration.domain.TableTask;
@@ -87,7 +90,7 @@ public class MigrationDefinitions {
             if (specs.isEmpty()) {
                 specs = reader.tables(sourceSchema).stream()
                         .filter(t -> "TABLE".equals(t.type()))
-                        .map(t -> new TableSpec(t.name(), null, null, null, null, null))
+                        .map(t -> new TableSpec(t.name(), null, null, null, null, null, null))
                         .toList();
                 if (specs.isEmpty()) {
                     throw ApiException.invalid(Map.of("tables", "Schema " + sourceSchema + " has no tables"));
@@ -166,6 +169,7 @@ public class MigrationDefinitions {
                     String problem = tryFilter(c, sourceDialect, sourceSchema, meta, transformer, spec.whereClause());
                     if (problem != null) errors.putIfAbsent(field + ".whereClause", problem);
                 }
+                String incremental = incrementalColumn(spec, meta, sourceDialect, options, field, errors);
                 boolean large = transformer.readColumns().stream()
                         .map(sourceDialect::toCanonical)
                         .map(CanonicalType::kind)
@@ -179,13 +183,51 @@ public class MigrationDefinitions {
                         spec.computedColumns() == null || spec.computedColumns().isEmpty()
                                 ? null
                                 : json.write(spec.computedColumns()),
-                        large));
+                        large,
+                        incremental));
             }
             if (!errors.isEmpty()) throw ApiException.invalid(errors);
             return migration;
         } catch (SQLException e) {
             throw JdbcSessions.unreachable(source, e);
         }
+    }
+
+    /**
+     * The source column of an incremental copy, as the database spells it; null for a full copy (errors are added to
+     * {@code errors}).
+     */
+    private static String incrementalColumn(
+            TableSpec spec,
+            TableMeta meta,
+            Dialect dialect,
+            MigrationOptions options,
+            String field,
+            Map<String, String> errors) {
+        if (spec.incrementalColumn() == null || spec.incrementalColumn().isBlank()) return null;
+        String key = field + ".incrementalColumn";
+        ColumnMeta column = meta.column(spec.incrementalColumn().trim()).orElse(null);
+        if (column == null) {
+            errors.putIfAbsent(
+                    key,
+                    meta.name() + " has no column " + spec.incrementalColumn().trim());
+            return null;
+        }
+        CanonicalType type = dialect.toCanonical(column);
+        if (!Watermarks.supports(type.kind())) {
+            errors.putIfAbsent(
+                    key,
+                    column.name() + " is " + type.kind().name().toLowerCase(Locale.ROOT)
+                            + ": choose a number, date or timestamp column whose values grow");
+        } else if (options.getLoadMode() == LoadMode.TRUNCATE_INSERT) {
+            errors.putIfAbsent(
+                    key,
+                    "An incremental copy adds to the target: choose the load mode \"append\" or"
+                            + " \"insert or update\" instead of emptying the target first");
+        } else if (spec.rowLimit() != null) {
+            errors.putIfAbsent(key, "An incremental copy cannot have a row limit: remove one of the two");
+        }
+        return column.name();
     }
 
     /** Runs the filter on one row, so a typo is reported now and not in the middle of a run. */

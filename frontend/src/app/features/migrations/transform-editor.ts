@@ -40,6 +40,10 @@ interface ComputedRow {
   value: string;
 }
 
+/** Column types an incremental copy can follow: numbers, dates and timestamps (not floats or times of day). */
+const GROWING_TYPE =
+  /^(tinyint|smallint|int|integer|bigint|int2|int4|int8|smallserial|serial|serial2|serial4|serial8|bigserial|number|numeric|decimal|dec|date|datetime|datetime2|smalldatetime|datetimeoffset|timestamp|timestamptz)\b/;
+
 const KIND_HELP: Record<ComputedKind, string> = {
   CONSTANT: 'The same value in every row',
   NOW: 'The time the row is copied',
@@ -63,6 +67,7 @@ export class TransformEditor implements OnInit {
   readonly schema = input.required<string>();
   readonly spec = input.required<TableSpec>();
   readonly targetType = input<DatabaseType | null>(null);
+  readonly sourceType = input<DatabaseType | null>(null);
   readonly nameCase = input<NameCase>('TARGET_DEFAULT');
   readonly catalogue = input<TransformType[]>([]);
   /** Target table names already used by the other tables of the migration. */
@@ -85,6 +90,7 @@ export class TransformEditor implements OnInit {
   protected targetTable = '';
   protected whereClause = '';
   protected rowLimit: number | null = null;
+  protected incrementalColumn = '';
 
   /** Column whose transform picker is open, and the transform being edited ("column:index"). */
   protected readonly pickerFor = signal<string | null>(null);
@@ -113,6 +119,16 @@ export class TransformEditor implements OnInit {
     return this.rows().filter((r) => !q || r.source.toLowerCase().includes(q) || r.target.toLowerCase().includes(q));
   });
 
+  /** Columns an incremental copy can follow (the server checks the choice again). */
+  protected readonly growingColumns = computed(() =>
+    (this.detail()?.columns ?? []).filter((c) => {
+      const type = c.typeName.trim().toLowerCase();
+      // on SQL Server, timestamp is a row version (binary), not a time
+      if (this.sourceType() === 'SQLSERVER' && (type === 'timestamp' || type === 'rowversion')) return false;
+      return GROWING_TYPE.test(type);
+    }),
+  );
+
   protected readonly changeCount = computed(
     () =>
       this.rows().filter((r) => !r.include || r.target.trim() || r.targetDataType.trim() || r.transforms.length)
@@ -124,6 +140,7 @@ export class TransformEditor implements OnInit {
     this.targetTable = s.targetTable ?? '';
     this.whereClause = s.whereClause ?? '';
     this.rowLimit = s.rowLimit ?? null;
+    this.incrementalColumn = s.incrementalColumn ?? '';
     this.computedRows.set(
       (s.computedColumns ?? []).map((c) => ({
         target: c.target,
@@ -430,6 +447,9 @@ export class TransformEditor implements OnInit {
     if (this.takenNames().some((n) => n.toLowerCase() === target))
       e['targetTable'] = 'Another table of this migration already writes there';
     if (this.rowLimit != null && this.rowLimit < 1) e['rowLimit'] = 'Use 1 or more';
+    if (this.incrementalColumn && this.rowLimit != null) {
+      e['incrementalColumn'] = 'Remove the row limit: an incremental copy reads every new row';
+    }
     this.errors.set(e);
     return Object.keys(e).length === 0;
   }
@@ -459,6 +479,7 @@ export class TransformEditor implements OnInit {
       rowLimit: limit,
       columns,
       computedColumns: computed,
+      incrementalColumn: this.incrementalColumn || null,
     };
   }
 

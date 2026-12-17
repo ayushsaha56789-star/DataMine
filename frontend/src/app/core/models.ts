@@ -449,7 +449,11 @@ export const ACTIVE_STATUSES: MigrationStatus[] = ['QUEUED', 'RUNNING', 'STOPPIN
 export const RESUMABLE_STATUSES: MigrationStatus[] = ['FAILED', 'STOPPED'];
 
 export type TableTaskStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'STOPPED' | 'SKIPPED';
-export type LoadMode = 'APPEND' | 'TRUNCATE_INSERT';
+/**
+ * TRUNCATE_INSERT empties each target table first; APPEND adds rows; UPSERT updates the rows whose primary key is on
+ * the target and inserts the others.
+ */
+export type LoadMode = 'APPEND' | 'TRUNCATE_INSERT' | 'UPSERT';
 
 export interface MigrationOptions {
   chunkSize: number;
@@ -497,6 +501,11 @@ export interface TableSpec {
   rowLimit?: number | null;
   columns?: ColumnSpec[];
   computedColumns?: ComputedColumnSpec[];
+  /**
+   * Copy only rows whose value in this source column (a growing number, date or timestamp) is above where the last
+   * completed copy stopped. Needs the load mode APPEND or UPSERT and no row limit.
+   */
+  incrementalColumn?: string | null;
 }
 
 export const PORTABLE_TYPES = [
@@ -618,11 +627,20 @@ export interface TableTask {
   rowLimit?: number | null;
   columns?: ColumnSpec[] | null;
   computedColumns?: ComputedColumnSpec[] | null;
+  incrementalColumn?: string | null;
+  /** Where the next incremental copy starts (the highest value copied so far), null before the first. */
+  lastMark?: string | null;
+  /** The rows this run reads: above windowFrom (null: from the start) up to windowTo. */
+  windowFrom?: string | null;
+  windowTo?: string | null;
   status: TableTaskStatus;
   rowsTotal: number;
   rowsRead: number;
   rowsWritten: number;
   rowsSkipped: number;
+  /** Rows of rowsWritten that were new on the target; the others updated existing rows (UPSERT). */
+  rowsInserted?: number;
+  rowsUpdated?: number;
   progress: number;
   rowsPerSecond: number | null;
   startedAt: string | null;
@@ -643,6 +661,8 @@ export interface MigrationDetail extends MigrationSummary {
   startedBy: string | null;
   rowsRead: number;
   rowsSkipped: number;
+  /** Rows that updated an existing target row (UPSERT). */
+  rowsUpdated?: number;
   rowsPerSecond: number | null;
   /** Problems found by the finishing step (indexes, keys, identity, row counts). */
   warnings: number;

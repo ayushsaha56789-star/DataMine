@@ -11,6 +11,7 @@ import com.datamine.dialect.model.TableMeta;
 import com.datamine.dialect.transform.RowTransformer;
 import com.datamine.dialect.types.CanonicalType;
 import com.datamine.migration.config.MigrationProperties;
+import com.datamine.migration.domain.LoadMode;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.repository.TableTaskRepository;
@@ -29,6 +30,7 @@ import org.springframework.batch.infrastructure.item.ItemStreamException;
 import org.springframework.batch.infrastructure.item.ItemStreamReader;
 import org.springframework.batch.infrastructure.item.ItemStreamWriter;
 
+import java.nio.ByteBuffer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -38,8 +40,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -47,12 +53,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * Copies one table: a reader streaming source rows in primary-key order, a processor running the column
  * transforms, and a writer inserting chunks in JDBC batches (committed per chunk). Counters are saved in the step's
  * execution context at every commit, so a restart continues after the rows already written.
+ *
+ * <p>With the load mode UPSERT the writer updates the target rows that have the same primary key and inserts the
+ * others: a batch of UPDATEs first, then a batch of INSERTs for the rows no UPDATE found. The same statements work
+ * on every engine (no MERGE, whose large-object and type handling differs per engine). An incremental copy reads
+ * only the rows of its window (see {@link Window}) and saves the window's end as the next start once the table
+ * completes.
  */
 final class TableCopy implements StepExecutionListener {
 
     static final String READ = "datamine.read";
     static final String WRITTEN = "datamine.written";
     static final String SKIPPED = "datamine.skipped";
+    static final String UPDATED = "datamine.updated";
     private static final long PROGRESS_INTERVAL_MS = 500;
 
     private final RunContext ctx;
@@ -66,6 +79,7 @@ final class TableCopy implements StepExecutionListener {
     private final AtomicLong read = new AtomicLong();
     private final AtomicLong written = new AtomicLong();
     private final AtomicLong skipped = new AtomicLong();
+    private final AtomicLong updated = new AtomicLong();
     private final AtomicInteger loggedSkips = new AtomicInteger();
     private volatile long lastSaved;
     private volatile TableSetup setup;
@@ -89,6 +103,10 @@ final class TableCopy implements StepExecutionListener {
         this.clock = clock;
     }
 
+    private boolean upserting() {
+        return ctx.options().getLoadMode() == LoadMode.UPSERT;
+    }
+
     Reader reader() {
         return new Reader();
     }
@@ -109,7 +127,7 @@ final class TableCopy implements StepExecutionListener {
     synchronized TableSetup setup() {
         if (setup == null) {
             try (Connection c = sessions.open(ctx.source(), true, true, 0)) {
-                setup = TableSetup.load(c, ctx, task);
+                setup = TableSetup.load(c, ctx, task, tables.findById(task.id()).orElse(null));
             } catch (SQLException e) {
                 throw new ItemStreamException("Cannot read the source table: " + ConnectionTester.describe(e), e);
             }
@@ -130,6 +148,7 @@ final class TableCopy implements StepExecutionListener {
                 "Copying " + ctx.sourceSchema() + "." + task.sourceTable() + " → " + ctx.targetSchema() + "."
                         + task.targetTable()
                         + (s.transformer().isPassthrough() ? "" : " with column settings")
+                        + (upserting() ? ", inserting new rows and updating existing ones" : "")
                         + (s.ordered() ? "" : " (no primary key: rows are read in the database's own order)"));
     }
 
@@ -151,18 +170,22 @@ final class TableCopy implements StepExecutionListener {
                 ? 0
                 : Math.max(0.001, Duration.between(started, now).toMillis() / 1000.0);
         String skippedText = skipped.get() == 0 ? "" : ", " + skipped.get() + " rows skipped";
+        String split = upserting() ? " (" + updated.get() + " updated, " + (rows - updated.get()) + " inserted)" : "";
         switch (status) {
-            case COMPLETED ->
+            case COMPLETED -> {
                 logger.info(
                         ctx.migrationId(),
                         task.sourceTable(),
                         String.format(
                                 Locale.ROOT,
-                                "Done: %d rows written in %.1f s (%.0f rows/s)%s",
+                                "Done: %d rows written%s in %.1f s (%.0f rows/s)%s",
                                 rows,
+                                split,
                                 seconds,
                                 (rows - writtenAtStart) / seconds,
                                 skippedText));
+                advanceMark();
+            }
             case STOPPED ->
                 logger.warn(
                         ctx.migrationId(),
@@ -177,6 +200,26 @@ final class TableCopy implements StepExecutionListener {
         return null;
     }
 
+    /** The window was copied: the next incremental copy starts at its end. */
+    private void advanceMark() {
+        TableSetup s = setup;
+        Window window = s == null ? null : s.window();
+        if (window == null) return;
+        String next = window.next();
+        if (next != null && !Objects.equals(next, window.from())) tables.marked(task.id(), next);
+        if (next == null) return;
+        logger.info(
+                ctx.migrationId(),
+                task.sourceTable(),
+                "The next incremental copy reads rows with " + window.column()
+                        + (window.inclusiveFrom() ? " ≥ " : " > ")
+                        + next
+                        + (skipped.get() == 0
+                                ? ""
+                                : "; the " + skipped.get() + " skipped rows are read again only if their "
+                                        + window.column() + " changes"));
+    }
+
     private static String firstError(List<Throwable> failures) {
         if (failures == null || failures.isEmpty()) return "The table copy did not finish";
         String message = ConnectionTester.describe(failures.getFirst());
@@ -187,7 +230,7 @@ final class TableCopy implements StepExecutionListener {
         long now = System.currentTimeMillis();
         if (!force && now - lastSaved < PROGRESS_INTERVAL_MS) return;
         lastSaved = now;
-        tables.progress(task.id(), read.get(), written.get(), skipped.get());
+        tables.progress(task.id(), read.get(), written.get(), skipped.get(), updated.get());
     }
 
     /**
@@ -229,13 +272,25 @@ final class TableCopy implements StepExecutionListener {
             TableSetup s = setup();
             try {
                 connection = sessions.open(ctx.source(), true, false, 0);
-                statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
-                statement.setFetchSize(ctx.options().getFetchSize());
-                rows = statement.executeQuery(s.selectSql());
+                if (s.window() == null) {
+                    statement = connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+                    statement.setFetchSize(ctx.options().getFetchSize());
+                    rows = statement.executeQuery(s.selectSql());
+                } else {
+                    // a prepared statement only here: a filter using "?" as an operator (PostgreSQL JSON) still
+                    // works in full copies
+                    PreparedStatement ps = connection.prepareStatement(
+                            s.selectSql(), ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+                    statement = ps;
+                    ps.setFetchSize(ctx.options().getFetchSize());
+                    s.window().bind(ps, 1, ctx.sourceDialect());
+                    rows = ps.executeQuery();
+                }
                 types = s.readTypes().toArray(CanonicalType[]::new);
                 long resumeAfter = context.getLong(READ, 0L);
                 long alreadyWritten = context.getLong(WRITTEN, 0L);
-                if (ctx.attempt() > 1) {
+                // rows written again after an interruption are updates, so with UPSERT there is nothing to correct
+                if (ctx.attempt() > 1 && !upserting()) {
                     long ahead = rowsAheadOnTarget(alreadyWritten);
                     if (ahead > 0) {
                         resumeAfter += ahead;
@@ -259,6 +314,7 @@ final class TableCopy implements StepExecutionListener {
                 read.set(resumeAfter);
                 written.set(alreadyWritten);
                 skipped.set(context.getLong(SKIPPED, 0L));
+                updated.set(context.getLong(UPDATED, 0L));
                 writtenAtStart = written.get();
                 if (resumeAfter > 0) {
                     logger.info(
@@ -289,6 +345,7 @@ final class TableCopy implements StepExecutionListener {
             context.putLong(READ, read.get());
             context.putLong(WRITTEN, written.get());
             context.putLong(SKIPPED, skipped.get());
+            context.putLong(UPDATED, updated.get());
         }
 
         @Override
@@ -320,6 +377,13 @@ final class TableCopy implements StepExecutionListener {
         private ValueBinder binder;
         private String identityOff;
 
+        // UPSERT only
+        private int[] keyPositions;
+        private int[] setPositions;
+        private PreparedStatement update;
+        private String existsSql;
+        private PreparedStatement exists;
+
         @Override
         public void open(ExecutionContext context) {
             TableSetup s = setup();
@@ -335,6 +399,7 @@ final class TableCopy implements StepExecutionListener {
                 List<String> missing = new ArrayList<>();
                 types = new CanonicalType[outputs.size()];
                 notNull = new boolean[outputs.size()];
+                boolean[] generated = new boolean[outputs.size()];
                 boolean identity = false;
                 for (int i = 0; i < outputs.size(); i++) {
                     ColumnMeta column = table.column(outputs.get(i).name()).orElse(null);
@@ -345,6 +410,7 @@ final class TableCopy implements StepExecutionListener {
                     names.add(column.name());
                     types[i] = target.toCanonical(column);
                     notNull[i] = !column.nullable();
+                    generated[i] = column.autoIncrement();
                     identity |= column.autoIncrement();
                 }
                 if (!missing.isEmpty()) {
@@ -353,6 +419,7 @@ final class TableCopy implements StepExecutionListener {
                 }
                 insert =
                         connection.prepareStatement(SqlBuilder.insert(target, ctx.targetSchema(), table.name(), names));
+                if (upserting()) prepareUpsert(table, names, generated);
                 binder = new ValueBinder(target);
                 String qualified = target.qualify(ctx.targetSchema(), table.name());
                 String identityOn = identity ? target.identityInsert(qualified, true) : null;
@@ -373,20 +440,61 @@ final class TableCopy implements StepExecutionListener {
             }
         }
 
+        /**
+         * Finds the target's primary key among the written columns; the other columns (except generated ones) are
+         * the ones an update sets.
+         */
+        private void prepareUpsert(TableMeta table, List<String> names, boolean[] generated) throws SQLException {
+            List<String> key =
+                    table.primaryKey() == null ? List.of() : table.primaryKey().columns();
+            if (key.isEmpty()) {
+                throw new ItemStreamException("Insert or update needs a primary key on the target table " + table.name()
+                        + " to find existing rows, and it has none. Add one, or use another load mode.");
+            }
+            keyPositions = new int[key.size()];
+            List<String> absent = new ArrayList<>();
+            for (int k = 0; k < key.size(); k++) {
+                keyPositions[k] = -1;
+                for (int i = 0; i < names.size(); i++) {
+                    if (names.get(i).equalsIgnoreCase(key.get(k))) keyPositions[k] = i;
+                }
+                if (keyPositions[k] < 0) absent.add(key.get(k));
+            }
+            if (!absent.isEmpty()) {
+                throw new ItemStreamException("Insert or update finds rows by the primary key of " + table.name()
+                        + ", but " + String.join(", ", absent) + " is not among the copied columns");
+            }
+            List<String> keyNames = new ArrayList<>();
+            for (int position : keyPositions) keyNames.add(names.get(position));
+            List<String> setNames = new ArrayList<>();
+            List<Integer> set = new ArrayList<>();
+            for (int i = 0; i < names.size(); i++) {
+                int position = i;
+                boolean isKey = Arrays.stream(keyPositions).anyMatch(k -> k == position);
+                if (!isKey && !generated[i]) {
+                    set.add(i);
+                    setNames.add(names.get(i));
+                }
+            }
+            setPositions = set.stream().mapToInt(Integer::intValue).toArray();
+            Dialect target = ctx.targetDialect();
+            if (!setNames.isEmpty()) {
+                update = connection.prepareStatement(
+                        SqlBuilder.update(target, ctx.targetSchema(), table.name(), setNames, keyNames));
+            }
+            existsSql = SqlBuilder.exists(target, ctx.targetSchema(), table.name(), keyNames);
+        }
+
         @Override
         public void write(Chunk<? extends Object[]> chunk) {
+            int inserted;
             try {
-                for (Object[] row : chunk) {
-                    for (int i = 0; i < row.length; i++) {
-                        binder.bind(insert, i + 1, row[i], types[i], Integer.MIN_VALUE, notNull[i]);
-                    }
-                    insert.addBatch();
-                }
-                insert.executeBatch();
+                inserted = upserting() ? upsert(chunk.getItems()) : insert(chunk.getItems());
                 connection.commit();
             } catch (SQLException | RuntimeException e) {
                 try {
                     insert.clearBatch();
+                    if (update != null) update.clearBatch();
                     connection.rollback();
                 } catch (SQLException ignored) {
                     // the original error is what matters
@@ -397,7 +505,76 @@ final class TableCopy implements StepExecutionListener {
                 throw new RowWriteException(where + ": " + ConnectionTester.describe(e), e);
             }
             written.addAndGet(chunk.size());
+            updated.addAndGet(chunk.size() - inserted);
             saveProgress(false);
+        }
+
+        /** @return rows inserted */
+        private int insert(List<? extends Object[]> rows) throws SQLException {
+            for (Object[] row : rows) {
+                bindAll(insert, row);
+                insert.addBatch();
+            }
+            if (!rows.isEmpty()) insert.executeBatch();
+            return rows.size();
+        }
+
+        /**
+         * Updates the rows whose key is on the target, then inserts the others. A key repeated within the chunk
+         * is inserted once, with its last row (the earlier ones count as updates of it).
+         *
+         * @return rows inserted
+         */
+        private int upsert(List<? extends Object[]> rows) throws SQLException {
+            boolean[] found = new boolean[rows.size()];
+            if (update != null) {
+                for (Object[] row : rows) {
+                    int index = 1;
+                    for (int position : setPositions) index = bind(update, index, row, position);
+                    for (int position : keyPositions) index = bind(update, index, row, position);
+                    update.addBatch();
+                }
+                int[] counts = update.executeBatch();
+                for (int i = 0; i < rows.size(); i++) {
+                    int count = i < counts.length ? counts[i] : Statement.SUCCESS_NO_INFO;
+                    // some drivers do not report per-row counts for batches: ask
+                    found[i] = count > 0 || (count == Statement.SUCCESS_NO_INFO && exists(rows.get(i)));
+                }
+            } else {
+                for (int i = 0; i < rows.size(); i++) found[i] = exists(rows.get(i));
+            }
+            Map<List<Object>, Object[]> fresh = new LinkedHashMap<>();
+            for (int i = 0; i < rows.size(); i++) {
+                if (!found[i]) fresh.put(key(rows.get(i)), rows.get(i));
+            }
+            return insert(new ArrayList<>(fresh.values()));
+        }
+
+        private boolean exists(Object[] row) throws SQLException {
+            if (exists == null) exists = connection.prepareStatement(existsSql);
+            int index = 1;
+            for (int position : keyPositions) index = bind(exists, index, row, position);
+            try (ResultSet rs = exists.executeQuery()) {
+                return rs.next();
+            }
+        }
+
+        private List<Object> key(Object[] row) {
+            List<Object> key = new ArrayList<>(keyPositions.length);
+            for (int position : keyPositions) {
+                Object value = row[position];
+                key.add(value instanceof byte[] bytes ? ByteBuffer.wrap(bytes) : value);
+            }
+            return key;
+        }
+
+        private void bindAll(PreparedStatement ps, Object[] row) throws SQLException {
+            for (int i = 0; i < row.length; i++) bind(ps, i + 1, row, i);
+        }
+
+        private int bind(PreparedStatement ps, int index, Object[] row, int position) throws SQLException {
+            binder.bind(ps, index, row[position], types[position], Integer.MIN_VALUE, notNull[position]);
+            return index + 1;
         }
 
         @Override
@@ -411,8 +588,12 @@ final class TableCopy implements StepExecutionListener {
                 }
             }
             closeQuietly(insert);
+            closeQuietly(update);
+            closeQuietly(exists);
             closeQuietly(connection);
             insert = null;
+            update = null;
+            exists = null;
             connection = null;
             identityOff = null;
         }

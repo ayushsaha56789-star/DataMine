@@ -646,6 +646,31 @@ function rowsFor(m: SimMigration, spec: Pick<TableSpec, 'sourceTable' | 'whereCl
   if (spec.rowLimit) n = Math.min(n, spec.rowLimit);
   return n;
 }
+/** Column types an incremental copy can follow (as the server accepts them). */
+const GROWING_TYPE =
+  /^(tinyint|smallint|int|integer|bigint|int2|int4|int8|smallserial|serial|bigserial|number|numeric|decimal|dec|date|datetime|datetime2|smalldatetime|datetimeoffset|timestamp|timestamptz)\b/;
+
+function targetRows(m: SimMigration, t: SimTable): number {
+  const tgt = conn(m.targetConnectionId);
+  const key = Object.keys(tgt.schemas).find((k) => k.toLowerCase() === m.targetSchema.toLowerCase());
+  const found = key ? findTable(tgt, key, t.targetTable) : null;
+  return found ? rowsOf(found) : 0;
+}
+/** Fixes what a new run reads: every row, or for an incremental table the rows past the last mark. */
+function planRun(m: SimMigration, t: SimTable): void {
+  const all = rowsFor(m, t);
+  t.targetBefore = m.options.loadMode === 'TRUNCATE_INSERT' ? 0 : targetRows(m, t);
+  if (t.incrementalColumn) {
+    t.windowFrom = t.lastMark ?? null;
+    t.rowsTotal = t.lastMark ? Math.max(1, Math.round(all * (t.markIsTime ? 0.04 : 0.012))) : all;
+    t.windowTo = t.markIsTime ? iso().slice(0, 23) : String(t.lastMark ? Number(t.lastMark) + t.rowsTotal : all);
+  } else {
+    t.windowFrom = t.windowTo = null;
+    t.rowsTotal = all;
+  }
+  t.updateShare =
+    m.options.loadMode !== 'UPSERT' || t.targetBefore === 0 ? 0 : t.incrementalColumn && t.lastMark ? 0.7 : 0.98;
+}
 /** Rows a transform chain refuses (date and number parsing hit a few bad values in the sample data). */
 function badRowsFor(spec: TableSpec): number {
   return (spec.columns ?? []).some((c) =>
@@ -745,8 +770,21 @@ function beginRun(m: SimMigration, user: MockUser, fresh: boolean): void {
       });
     log(m, 'INFO', `Run ${m.run} started by ${user.username}`);
     log(m, 'INFO', `Prepare: checking ${m.tables.length} table(s) on ${m.targetConnectionName}.${m.targetSchema}`);
+    for (const t of m.tables) planRun(m, t);
     prepare(m);
-    for (const t of m.tables) log(m, 'INFO', `Counted ${fmt(t.rowsTotal)} rows to copy`, t.sourceTable);
+    for (const t of m.tables) {
+      if (t.incrementalColumn) {
+        const after = m.options.loadMode === 'UPSERT' ? 'from' : 'after';
+        log(
+          m,
+          'INFO',
+          t.windowFrom
+            ? `Incremental by ${t.incrementalColumn}: rows ${after} ${t.windowFrom} up to ${t.windowTo} (${fmt(t.rowsTotal)} rows)`
+            : `Incremental by ${t.incrementalColumn}: first copy, every row up to ${t.windowTo} (${fmt(t.rowsTotal)} rows)`,
+          t.sourceTable,
+        );
+      } else log(m, 'INFO', `Counted ${fmt(t.rowsTotal)} rows to copy`, t.sourceTable);
+    }
   } else {
     m.attempt += 1;
     m.emitted = m.emitted.filter((k) => k.startsWith('done:'));
@@ -777,7 +815,7 @@ function setRows(m: SimMigration, t: SimTable): void {
   const key = Object.keys(tgt.schemas).find((k) => k.toLowerCase() === m.targetSchema.toLowerCase());
   if (!key) return;
   const made = tgt.schemas[key].created.find((x) => x.name.toLowerCase() === t.targetTable.toLowerCase());
-  if (made) made.rows = Math.max(made.rows, t.rowsWritten);
+  if (made) made.rows = t.targetBefore + (t.rowsWritten - Math.round(t.rowsWritten * t.updateShare));
 }
 /** Moves a running migration forward to "now". */
 function tick(m: SimMigration): void {
@@ -850,17 +888,33 @@ function tick(m: SimMigration): void {
       t.durationMs = t.plannedMs;
       t.rowsRead = t.rowsWritten + t.rowsSkipped;
       setRows(m, t);
-      if (once(m, `done:${t.id}`))
+      if (once(m, `done:${t.id}`)) {
+        const updated = Math.round(t.rowsWritten * t.updateShare);
+        const split =
+          m.options.loadMode === 'UPSERT' ? ` (${fmt(updated)} updated, ${fmt(t.rowsWritten - updated)} inserted)` : '';
         log(
           m,
           'INFO',
-          `Done: ${fmt(t.rowsWritten)} rows in ${(t.plannedMs / 1000).toFixed(1)} s`,
+          `Done: ${fmt(t.rowsWritten)} rows written${split} in ${(t.plannedMs / 1000).toFixed(1)} s`,
           t.sourceTable,
           startMs + t.plannedMs,
         );
+        if (t.incrementalColumn && t.windowTo) {
+          t.lastMark = t.windowTo;
+          log(
+            m,
+            'INFO',
+            `The next incremental copy reads rows with ${t.incrementalColumn} ${m.options.loadMode === 'UPSERT' ? '≥' : '>'} ${t.lastMark}`,
+            t.sourceTable,
+            startMs + t.plannedMs,
+          );
+        }
+      }
     }
   }
   for (const t of m.tables) {
+    t.rowsUpdated = Math.round(t.rowsWritten * t.updateShare);
+    t.rowsInserted = t.rowsWritten - t.rowsUpdated;
     t.progress = t.rowsTotal
       ? Math.min(100, Math.round(((t.rowsWritten + t.rowsSkipped) / t.rowsTotal) * 1000) / 10)
       : t.status === 'COMPLETED'
@@ -907,7 +961,7 @@ function tick(m: SimMigration): void {
     if (m.options.validateRowCounts) {
       for (const t of m.tables) {
         t.validation = 'MATCH';
-        t.targetRowCount = t.rowsWritten;
+        t.targetRowCount = t.targetBefore + (t.rowsInserted ?? t.rowsWritten);
       }
       log(m, 'INFO', `Finish: row counts match on ${m.tables.length} table(s)`);
     }
@@ -927,6 +981,7 @@ function totals(m: SimMigration) {
   const rowsTotal = m.tables.reduce((n, t) => n + t.rowsTotal, 0);
   const rowsWritten = m.tables.reduce((n, t) => n + t.rowsWritten, 0);
   const rowsSkipped = m.tables.reduce((n, t) => n + t.rowsSkipped, 0);
+  const rowsUpdated = m.tables.reduce((n, t) => n + (t.rowsUpdated ?? 0), 0);
   const running = m.tables.filter((t) => t.status === 'RUNNING');
   const start = m.startedAt ? new Date(m.startedAt).getTime() : null;
   const end = m.endedAt ? new Date(m.endedAt).getTime() : now();
@@ -934,6 +989,7 @@ function totals(m: SimMigration) {
     rowsTotal,
     rowsWritten,
     rowsSkipped,
+    rowsUpdated,
     rowsRead: rowsWritten + rowsSkipped,
     progress: rowsTotal
       ? Math.min(100, Math.round(((rowsWritten + rowsSkipped) / rowsTotal) * 1000) / 10)
@@ -988,12 +1044,23 @@ function detail(m: SimMigration): MigrationDetail {
     startedBy: m.startedBy,
     rowsRead: t.rowsRead,
     rowsSkipped: t.rowsSkipped,
+    rowsUpdated: t.rowsUpdated,
     rowsPerSecond: t.rowsPerSecond,
     warnings: m.warnings,
     errorMessage: m.errorMessage,
-    tables: m.tables.map(({ startOffset: _a, plannedMs: _b, base: _c, badRows: _d, failAt: _e, ...task }) => ({
-      ...task,
-    })),
+    tables: m.tables.map(
+      ({
+        startOffset: _a,
+        plannedMs: _b,
+        base: _c,
+        badRows: _d,
+        failAt: _e,
+        updateShare: _f,
+        targetBefore: _g,
+        markIsTime: _h,
+        ...task
+      }) => ({ ...task }),
+    ),
   };
 }
 function migration(id: string): SimMigration {
@@ -1039,6 +1106,24 @@ function createMigration(r: MigrationRequest, user: MockUser, startNow: boolean)
     }
     if (spec.whereClause && /;|--|\/\*/.test(spec.whereClause))
       errors[`tables[${i}].whereClause`] = 'A filter cannot contain ; or comments';
+    let incrementalColumn: string | null = null;
+    let markIsTime = false;
+    if (spec.incrementalColumn?.trim()) {
+      const key = `tables[${i}].incrementalColumn`;
+      const col = d?.columns.find((c) => c.name.toLowerCase() === spec.incrementalColumn!.trim().toLowerCase());
+      const type = col?.typeName.trim().toLowerCase() ?? '';
+      if (!col) errors[key] = `${spec.sourceTable} has no column ${spec.incrementalColumn.trim()}`;
+      else if (!GROWING_TYPE.test(type))
+        errors[key] = `${col.name} is ${col.displayType}: choose a number, date or timestamp column whose values grow`;
+      else if (o.loadMode === 'TRUNCATE_INSERT')
+        errors[key] =
+          'An incremental copy adds to the target: choose the load mode "append" or "insert or update" instead of emptying the target first';
+      else if (spec.rowLimit) errors[key] = 'An incremental copy cannot have a row limit: remove one of the two';
+      if (col) {
+        incrementalColumn = col.name;
+        markIsTime = /date|time/.test(type);
+      }
+    }
     const target = spec.targetTable?.trim() || applyCase(found?.name ?? spec.sourceTable, tgt.type, o.nameCase);
     if (names.has(target.toLowerCase())) errors[`tables[${i}].targetTable`] = `Two tables would write to ${target}`;
     names.add(target.toLowerCase());
@@ -1050,11 +1135,17 @@ function createMigration(r: MigrationRequest, user: MockUser, startNow: boolean)
       rowLimit: spec.rowLimit ?? null,
       columns: spec.columns ?? [],
       computedColumns: spec.computedColumns ?? [],
+      incrementalColumn,
+      lastMark: null,
+      windowFrom: null,
+      windowTo: null,
       status: 'PENDING',
       rowsTotal: 0,
       rowsRead: 0,
       rowsWritten: 0,
       rowsSkipped: 0,
+      rowsInserted: 0,
+      rowsUpdated: 0,
       progress: 0,
       rowsPerSecond: null,
       startedAt: null,
@@ -1068,6 +1159,9 @@ function createMigration(r: MigrationRequest, user: MockUser, startNow: boolean)
       base: 0,
       badRows: badRowsFor(spec),
       failAt: null,
+      updateShare: 0,
+      targetBefore: 0,
+      markIsTime,
     };
     return t;
   });
@@ -1328,6 +1422,29 @@ function seedMigrations(): void {
   archive.stopRequestedAt = archive.runStartedAt + archive.tables[1].startOffset + archive.tables[1].plannedMs * 0.37;
   log(archive, 'WARN', 'Stop requested by omar', null, archive.stopRequestedAt);
   tick(archive);
+
+  const ledgerSync = make(
+    {
+      name: 'Ledger sync (incremental)',
+      description: 'Keeps the ledger copy current: each run reads only entries booked or changed since the last one',
+      sourceConnectionId: 'c-db2-fin',
+      sourceSchema: 'FIN',
+      targetConnectionId: 'c-pg-analytics',
+      targetSchema: 'staging',
+      tables: [
+        { sourceTable: 'LEDGER_ENTRIES', incrementalColumn: 'BOOKED_AT' },
+        { sourceTable: 'ACCOUNTS', incrementalColumn: 'ID' },
+      ],
+      options: { ...defaults(), loadMode: 'UPSERT', parallelism: 2 },
+    },
+    admin,
+  );
+  for (const ago of [30 * 3600000, 6 * 3600000, 40 * 60000]) {
+    finishAll(ledgerSync, admin, ago, 'COMPLETED');
+    // the marks are times of the (backdated) runs, as the source would have them
+    for (const t of ledgerSync.tables)
+      if (t.markIsTime && t.lastMark) t.lastMark = t.windowTo = iso(ledgerSync.runStartedAt).slice(0, 23);
+  }
 
   make(
     {
@@ -2006,6 +2123,36 @@ on('POST', '/migrations/:id/restart', ({ user, m }) => {
     throw new Problem(409, 'Only a failed or stopped migration can be resumed');
   beginRun(mig, user, false);
   audit(user.username, 'migration-service', 'MIGRATION_RESTART', mig.name);
+  return detail(mig);
+});
+on('POST', '/migrations/:id/reset-incremental', ({ user, m, q }) => {
+  need(user, 'MIGRATION_RUN');
+  const mig = migration(m[1]);
+  tick(mig);
+  if (ACTIVE.includes(mig.status))
+    throw new Problem(409, `Wait until the run has finished (the migration is ${mig.status})`);
+  const tableId = q('tableId');
+  const chosen = mig.tables.filter((t) => t.incrementalColumn && (!tableId || t.id === Number(tableId)));
+  if (!chosen.length)
+    throw tableId
+      ? new Problem(404, `No incremental table with id ${tableId}`)
+      : new Problem(409, 'This migration has no incremental tables');
+  for (const t of chosen) t.lastMark = null;
+  const one = tableId ? chosen[0].sourceTable : null;
+  log(
+    mig,
+    'INFO',
+    `Incremental copy reset by ${user.username}: the next run reads ${one ? 'this table' : 'every incremental table'} from the start`,
+    one,
+  );
+  audit(
+    user.username,
+    'migration-service',
+    'MIGRATION_RESET_INCREMENTAL',
+    mig.name,
+    'SUCCESS',
+    one ?? `${chosen.length} table(s)`,
+  );
   return detail(mig);
 });
 on('DELETE', '/migrations/:id', ({ user, m }) => {

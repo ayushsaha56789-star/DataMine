@@ -16,6 +16,13 @@ export function num(n: number | null | undefined, digits = 0): string {
     : n.toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 }
 
+/** A high-water mark of an incremental copy, for reading: 2026-12-17 13:34:08.365, or 1,000,000 for an id. */
+export function mark(value: string | null | undefined): string {
+  if (value == null || value === '') return '—';
+  if (/^-?\d+$/.test(value)) return intFmt.format(BigInt(value)); // exact, even past 2^53
+  return value.replace(/^(\d{4}-\d{2}-\d{2})T/, '$1 ');
+}
+
 export function duration(ms: number | null | undefined): string {
   if (ms == null || ms < 0) return '—';
   if (ms < 1000) return `${Math.round(ms)} ms`;

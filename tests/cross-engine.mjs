@@ -9,7 +9,7 @@
 // Start DataMine first (scripts/start.sh, or docker compose up) and the samples (scripts/sample-pg.sh start,
 // or docker compose -f compose.samples.yml up -d). Settings: tests/README.md. Each run replaces the tables in
 // the warehouse schemas; the source schema shop is only read.
-import { annotate, Api, EXPECTED_ROWS, SAMPLES, sleep, summary } from './lib/common.mjs';
+import { annotate, Api, EXPECTED_ROWS, SAMPLES, sampleConnections, sleep, summary } from './lib/common.mjs';
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -31,40 +31,7 @@ await api.login();
 console.log(`DataMine at ${api.base}, signed in.\n\nSample databases`);
 
 // ---- 1. one saved connection per sample ("Sample PostgreSQL", ...), kept up to date and tested
-const ready = [];
-for (const key of wanted) {
-  const sample = SAMPLES[key];
-  const name = `Sample ${sample.label}`;
-  const body = {
-    name,
-    environment: 'DEV',
-    description: 'DataMine sample database (samples/README.md)',
-    tags: ['sample'],
-    ...sample.request,
-  };
-  const found = (await api.get(`/connections?search=${encodeURIComponent(name)}`)).find(
-    (c) => c.name.toLowerCase() === name.toLowerCase(),
-  );
-  const conn = found ? await api.put(`/connections/${found.id}`, body) : await api.post('/connections', body);
-  const test = await api.post(`/connections/${conn.id}/test`);
-  const where = `${sample.request.host}:${sample.request.port}/${sample.request.database}`;
-  if (!test.success) {
-    console.log(`  skip  ${sample.label.padEnd(11)} ${where}  (${test.message.split('\n')[0].slice(0, 110)})`);
-    if (required) annotate('error', `${sample.label} sample does not answer`, test.message);
-    continue;
-  }
-  const counts = {};
-  for (const table of Object.keys(EXPECTED_ROWS)) {
-    counts[table] = (await api.get(`/connections/${conn.id}/tables/count?schema=shop&table=${table}`)).rows;
-  }
-  const intact = Object.entries(EXPECTED_ROWS).every(([t, n]) => counts[t] === n);
-  if (!intact) annotate('warning', `${sample.label}: shop differs from the sample`, JSON.stringify(counts));
-  console.log(
-    `  ok    ${sample.label.padEnd(11)} ${where}  ${test.databaseProduct} ${test.databaseVersion}` +
-      (intact ? '' : `  (shop differs from the sample: ${JSON.stringify(counts)})`),
-  );
-  ready.push({ key, label: sample.label, conn });
-}
+const ready = await sampleConnections(api, wanted, { required, checkShop: true });
 if (!ready.length) {
   console.log('\nNo sample database answers. Start one: scripts/sample-pg.sh start, or see samples/README.md.');
   process.exit(1);

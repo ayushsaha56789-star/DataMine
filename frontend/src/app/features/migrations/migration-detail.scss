@@ -343,3 +343,27 @@
     grid-column: 1 / 2;
   }
 }
+
+.incr {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--a-rgb), 0.25);
+  background: rgba(var(--a-rgb), 0.06);
+  > dm-icon {
+    flex: none;
+    font-size: 20px;
+    color: var(--accent-ink);
+  }
+  > div {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+  }
+  code {
+    font-size: 0.8rem;
+  }
+}

@@ -98,6 +98,12 @@ export interface SimTable extends TableTask {
   base: number;
   badRows: number;
   failAt: number | null;
+  /** Share of the written rows that update an existing target row (UPSERT). */
+  updateShare: number;
+  /** Rows on the target table before this run. */
+  targetBefore: number;
+  /** The incremental column holds a time (else a growing number). */
+  markIsTime: boolean;
 }
 
 export interface SimMigration {

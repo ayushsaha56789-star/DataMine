@@ -100,6 +100,8 @@ export class MigrationWizardPage {
     this.selected().map((t) => this.specs()[t] ?? { sourceTable: t }),
   );
   protected readonly customized = computed(() => this.tableSpecs().filter((s) => this.isCustom(s)).length);
+  /** Tables that copy only new or changed rows. */
+  protected readonly incremental = computed(() => this.tableSpecs().filter((s) => !!s.incrementalColumn).length);
 
   protected readonly canNext = computed(() => {
     switch (this.step()) {
@@ -159,7 +161,14 @@ export class MigrationWizardPage {
   }
 
   protected isCustom(s: TableSpec): boolean {
-    return !!(s.targetTable || s.whereClause || s.rowLimit || s.columns?.length || s.computedColumns?.length);
+    return !!(
+      s.targetTable ||
+      s.whereClause ||
+      s.rowLimit ||
+      s.columns?.length ||
+      s.computedColumns?.length ||
+      s.incrementalColumn
+    );
   }
 
   protected settingsOf(s: TableSpec): string[] {
@@ -172,6 +181,7 @@ export class MigrationWizardPage {
     if (s.targetTable) out.push(`→ ${s.targetTable}`);
     if (s.whereClause) out.push('filtered');
     if (s.rowLimit) out.push(`first ${s.rowLimit} rows`);
+    if (s.incrementalColumn) out.push(`new rows by ${s.incrementalColumn}`);
     if (renamed) out.push(`${renamed} renamed`);
     if (dropped) out.push(`${dropped} dropped`);
     if (retyped) out.push(`${retyped} retyped`);
@@ -194,6 +204,11 @@ export class MigrationWizardPage {
     this.specs.update((m) => ({ ...m, [spec.sourceTable]: spec }));
     this.editing.set(null);
     this.toast.success('Settings saved', spec.sourceTable);
+    if (spec.incrementalColumn && this.options().loadMode === 'TRUNCATE_INSERT') {
+      // emptying the target first would throw away what the earlier runs copied
+      this.setLoadMode('UPSERT');
+      this.toast.info('Load mode is now “insert or update”', 'Incremental copies add to the target');
+    }
   }
 
   resetSpec(table: string): void {
@@ -221,6 +236,10 @@ export class MigrationWizardPage {
 
   protected setLoadMode(m: LoadMode): void {
     this.setOption('loadMode', m);
+  }
+
+  protected modeLabel(m: LoadMode): string {
+    return m === 'APPEND' ? 'Append' : m === 'UPSERT' ? 'Insert or update' : 'Replace';
   }
 
   // ── Create ──────────────────────────────────────────────────
@@ -321,6 +340,7 @@ export class MigrationWizardPage {
             rowLimit: t.rowLimit ?? null,
             columns: t.columns ?? [],
             computedColumns: t.computedColumns ?? [],
+            incrementalColumn: t.incrementalColumn ?? null,
           };
           // The saved target name is the derived one unless it was set; keep it only when it differs.
           if (spec.targetTable === deriveName(t.sourceTable, m.targetType, m.options.nameCase)) spec.targetTable = null;

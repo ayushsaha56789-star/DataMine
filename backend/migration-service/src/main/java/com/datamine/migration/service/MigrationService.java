@@ -259,6 +259,41 @@ public class MigrationService {
         migrations.setPendingKeys(m.getId(), null);
     }
 
+    // ------------------------------------------------------------------ incremental copies
+
+    private record Reset(String migration, String what, String table) {}
+
+    /**
+     * The next run reads every row again: all incremental tables of the migration, or the one given. For when the
+     * target was emptied, or the source reloaded with older values.
+     */
+    public MigrationDetail resetIncremental(Long id, Long tableId) {
+        Reset reset = tx.execute(s -> {
+            Migration m = find(id);
+            if (m.getStatus().isActive()) {
+                throw ApiException.conflict("Wait until the run has finished (the migration is " + m.getStatus() + ")");
+            }
+            List<TableTask> chosen = m.getTables().stream()
+                    .filter(t -> t.getIncrementalColumn() != null)
+                    .filter(t -> tableId == null || t.getId().equals(tableId))
+                    .toList();
+            if (chosen.isEmpty()) {
+                if (tableId != null) throw ApiException.notFound("Incremental table", tableId);
+                throw ApiException.conflict("This migration has no incremental tables");
+            }
+            chosen.forEach(TableTask::resetMark);
+            String table = tableId == null ? null : chosen.getFirst().getSourceTable();
+            return new Reset(m.getName(), table == null ? chosen.size() + " table(s)" : table, table);
+        });
+        logger.info(
+                id,
+                reset.table(),
+                "Incremental copy reset by " + CurrentUser.username() + ": the next run reads "
+                        + (reset.table() == null ? "every incremental table" : "this table") + " from the start");
+        audit.success("MIGRATION_RESET_INCREMENTAL", reset.migration(), reset.what());
+        return get(id);
+    }
+
     // ------------------------------------------------------------------ reading
 
     public MigrationDetail get(Long id) {
@@ -367,7 +402,9 @@ public class MigrationService {
                         t.getRowLimit(),
                         json.columns(t.getColumnsJson()),
                         json.computed(t.getComputedJson()),
-                        t.isLargeColumns()))
+                        t.isLargeColumns(),
+                        t.getIncrementalColumn(),
+                        t.getLastMark()))
                 .toList();
         return new RunContext(
                 m.getId(),

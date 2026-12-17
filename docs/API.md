@@ -369,6 +369,9 @@ Newest first. Connection names are copied when the run happens, so history still
   stop after their current chunk) (`MIGRATION_RUN`)
 * `POST /api/migrations/{id}/restart` → `MigrationDetail` — resume a `FAILED`/`STOPPED` run where it left off
   (`MIGRATION_RUN` + `CONNECTION_USE`)
+* `POST /api/migrations/{id}/reset-incremental?tableId=` → `MigrationDetail` — the next run of the incremental
+  tables reads every row again (only the table `tableId` when given; its saved mark is cleared). Not while queued
+  or running (`409`); `404` for a `tableId` that is not an incremental table of the migration (`MIGRATION_RUN`)
 * `DELETE /api/migrations/{id}` → `204` (not while queued or running; `MIGRATION_RUN`)
 * `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
 * `GET /api/migrations/stats` (`MIGRATION_READ`)
@@ -386,13 +389,15 @@ How a migration runs (one Spring Batch job per run):
 1. **Prepare**: checks every table; creates missing target tables when `createMissingTables` is on (with the
    column settings applied and custom type rules from schema sync; indexes and foreign keys come later); removes
    foreign keys on, or pointing to, existing target tables (see below); empties targets for `TRUNCATE_INSERT`
-   (TRUNCATE, or DELETE when the engine refuses); counts the source rows for progress.
+   (TRUNCATE, or DELETE when the engine refuses); for `UPSERT`, checks that each existing target has a primary
+   key made of copied columns; fixes the window of each incremental table (below); counts the source rows for
+   progress.
 2. **Copy**: tables in parallel (at most `parallelism`); each is a chunk step: reader (rows in primary-key order)
    → transform processor → writer (JDBC batches, one commit per chunk). Tables with large columns (CLOB, BLOB, JSON,
    XML) use chunks of at most 100 rows.
 3. **Finish**: indexes and foreign keys for the tables this run created (`includeIndexes`, `applyForeignKeys`),
    the removed foreign keys added back, identity columns moved past the copied values (`resetIdentity`), row counts
-   checked (`validateRowCounts`: the target holds exactly the rows before the run plus the rows written). Problems
+   checked (`validateRowCounts`: the target holds exactly the rows before the run plus the rows inserted). Problems
    here are warnings (`COMPLETED_WITH_WARNINGS`), not failures.
 
 * **Foreign keys of existing tables** are removed for the load so tables can be copied in parallel and in any order,
@@ -416,6 +421,31 @@ How a migration runs (one Spring Batch job per run):
 * **Target names** of created tables follow `nameCase`; constraint names that contain the source table's name follow
   a renamed table (`messy_pkey` → `messy_strict_pkey`).
 
+**Load modes** (`options.loadMode`)
+* `TRUNCATE_INSERT` (default): the target is emptied first, then filled.
+* `APPEND`: rows are inserted after what the target holds.
+* `UPSERT` ("insert or update"): rows whose primary key is already in the target are updated, the others are
+  inserted, the same way on every engine: per chunk, one batch of `UPDATE ... WHERE key = ?`, then one batch of
+  `INSERT` for the rows the update did not find. The target needs a primary key, and all its columns must be among
+  the copied columns (else `Prepare` fails with the reason). Identity (generated) columns are not updated. When a
+  key appears twice in a chunk, the last row wins. Rows are counted as `rowsUpdated` and `rowsInserted`
+  (`rowsWritten` is their sum).
+
+**Incremental tables** (`tables[].incrementalColumn`): each run reads only the rows added or changed since the
+last completed run, by a column whose values only grow: a number (an id) or a date or timestamp (a last-change
+time). Types: `SMALLINT, INTEGER, BIGINT, DECIMAL, DATE, TIMESTAMP, TIMESTAMP_TZ` (and `TINYINT`).
+* The prepare step fixes the window of the run: up to the current maximum of the column (with the table's
+  `whereClause`), from the mark saved by the last completed run. The first run (no mark) reads every row up to the
+  maximum, plus the rows where the column is null. Later runs read `column > mark` with `APPEND`, and
+  `column >= mark` with `UPSERT` (rows that share the mark's value are read again and simply updated).
+* When the table completes, its mark moves to the end of the window, even if some rows were skipped as bad rows
+  (they are read again only if their value grows). A failed or stopped run keeps the old mark; `restart` continues
+  in the same window.
+* Rows deleted in the source stay in the target, and rows whose column is null are copied by the first run only.
+* Not with `TRUNCATE_INSERT` or a `rowLimit` (`400`, on `tables[i].incrementalColumn`, as for an unknown column or
+  a type that cannot grow).
+* `POST .../reset-incremental` makes the next run read every row again.
+
 `MigrationRequest`
 ```json
 { "name": "HR to Postgres", "description": "optional",
@@ -429,7 +459,8 @@ How a migration runs (one Spring Batch job per run):
   "startNow": true }
 ```
 `tables` empty = all tables of the source schema. `targetTable` null = derived with `nameCase`.
-`loadMode`: `APPEND | TRUNCATE_INSERT`. `maxErrorRows`: rows per table that may be skipped (logged) before the table fails.
+`loadMode`: `APPEND | TRUNCATE_INSERT | UPSERT`. `maxErrorRows`: rows per table that may be skipped (logged) before
+the table fails. A table entry may also name an `incrementalColumn` (above).
 
 ### Transforming data while migrating (optional, per table)
 
@@ -437,6 +468,7 @@ Every table entry (`TableSpec`) may also carry transformation settings. Columns 
 are copied 1:1, so an empty/absent `columns` means "copy as is".
 ```json
 { "sourceTable": "EMPLOYEES", "targetTable": "STAFF", "whereClause": "STATUS <> 'X'", "rowLimit": 1000,
+  "incrementalColumn": null,
   "columns": [
     { "source": "EMAIL", "target": "EMAIL_ADDRESS", "include": true, "targetDataType": "VARCHAR(320)",
       "transforms": [{ "type": "TRIM" }, { "type": "LOWERCASE" }] },
@@ -507,16 +539,23 @@ At run time such rows count against `maxErrorRows`.
 ```json
 { "description": null, "sourceConnectionId": "uuid", "targetConnectionId": "uuid",
   "options": MigrationOptions, "run": 1, "startedBy": "admin", "rowsRead": 45300, "rowsSkipped": 0,
-  "rowsPerSecond": 5521.4, "warnings": 0, "errorMessage": null,
+  "rowsUpdated": 0, "rowsPerSecond": 5521.4, "warnings": 0, "errorMessage": null,
   "tables": [{ "id": 31, "sourceTable": "EMPLOYEES", "targetTable": "employees", "whereClause": null,
                "rowLimit": null, "columns": [], "computedColumns": [],
+               "incrementalColumn": "UPDATED_AT", "lastMark": "2026-12-16T02:00:00",
+               "windowFrom": "2026-12-16T02:00:00", "windowTo": "2026-12-17T02:00:00",
                "status": "RUNNING", "rowsTotal": 20000, "rowsRead": 9000, "rowsWritten": 9000,
-               "rowsSkipped": 0, "progress": 45.0, "rowsPerSecond": 3000.2,
+               "rowsSkipped": 0, "rowsInserted": 8000, "rowsUpdated": 1000, "progress": 45.0,
+               "rowsPerSecond": 3000.2,
                "startedAt": "...", "endedAt": null, "durationMs": 3000, "errorMessage": null,
                "validation": null, "targetRowCount": null }] }
 ```
 Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
-`validation`: `MATCH | MISMATCH | null`.
+`validation`: `MATCH | MISMATCH | null`. `rowsInserted` = `rowsWritten` − `rowsUpdated` (updates happen only with
+`UPSERT`). `lastMark` is where the next incremental run starts (null: it reads every row). `windowFrom` and
+`windowTo` are the window of the latest run of an incremental table (`windowFrom` is null on a run that reads
+from the start); both are null for other tables. Marks are text: `2026-12-17T02:00:00` for times, digits for
+numbers.
 
 ---
 

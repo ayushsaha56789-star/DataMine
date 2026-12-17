@@ -120,6 +120,8 @@ jobs:
         run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
       - name: Schema sync and migration through the API
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
+      - name: Incremental copies through the API
+        run: .github/scripts/noted.sh "Incremental" node tests/incremental.mjs --engines postgresql --require
       - name: Browser test (40 checks)
         working-directory: tests
         run: |
@@ -166,6 +168,10 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
+      - name: Incremental copies through the API
+        env:
+          SAMPLE_HOST: host.docker.internal
+        run: .github/scripts/noted.sh "Incremental" node tests/incremental.mjs --engines postgresql --require
       - name: Browser test (40 checks)
         working-directory: tests
         env:

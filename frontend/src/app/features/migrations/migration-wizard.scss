@@ -161,3 +161,22 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.mode-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-3);
+  dm-icon {
+    flex: none;
+    font-size: 18px;
+    color: var(--accent-ink);
+  }
+}
+
+.radio-cards.stack {
+  grid-template-columns: minmax(0, 1fr);
+}

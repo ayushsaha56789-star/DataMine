@@ -168,6 +168,14 @@ export class MigrationsApi {
   restart(id: number): Observable<MigrationDetail> {
     return this.http.post<MigrationDetail>(`${this.base}/${id}/restart`, {});
   }
+  /** The next run of the incremental tables (or of the one given) reads every row again. */
+  resetIncremental(id: number, tableId?: number): Observable<MigrationDetail> {
+    return this.http.post<MigrationDetail>(
+      `${this.base}/${id}/reset-incremental`,
+      {},
+      { params: toParams({ tableId }) },
+    );
+  }
   delete(id: number): Observable<void> {
     return this.http.delete<void>(`${this.base}/${id}`);
   }

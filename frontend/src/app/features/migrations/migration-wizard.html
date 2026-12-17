@@ -206,11 +206,15 @@
             <div class="section-title">
               <h3><dm-icon name="layers" /> Existing rows on the target</h3>
             </div>
-            <div class="radio-cards">
+            <div class="radio-cards stack">
               <button
                 type="button"
                 class="radio-card"
                 [class.on]="options().loadMode === 'TRUNCATE_INSERT'"
+                [disabled]="incremental() > 0"
+                [attr.title]="
+                  incremental() > 0 ? 'Incremental tables add to the target: it cannot be emptied first' : null
+                "
                 (click)="setLoadMode('TRUNCATE_INSERT')"
               >
                 <span class="rc-title"><dm-icon name="cleaning_services" /> Replace</span>
@@ -225,7 +229,27 @@
                 <span class="rc-title"><dm-icon name="playlist_add" /> Append</span>
                 <span class="rc-desc">Keep what is there and add the rows.</span>
               </button>
+              <button
+                type="button"
+                class="radio-card"
+                [class.on]="options().loadMode === 'UPSERT'"
+                (click)="setLoadMode('UPSERT')"
+              >
+                <span class="rc-title"><dm-icon name="sync" /> Insert or update</span>
+                <span class="rc-desc">Update rows whose primary key is on the target, add the others.</span>
+              </button>
             </div>
+            @if (incremental() > 0) {
+              <p class="mode-note">
+                <dm-icon name="update" /> {{ incremental() }} table{{ incremental() === 1 ? '' : 's' }} copy only new or
+                changed rows: each run continues where the last one stopped. Rows deleted on the source stay on the
+                target.
+              </p>
+            } @else if (options().loadMode === 'UPSERT') {
+              <p class="mode-note">
+                <dm-icon name="info" /> Each target table needs a primary key, among the copied columns.
+              </p>
+            }
           </div>
 
           <div class="card card-pad-lg">
@@ -306,7 +330,7 @@
             </label>
             <label class="switch-row">
               <span class="sr-text"
-                ><strong>Check row counts</strong><span>Target = rows before + rows written</span></span
+                ><strong>Check row counts</strong><span>Target = rows before + rows added</span></span
               >
               <input
                 type="checkbox"
@@ -413,8 +437,7 @@
               <span class="stat-label">Chunk</span><strong>{{ options().chunkSize | num }}</strong>
             </div>
             <div>
-              <span class="stat-label">Mode</span
-              ><strong>{{ options().loadMode === 'APPEND' ? 'Append' : 'Replace' }}</strong>
+              <span class="stat-label">Mode</span><strong>{{ modeLabel(options().loadMode) }}</strong>
             </div>
             <div>
               <span class="stat-label">Bad rows</span
@@ -468,6 +491,7 @@
     [schema]="sourceSchema()!"
     [spec]="specFor(table)"
     [targetType]="target()?.type ?? null"
+    [sourceType]="source()?.type ?? null"
     [nameCase]="options().nameCase"
     [catalogue]="catalogue()"
     [takenNames]="takenNames(table)"

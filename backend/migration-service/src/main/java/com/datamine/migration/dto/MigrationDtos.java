@@ -100,7 +100,15 @@ public final class MigrationDtos {
 
             @Min(value = 1, message = "Use 1 or more") Long rowLimit,
             List<ColumnMappingSpec> columns,
-            List<ComputedColumnSpec> computedColumns) {}
+            List<ComputedColumnSpec> computedColumns,
+
+            /*
+             * Copy only rows whose value in this source column (a number, date or timestamp that grows, such as
+             * an ID or a change time) is above where the last completed copy stopped. Needs the load mode APPEND
+             * or UPSERT, and no row limit.
+             */
+            @Size(max = 128, message = "Use at most 128 characters")
+            String incrementalColumn) {}
 
     public record MigrationRequest(
             @NotBlank(message = "Give the migration a name") @Size(max = 100, message = "Use at most 100 characters")
@@ -158,11 +166,17 @@ public final class MigrationDtos {
             Long rowLimit,
             JsonNode columns,
             JsonNode computedColumns,
+            String incrementalColumn,
+            String lastMark,
+            String windowFrom,
+            String windowTo,
             TableStatus status,
             long rowsTotal,
             long rowsRead,
             long rowsWritten,
             long rowsSkipped,
+            long rowsInserted,
+            long rowsUpdated,
             double progress,
             Double rowsPerSecond,
             Instant startedAt,
@@ -202,6 +216,7 @@ public final class MigrationDtos {
             String startedBy,
             long rowsRead,
             long rowsSkipped,
+            long rowsUpdated,
             Double rowsPerSecond,
             int warnings,
             String errorMessage,

@@ -2,11 +2,14 @@ package com.datamine.dialect;
 
 import static com.datamine.dialect.TestTables.col;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.datamine.dialect.data.SqlBuilder;
 import com.datamine.dialect.data.Values;
+import com.datamine.dialect.data.Watermarks;
 import com.datamine.dialect.jdbc.JdbcUrls;
 import com.datamine.dialect.model.ColumnMeta;
+import com.datamine.dialect.types.CanonicalKind;
 import com.datamine.dialect.types.CanonicalType;
 
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,9 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +51,55 @@ class SqlBuilderTest {
         assertThat(SqlBuilder.count(ms, "dbo", "Shapes", null)).isEqualTo("SELECT COUNT_BIG(*) FROM [dbo].[Shapes] t");
         assertThat(SqlBuilder.insert(pg, "public", "t1", List.of("a", "b")))
                 .isEqualTo("INSERT INTO \"public\".\"t1\" (\"a\", \"b\") VALUES (?, ?)");
+    }
+
+    @Test
+    void upsertAndIncrementalStatements() {
+        Dialect pg = Dialects.of(DatabaseType.POSTGRESQL);
+        assertThat(SqlBuilder.update(pg, "public", "t1", List.of("a", "b"), List.of("id")))
+                .isEqualTo("UPDATE \"public\".\"t1\" SET \"a\" = ?, \"b\" = ? WHERE \"id\" = ?");
+        assertThat(SqlBuilder.exists(pg, "public", "t1", List.of("k1", "k2")))
+                .isEqualTo("SELECT 1 FROM \"public\".\"t1\" t WHERE t.\"k1\" = ? AND t.\"k2\" = ?");
+        assertThatThrownBy(() -> SqlBuilder.update(pg, "public", "t1", List.of(), List.of("id")))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        Dialect ms = Dialects.of(DatabaseType.SQLSERVER);
+        assertThat(SqlBuilder.max(ms, "dbo", "Orders", "UpdatedAt", "(Region = 'EU')"))
+                .isEqualTo("SELECT MAX(t.[UpdatedAt]) FROM [dbo].[Orders] t WHERE (Region = 'EU')");
+        assertThat(SqlBuilder.window(pg, "updated_at", false, false))
+                .isEqualTo("(t.\"updated_at\" <= ? OR t.\"updated_at\" IS NULL)");
+        assertThat(SqlBuilder.window(pg, "id", true, false)).isEqualTo("t.\"id\" > ? AND t.\"id\" <= ?");
+        assertThat(SqlBuilder.window(pg, "id", true, true)).isEqualTo("t.\"id\" >= ? AND t.\"id\" <= ?");
+        assertThat(SqlBuilder.and("(a = 1)", "b > 2")).isEqualTo("((a = 1)) AND (b > 2)");
+        assertThat(SqlBuilder.and(null, " b > 2 ")).isEqualTo("b > 2");
+        assertThat(SqlBuilder.and(" ", null)).isNull();
+    }
+
+    @Test
+    void highWaterMarks() {
+        assertThat(Watermarks.encode(new BigDecimal("12.500"))).isEqualTo("12.5");
+        assertThat(Watermarks.encode(42L)).isEqualTo("42");
+        assertThat(Watermarks.encode(Timestamp.valueOf("2026-12-17 10:15:30.123456")))
+                .isEqualTo("2026-12-17T10:15:30.123456");
+        assertThat(Watermarks.encode(java.sql.Date.valueOf("2026-12-17"))).isEqualTo("2026-12-17");
+        assertThat(Watermarks.encode(OffsetDateTime.parse("2026-12-17T10:15:30+05:30")))
+                .isEqualTo("2026-12-17T10:15:30+05:30");
+        assertThatThrownBy(() -> Watermarks.encode("text")).isInstanceOf(IllegalArgumentException.class);
+
+        // compared as values, not as text
+        assertThat(Watermarks.advance("9", "10", CanonicalKind.BIGINT)).isEqualTo("10");
+        assertThat(Watermarks.advance("10", "9", CanonicalKind.BIGINT)).isEqualTo("10");
+        assertThat(Watermarks.advance(null, "5", CanonicalKind.INTEGER)).isEqualTo("5");
+        assertThat(Watermarks.advance("5", null, CanonicalKind.INTEGER)).isEqualTo("5");
+        assertThat(Watermarks.compare("2026-12-17T10:00+05:30", "2026-12-17T05:00Z", CanonicalKind.TIMESTAMP_TZ))
+                .isNegative();
+        assertThat(Watermarks.decode("2026-12-17T10:15", CanonicalKind.TIMESTAMP))
+                .isEqualTo(LocalDateTime.of(2026, 12, 17, 10, 15));
+        assertThat(Watermarks.decode("2026-12-17", CanonicalKind.DATE)).isEqualTo(LocalDate.of(2026, 12, 17));
+        assertThatThrownBy(() -> Watermarks.decode("abc", CanonicalKind.INTEGER))
+                .hasMessageContaining("reset it");
+        assertThat(Watermarks.supports(CanonicalKind.VARCHAR)).isFalse();
+        assertThat(Watermarks.supports(CanonicalKind.TIMESTAMP)).isTrue();
     }
 
     @Test

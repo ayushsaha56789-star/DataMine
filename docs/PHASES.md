@@ -14,7 +14,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 7 | Integration: run scripts, Docker, sample databases, end-to-end tests, setup guide | ✅ Done |
 | 8 | Hardening backlog (documented, not built yet) | ✅ Done |
 | 1.0.1 | Release: checks on GitHub, all four engines in all 16 directions, Windows, macOS and Docker proven | ✅ Done |
-| 9 | Keep targets in sync: insert-or-update, incremental copies (release 1.1) | ⏳ Planned |
+| 9 | Keep targets in sync: insert-or-update, incremental copies (release 1.1) | ✅ Done |
 | 10 | Schedules and run history (release 1.1) | ⏳ Planned |
 | 11 | Notifications: in the app and webhooks (release 1.1) | ⏳ Planned |
 | 12 | Data compare: source and target row by row (release 1.1) | ⏳ Planned |
@@ -444,3 +444,88 @@ Backlog items 0.1, 0.2, 0.3 and 1.1: prove what version 1 does, and keep it prov
 
 * **Left for later**: live tests per engine inside the Maven build (the Engines workflow covers the four engines
   through the API), and "require status checks to pass" for `main`, which is a repository setting.
+
+## Phase 9 — Keep targets in sync (17 December 2026)
+The first phase of release 1.1 ([PLAN.md](PLAN.md), section 5): a load mode "insert or update", and incremental
+copies that read only the rows added or changed since the last run. The user's side is in
+[CHANGELOG.md](../CHANGELOG.md), the API in [API.md](API.md) ("Load modes", "Incremental tables").
+* **Engine** (`datamine-dialect`):
+  * `SqlBuilder` builds the new statements for every dialect, with quoted names: `update` (SET by key), `exists`,
+    `max`, `window` and `and`.
+  * `Watermarks`: the column kinds that can carry a mark (`TINYINT, SMALLINT, INTEGER, BIGINT, DECIMAL, DATE,
+    TIMESTAMP, TIMESTAMP_TZ`). Marks are text (`2026-12-17T13:34:08.365`, digits for numbers), compared by value
+    and decoded for binding. A mark that no longer fits the column fails with "... reset it".
+* **Migration service**:
+  * `LoadMode.UPSERT`. The writer handles each chunk in two batches: an UPDATE by primary key for every row, then
+    an INSERT of the rows the update did not find. Without MERGE, it is the same on all four engines and binds
+    large values like a plain insert.
+    * When a driver answers `SUCCESS_NO_INFO`, and for tables whose columns are all key columns, one exists probe
+      per row decides.
+    * Identity (generated) columns are never set. Two rows with the same key in one chunk: the last wins.
+    * The target's primary key must be among the copied columns. The prepare step checks existing targets before
+      anything is written, so a target without a key fails at once with the reason.
+  * Incremental tables, `TableSpec.incrementalColumn`:
+    * Checked when created: the column exists, its type can grow, and the load mode is not `TRUNCATE_INSERT`.
+      A row limit is refused too.
+    * The prepare step fixes the window (from the last mark up to `MAX(column)` under the table's filter) and
+      saves it, so `restart` continues in the same window. Only windowed reads use a `PreparedStatement`; full
+      copies stay plain statements, so PostgreSQL's `?` JSON operators keep working in filters.
+    * The mark moves when the table completes. `POST /api/migrations/{id}/reset-incremental` clears it (audited as
+      `MIGRATION_RESET_INCREMENTAL`).
+  * Counting: `rowsUpdated` is stored and `rowsInserted` is derived (`rowsWritten` − `rowsUpdated`), so rows from
+    1.0 read correctly. The row-count check expects the rows before the run plus the rows inserted. The log's
+    "Done" line gives both numbers, and a last line says where the next incremental run starts.
+* **Upgrade from 1.0** (`datamine-common`): Hibernate had created H2 `ENUM` columns for enum fields (on PostgreSQL,
+  `CHECK` lists), and they refuse new values such as `UPSERT` or a new permission. `EnumColumnUpkeep` runs when
+  each service with a database starts (an auto-configuration). It changes such columns to `VARCHAR(64)` and drops
+  `CHECK` constraints that only list values. It logs every change and never stops a start. It can be switched off
+  with `datamine.enum-upkeep.enabled=false`.
+* **UI**:
+  * Table settings: "New or changed rows only", offering the columns that can grow (numbers, dates and times; not
+    SQL Server `rowversion`).
+  * Wizard: three load-mode cards, "Replace", "Append" and "Insert or update". An incremental table switches the
+    migration to "Insert or update" (with a note) and disables "Replace". The review shows the mode.
+  * Migration page:
+    * inserted and updated rows in the figures and the table facts, and an icon on incremental tables;
+    * this run's window and where the next run starts (`2026-12-17 13:34:08.365`, numbers grouped);
+    * "Read all again" for one table, or for all of them;
+    * "Run again" says what the next run does in each mode.
+  * Demo mode does the same, with a seeded "Ledger sync (incremental)" migration and three runs.
+* **Tests**:
+  * `SqlBuilderTest`: the statements and the marks.
+  * `EnumColumnUpkeepTest`: on H2, and on live PostgreSQL.
+  * `PostgresMigrationTest`, four new tests:
+    * insert or update over four incremental runs, the last after a reset;
+    * append by id;
+    * the checks when a migration is created;
+    * a target without a key.
+  * New `tests/incremental.mjs`, in CI (PostgreSQL) and in the Engines workflow (all four engines). It runs a
+    round trip PostgreSQL → engine → PostgreSQL, using incremental insert-or-update by a change time:
+    * 30,000 rows, then 1,000 changed and 2,000 new;
+    * the second run of each leg must insert exactly 2,000 rows and update the changed ones;
+    * every change must be back in PostgreSQL;
+    * then long text: notes of 12,000 characters inserted, 20,000 (about 40 KB) updated in place, and read back.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 116 tests, none skipped. Spotless passes.
+  * UI: production, development and demo builds; Prettier.
+  * Upgrade, on copies of real 1.0 databases:
+    * the six services started on them and changed 20 columns in four services;
+    * all values and `NOT NULL` were kept, and a second start changed nothing;
+    * 1.0 migrations read with inserted = written and updated = 0.
+  * On that upgraded stack:
+    * `smoke.mjs`: sign-in and the six services. The UI check fails only because no UI was served on port 4200
+      at that moment.
+    * `cross-engine.mjs --engines postgresql`.
+    * `incremental.mjs --engines postgresql`, run twice in a row: second runs with 2,000 inserted and 1,000
+      updated, and the notes of 20,000 characters equal on both sides.
+    * The 40-check `ui-e2e.mjs`.
+    * Screenshots of a real incremental migration in both themes.
+* **Decisions and limits**:
+  * Deleted source rows stay in the target. That needs change data capture (backlog 3.7).
+  * Rows whose column is null are copied by the first run only.
+  * The window's upper bound is fixed before the copy, so rows arriving during a run wait for the next run and
+    are never half-read.
+  * With insert or update, the lower bound is inclusive: rows that share the mark's value (the same
+    millisecond) are read again and updated, never lost. With append it is strict, which suits an id.
+  * SQL Server's legacy `datetime` rounds to 1/300 s. Both bounds compare the same way, so a row on a boundary
+    can wait for the next run, but it is never lost or copied twice.

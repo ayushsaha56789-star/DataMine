@@ -119,7 +119,12 @@
           <div>
             <span class="stat-label">Rows written</span>
             <span class="stat-value">{{ mig.rowsWritten | num }}</span>
-            <small class="text-3">of {{ mig.rowsTotal | num }}</small>
+            <small class="text-3"
+              >of {{ mig.rowsTotal | num }}
+              @if (mig.options.loadMode === 'UPSERT' && mig.rowsUpdated) {
+                · {{ mig.rowsUpdated | num }} updated
+              }
+            </small>
           </div>
           <div>
             <span class="stat-label">Speed</span>
@@ -200,7 +205,20 @@
       <section class="card">
         <div class="section-title">
           <h3><dm-icon name="table" /> Tables</h3>
-          <span class="hint">{{ mig.tablesCompleted }} of {{ mig.tableCount }} done</span>
+          <div class="row gap-8">
+            <span class="hint">{{ mig.tablesCompleted }} of {{ mig.tableCount }} done</span>
+            @if (incremental().length > 1) {
+              <button
+                *dmCan="'MIGRATION_RUN'"
+                class="btn btn-sm btn-ghost"
+                (click)="resetIncremental()"
+                [disabled]="active() || busy() !== null"
+                data-tip="The next run reads every row of the incremental tables"
+              >
+                <dm-icon name="restart_alt" /> Read all again
+              </button>
+            }
+          </div>
         </div>
         <div class="tasks">
           @for (t of mig.tables; track t.id) {
@@ -226,6 +244,14 @@
                   </small>
                 </span>
                 <span class="flags">
+                  @if (t.incrementalColumn) {
+                    <span
+                      class="chip accent"
+                      [attr.data-tip]="'Incremental: new or changed rows by ' + t.incrementalColumn"
+                      [attr.aria-label]="'Incremental by ' + t.incrementalColumn"
+                      ><dm-icon name="update"
+                    /></span>
+                  }
                   @if (t.rowsSkipped > 0) {
                     <span class="chip warning" data-tip="Rows skipped and logged">{{ t.rowsSkipped }} skipped</span>
                   }
@@ -252,6 +278,10 @@
                   <div class="facts">
                     <div><span class="stat-label">Read</span>{{ t.rowsRead | num }}</div>
                     <div><span class="stat-label">Written</span>{{ t.rowsWritten | num }}</div>
+                    @if (mig.options.loadMode === 'UPSERT') {
+                      <div><span class="stat-label">Inserted</span>{{ t.rowsInserted ?? t.rowsWritten | num }}</div>
+                      <div><span class="stat-label">Updated</span>{{ t.rowsUpdated ?? 0 | num }}</div>
+                    }
                     <div><span class="stat-label">Skipped</span>{{ t.rowsSkipped | num }}</div>
                     <div><span class="stat-label">Took</span>{{ t.durationMs | duration }}</div>
                     <div><span class="stat-label">Started</span>{{ t.startedAt ? (t.startedAt | dt) : '—' }}</div>
@@ -260,6 +290,42 @@
                       >{{ t.targetRowCount === null ? '—' : (t.targetRowCount | num) }}
                     </div>
                   </div>
+                  @if (t.incrementalColumn) {
+                    <div class="incr">
+                      <dm-icon name="update" />
+                      <div class="min0">
+                        <strong
+                          >New or changed rows by <code class="mono">{{ t.incrementalColumn }}</code></strong
+                        >
+                        <span class="small text-2">
+                          @if (t.windowFrom || t.windowTo) {
+                            This run:
+                            @if (t.windowFrom) {
+                              {{ upsert(mig) ? 'from' : 'after' }} <span class="nowrap">{{ mark(t.windowFrom) }}</span>
+                            } @else {
+                              from the start
+                            }
+                            up to <span class="nowrap">{{ t.windowTo ? mark(t.windowTo) : 'the end' }}</span>.
+                          }
+                          Next run:
+                          @if (t.lastMark) {
+                            {{ upsert(mig) ? 'from' : 'after' }} <span class="nowrap">{{ mark(t.lastMark) }}</span>.
+                          } @else {
+                            every row (first copy).
+                          }
+                        </span>
+                      </div>
+                      <button
+                        *dmCan="'MIGRATION_RUN'"
+                        class="btn btn-sm btn-ghost"
+                        (click)="resetIncremental(t)"
+                        [disabled]="active() || busy() !== null || !t.lastMark"
+                        data-tip="The next run reads every row of this table"
+                      >
+                        <dm-icon name="restart_alt" /> Read all again
+                      </button>
+                    </div>
+                  }
                   @if (t.whereClause) {
                     <div class="small">
                       <span class="stat-label">Filter</span>&nbsp;<code class="mono">{{ t.whereClause }}</code>

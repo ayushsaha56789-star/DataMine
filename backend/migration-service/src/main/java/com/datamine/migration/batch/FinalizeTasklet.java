@@ -154,7 +154,8 @@ final class FinalizeTasklet implements Tasklet {
 
                 if (options.isValidateRowCounts()) {
                     long count = count(tgt, SqlBuilder.count(target, ctx.targetSchema(), table.name(), null));
-                    long expected = t.getTargetCountBefore() + t.getRowsWritten();
+                    // rows that updated an existing row (UPSERT) did not add one
+                    long expected = t.getTargetCountBefore() + t.getRowsInserted();
                     Validation result = count == expected ? Validation.MATCH : Validation.MISMATCH;
                     tables.validated(task.id(), result, count);
                     if (result == Validation.MATCH) {

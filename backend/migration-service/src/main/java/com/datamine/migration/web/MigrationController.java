@@ -112,6 +112,13 @@ public class MigrationController {
         return migrations.restart(id);
     }
 
+    /** The next run of the incremental copies reads every row again (only one table with {@code tableId}). */
+    @PostMapping("/{id}/reset-incremental")
+    @PreAuthorize(CAN_RUN)
+    public MigrationDetail resetIncremental(@PathVariable Long id, @RequestParam(required = false) Long tableId) {
+        return migrations.resetIncremental(id, tableId);
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize(CAN_RUN)
     @ResponseStatus(HttpStatus.NO_CONTENT)

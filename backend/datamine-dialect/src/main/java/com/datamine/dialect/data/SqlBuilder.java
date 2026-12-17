@@ -57,6 +57,32 @@ public final class SqlBuilder {
                 + String.join(", ", Collections.nCopies(columns.size(), "?")) + ")";
     }
 
+    /**
+     * {@code UPDATE ... SET a = ?, b = ? WHERE k = ?}: the SET values are bound first, then the key values.
+     *
+     * @param setColumns columns to change (not empty)
+     * @param keyColumns the primary key columns that find the row
+     */
+    public static String update(
+            Dialect dialect, String schema, String table, List<String> setColumns, List<String> keyColumns) {
+        if (setColumns.isEmpty()) throw new IllegalArgumentException("Nothing to update");
+        return "UPDATE " + dialect.qualify(schema, table) + " SET "
+                + setColumns.stream().map(c -> dialect.quote(c) + " = ?").collect(Collectors.joining(", "))
+                + " WHERE " + keyMatch(dialect, null, keyColumns);
+    }
+
+    /** {@code SELECT 1 FROM ... WHERE k = ?}: whether the row with these key values exists. */
+    public static String exists(Dialect dialect, String schema, String table, List<String> keyColumns) {
+        return "SELECT 1 FROM " + dialect.qualify(schema, table) + " " + ALIAS + " WHERE "
+                + keyMatch(dialect, ALIAS, keyColumns);
+    }
+
+    private static String keyMatch(Dialect dialect, String alias, List<String> keyColumns) {
+        if (keyColumns.isEmpty()) throw new IllegalArgumentException("No key columns");
+        String prefix = alias == null ? "" : alias + ".";
+        return keyColumns.stream().map(c -> prefix + dialect.quote(c) + " = ?").collect(Collectors.joining(" AND "));
+    }
+
     public static String count(Dialect dialect, String schema, String table, String where) {
         String sql = "SELECT " + dialect.countExpression() + " FROM " + dialect.qualify(schema, table) + " " + ALIAS;
         return where == null || where.isBlank() ? sql : sql + " WHERE " + where.trim();
@@ -64,5 +90,33 @@ public final class SqlBuilder {
 
     public static String maxValue(Dialect dialect, String schema, String table, String column) {
         return "SELECT MAX(" + dialect.quote(column) + ") FROM " + dialect.qualify(schema, table);
+    }
+
+    /** The highest value of a column among the rows that pass {@code where} (written for the alias {@code t}). */
+    public static String max(Dialect dialect, String schema, String table, String column, String where) {
+        String sql = "SELECT MAX(" + ALIAS + "." + dialect.quote(column) + ") FROM " + dialect.qualify(schema, table)
+                + " " + ALIAS;
+        return where == null || where.isBlank() ? sql : sql + " WHERE " + where.trim();
+    }
+
+    /**
+     * The rows of an incremental copy, for the alias {@code t} of {@link #select}, {@link #count} and {@link #max}.
+     * Parameters: the lower bound (only when {@code fromBound}), then the upper bound.
+     *
+     * @param fromBound      false for the first copy: everything up to the upper bound, rows without a value included
+     * @param inclusiveFrom  rows equal to the lower bound are read again (safe when existing rows are updated)
+     */
+    public static String window(Dialect dialect, String column, boolean fromBound, boolean inclusiveFrom) {
+        String c = ALIAS + "." + dialect.quote(column);
+        if (!fromBound) return "(" + c + " <= ? OR " + c + " IS NULL)";
+        return c + (inclusiveFrom ? " >= ?" : " > ?") + " AND " + c + " <= ?";
+    }
+
+    /** Both conditions, each in parentheses; either may be null. */
+    public static String and(String a, String b) {
+        boolean hasA = a != null && !a.isBlank();
+        boolean hasB = b != null && !b.isBlank();
+        if (hasA && hasB) return "(" + a.trim() + ") AND (" + b.trim() + ")";
+        return hasA ? a.trim() : hasB ? b.trim() : null;
     }
 }

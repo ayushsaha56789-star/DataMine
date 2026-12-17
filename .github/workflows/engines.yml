@@ -1,6 +1,7 @@
 # All four engines for real: the Oracle, SQL Server, PostgreSQL and Db2 samples in Docker (compose.samples.yml),
 # DataMine started with scripts/start.sh, then tests/cross-engine.mjs in all 16 directions (schema sync, full copy,
-# row counts, Unicode). Runs nightly, on demand, and when the engine, the samples or this test change.
+# row counts, Unicode) and tests/incremental.mjs through every engine (insert or update, only changed rows).
+# Runs nightly, on demand, and when the engine, the samples or these tests change.
 name: Engines
 
 on:
@@ -14,6 +15,7 @@ on:
       - 'samples/**'
       - 'compose.samples.yml'
       - 'tests/cross-engine.mjs'
+      - 'tests/incremental.mjs'
       - 'tests/lib/**'
       - '.github/workflows/engines.yml'
 
@@ -68,6 +70,11 @@ jobs:
         env:
           DATAMINE_API: http://localhost:8080/api
         run: node tests/cross-engine.mjs --require
+      - name: Incremental copies, every engine (4)
+        if: ${{ !cancelled() }}
+        env:
+          DATAMINE_API: http://localhost:8080/api
+        run: node tests/incremental.mjs --require
       - name: Report the sample loads and the service logs
         if: always()
         run: |

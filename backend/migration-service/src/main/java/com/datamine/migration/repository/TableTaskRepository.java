@@ -39,16 +39,38 @@ public interface TableTaskRepository extends JpaRepository<TableTask, Long> {
              where t.id = :id""")
     int started(@Param("id") Long id, @Param("now") Instant now);
 
+    /** The window of this run's incremental copy (see {@code Window}). */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update TableTask t set t.windowFrom = :from, t.windowTo = :to, t.windowed = true where t.id = :id")
+    int windowed(@Param("id") Long id, @Param("from") String from, @Param("to") String to);
+
     @Modifying(clearAutomatically = true)
     @Transactional
     @Query("""
-            update TableTask t set t.rowsRead = :read, t.rowsWritten = :written, t.rowsSkipped = :skipped
+            update TableTask t set t.rowsRead = :read, t.rowsWritten = :written, t.rowsSkipped = :skipped,
+                   t.rowsUpdated = :updated
              where t.id = :id""")
     int progress(
             @Param("id") Long id,
             @Param("read") long rowsRead,
             @Param("written") long rowsWritten,
-            @Param("skipped") long rowsSkipped);
+            @Param("skipped") long rowsSkipped,
+            @Param("updated") long rowsUpdated);
+
+    /** The incremental copy of this table completed: the next one starts after {@code mark}. */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("update TableTask t set t.lastMark = :mark where t.id = :id")
+    int marked(@Param("id") Long id, @Param("mark") String mark);
+
+    /** The next incremental copies start from the beginning (all tables of the migration, or one). */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("""
+            update TableTask t set t.lastMark = null
+             where t.migration.id = :migrationId and (:tableId is null or t.id = :tableId)""")
+    int resetMarks(@Param("migrationId") Long migrationId, @Param("tableId") Long tableId);
 
     @Modifying(clearAutomatically = true)
     @Transactional

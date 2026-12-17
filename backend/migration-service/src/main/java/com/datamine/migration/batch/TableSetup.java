@@ -9,6 +9,8 @@ import com.datamine.dialect.model.TableMeta;
 import com.datamine.dialect.transform.RowTransformer;
 import com.datamine.dialect.types.CanonicalType;
 import com.datamine.dialect.types.TypeMapper;
+import com.datamine.migration.domain.LoadMode;
+import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.service.SqlGuard;
 
 import java.sql.Connection;
@@ -18,18 +20,26 @@ import java.util.List;
 
 /**
  * How one table is read and transformed: the source metadata, the row transformer and the SELECT. Rows are read in
- * primary-key order, so a resumed copy continues after exactly the rows already written.
+ * primary-key order, so a resumed copy continues after exactly the rows already written. An incremental copy reads
+ * only its window, whose values are bound to the SELECT (see {@link #window}).
+ *
+ * @param window null for a full copy
  */
 record TableSetup(
         TableMeta source,
         RowTransformer transformer,
         List<CanonicalType> readTypes,
         String selectSql,
+        Window window,
         boolean ordered,
         List<Integer> sourceKeyPositions,
         List<Integer> outputKeyPositions) {
 
-    static TableSetup load(Connection sourceConnection, RunContext ctx, TaskSnapshot task) throws SQLException {
+    /**
+     * @param saved the table's row, for the window the prepare step fixed (null or not windowed: full copy)
+     */
+    static TableSetup load(Connection sourceConnection, RunContext ctx, TaskSnapshot task, TableTask saved)
+            throws SQLException {
         MetadataReader reader = new MetadataReader(sourceConnection);
         TableMeta meta = reader.table(ctx.sourceSchema(), task.sourceTable())
                 .orElseThrow(() -> new IllegalStateException(
@@ -44,13 +54,14 @@ record TableSetup(
         List<String> order =
                 meta.primaryKey() == null ? List.of() : meta.primaryKey().columns();
         Integer limit = task.rowLimit() == null ? null : (int) Math.min(task.rowLimit(), Integer.MAX_VALUE);
+        Window window = window(ctx, task, meta, saved);
         String sql = SqlBuilder.select(
                 source,
                 ctx.sourceSchema(),
                 meta.name(),
                 readColumns,
                 readTypes,
-                SqlGuard.wrap(task.whereClause()),
+                SqlBuilder.and(SqlGuard.wrap(task.whereClause()), window == null ? null : window.condition(source)),
                 order,
                 limit);
 
@@ -64,7 +75,21 @@ record TableSetup(
             ColumnMeta src = outputs.get(i).source();
             if (src != null && meta.isPrimaryKeyColumn(src.name())) outputKeys.add(i);
         }
-        return new TableSetup(meta, transformer, readTypes, sql, !order.isEmpty(), sourceKeys, outputKeys);
+        return new TableSetup(meta, transformer, readTypes, sql, window, !order.isEmpty(), sourceKeys, outputKeys);
+    }
+
+    /** The window of an incremental copy, as the prepare step fixed it for this run. */
+    static Window window(RunContext ctx, TaskSnapshot task, TableMeta meta, TableTask saved) {
+        if (!task.incremental() || saved == null || !saved.isWindowed()) return null;
+        ColumnMeta column = meta.column(task.incrementalColumn())
+                .orElseThrow(() -> new IllegalStateException("Column " + task.incrementalColumn()
+                        + " of the incremental copy is no longer in " + meta.name()));
+        return new Window(
+                column.name(),
+                ctx.sourceDialect().toCanonical(column),
+                saved.getWindowFrom(),
+                saved.getWindowTo(),
+                ctx.options().getLoadMode() == LoadMode.UPSERT);
     }
 
     /** "row id=42" for messages, from a source row. */
