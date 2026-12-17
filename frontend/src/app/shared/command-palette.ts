@@ -285,6 +285,16 @@ export class CommandPalette {
       run: () => this.go('/migrations'),
     },
     {
+      id: 'schedules',
+      label: 'Schedules',
+      hint: 'What runs by itself, and when',
+      icon: 'event_repeat',
+      group: 'Navigate',
+      perm: 'MIGRATION_READ',
+      keywords: 'cron timer nightly hourly daily weekly monthly automatic',
+      run: () => this.go('/schedules'),
+    },
+    {
       id: 'users',
       label: 'Users',
       hint: 'Manage people & access',

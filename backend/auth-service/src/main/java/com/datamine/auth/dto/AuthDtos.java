@@ -17,6 +17,14 @@ public final class AuthDtos {
 
     private AuthDtos() {}
 
+    /**
+     * A DataMine service asks for a token of {@code username} with {@code permissions} (internal, see
+     * {@code /internal/auth/run-as}); {@code purpose} goes into the token and the audit trail.
+     */
+    public record RunAsRequest(String username, List<String> permissions, String purpose) {}
+
+    public record RunAsGrant(String accessToken, long expiresIn, String username, List<String> permissions) {}
+
     public record LoginRequest(
             @NotBlank @Size(max = 50) String username,
             @NotBlank @Size(max = 128) String password) {}

@@ -3,10 +3,10 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MigrationsApi } from '../../core/api.services';
 import { silent } from '../../core/auth.service';
 import { STATUS_META } from '../../core/db-meta';
-import { problemMessage } from '../../core/format';
+import { problemMessage, timeUntil } from '../../core/format';
 import { ACTIVE_STATUSES, MigrationStats, MigrationStatus, MigrationSummary, Page } from '../../core/models';
 import { ProgressBar } from '../../shared/charts';
-import { AgoPipe, CanDirective, DurationPipe, NumPipe } from '../../shared/directives';
+import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
 import { Stat } from '../../shared/stat';
 import { DbBadge, EmptyState, Icon, Pager, StatusChip } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
@@ -39,6 +39,7 @@ const FILTERS: (MigrationStatus | null)[] = [
     AgoPipe,
     NumPipe,
     DurationPipe,
+    DateTimePipe,
   ],
   templateUrl: './migrations.html',
   styleUrl: './migrations.scss',
@@ -109,6 +110,10 @@ export class MigrationsPage {
     if (s === 'STOPPED' || s === 'STOPPING' || s === 'COMPLETED_WITH_WARNINGS') return 'warning';
     if (s === 'DRAFT') return 'muted';
     return 'accent';
+  }
+
+  protected until(iso: string): string {
+    return timeUntil(iso);
   }
 
   protected label(s: MigrationStatus | null): string {

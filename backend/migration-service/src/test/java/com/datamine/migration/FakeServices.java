@@ -14,8 +14,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Stands in for connection-service ({@code GET /internal/connections/{id}}, recording the headers it receives) and
- * for schema-service's custom type rules ({@code GET /internal/mapping-rules}).
+ * Stands in for connection-service ({@code GET /internal/connections/{id}}, recording the headers it receives), for
+ * schema-service's custom type rules ({@code GET /internal/mapping-rules}) and for auth-service's tokens for scheduled
+ * runs ({@code POST /internal/auth/run-as}).
  */
 final class FakeServices {
 
@@ -25,6 +26,8 @@ final class FakeServices {
     private final Map<String, Map<String, Object>> connections = new ConcurrentHashMap<>();
     private final Map<String, Integer> failures = new ConcurrentHashMap<>();
     volatile java.util.List<Map<String, Object>> rules = java.util.List.of();
+    private final Map<String, Integer> runAsFailures = new ConcurrentHashMap<>();
+    final java.util.List<String> runAsRequests = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile String lastInternalKey;
     volatile String lastAuthorization;
 
@@ -32,6 +35,7 @@ final class FakeServices {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/connections/", this::handle);
         server.createContext("/internal/mapping-rules", exchange -> send(exchange, 200, rules));
+        server.createContext("/internal/auth/run-as", this::runAs);
         server.start();
     }
 
@@ -69,6 +73,44 @@ final class FakeServices {
 
     void fail(String id, int status) {
         failures.put(id, status);
+    }
+
+    void recover(String id) {
+        failures.remove(id);
+    }
+
+    /** auth-service answers {@code status} when asked for a token of {@code username}. */
+    void failRunAs(String username, int status) {
+        runAsFailures.put(username, status);
+    }
+
+    void recoverRunAs(String username) {
+        runAsFailures.remove(username);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void runAs(HttpExchange exchange) throws IOException {
+        Map<String, Object> body = JSON.readValue(exchange.getRequestBody(), Map.class);
+        String username = String.valueOf(body.get("username"));
+        runAsRequests.add(username);
+        if (!ApiClient.INTERNAL_KEY.equals(exchange.getRequestHeaders().getFirst("X-Internal-Key"))) {
+            send(exchange, 403, Map.of("status", 403, "detail", "The internal key is missing"));
+            return;
+        }
+        Integer failure = runAsFailures.get(username);
+        if (failure != null) {
+            send(
+                    exchange,
+                    failure,
+                    Map.of("status", failure, "detail", "Fake run-as failure " + failure + " for " + username));
+            return;
+        }
+        java.util.List<String> permissions = (java.util.List<String>) body.get("permissions");
+        String token = ApiClient.runAsToken(username, permissions, String.valueOf(body.get("purpose")));
+        send(
+                exchange,
+                200,
+                Map.of("accessToken", token, "expiresIn", 60, "username", username, "permissions", permissions));
     }
 
     private void handle(HttpExchange exchange) throws IOException {

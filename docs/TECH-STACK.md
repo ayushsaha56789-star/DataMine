@@ -17,7 +17,7 @@ releases when the project started (December 2026).
 | Technology | Version | Used for |
 |---|---|---|
 | Spring Boot | 4.2.0 | Every microservice |
-| Spring Framework | 7.1.0 | Core, Web MVC, transactions, `RestClient` |
+| Spring Framework | 7.1.0 | Core, Web MVC, transactions, `RestClient`, `CronExpression` (schedules) |
 | Spring Cloud | 2026.0.0 | Microservice infrastructure |
 | ├ Spring Cloud Netflix Eureka | 5.1.0 | Service discovery (`discovery-server`) |
 | ├ Spring Cloud Gateway (WebFlux) | 5.1.0 | Single entry point, routing (`api-gateway`) |
@@ -97,10 +97,10 @@ uses an in-browser fake backend that is swapped in at build time and never ships
 |---|---|---|
 | `discovery-server` | 8761 | Eureka registry |
 | `api-gateway` | 8080 | Routes `/api/**`, validates JWTs, CORS, aggregated health |
-| `auth-service` | 8081 | Login, users, roles, permissions, audit trail |
+| `auth-service` | 8081 | Login, users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
-| `migration-service` | 8084 | Spring Batch migrations with data transforms |
+| `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history |
 | `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway); `npm start` for UI work |
 
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value

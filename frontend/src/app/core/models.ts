@@ -617,6 +617,8 @@ export interface MigrationSummary {
   startedAt: string | null;
   endedAt: string | null;
   durationMs: number | null;
+  /** When its schedule starts it next (null: no schedule, or switched off). */
+  nextRunAt?: string | null;
 }
 
 export interface TableTask {
@@ -668,6 +670,104 @@ export interface MigrationDetail extends MigrationSummary {
   warnings: number;
   errorMessage: string | null;
   tables: TableTask[];
+  /** Its schedule, if it has one. */
+  schedule?: Schedule | null;
+}
+
+// ── Schedules and run history ─────────────────────────────────
+export type ScheduleKind = 'HOURLY' | 'DAILY' | 'WEEKDAYS' | 'WEEKLY' | 'MONTHLY' | 'CRON';
+export type ScheduleResult = 'STARTED' | 'SKIPPED' | 'NOT_STARTED';
+export type WeekDay = 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN';
+export const WEEK_DAYS: WeekDay[] = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+/** Every few hours, spread evenly over the day. */
+export const SCHEDULE_HOURS = [1, 2, 3, 4, 6, 8, 12];
+/** dayOfMonth of a monthly schedule that runs on the last day. */
+export const LAST_DAY = -1;
+
+export interface ScheduleRequest {
+  enabled?: boolean;
+  kind: ScheduleKind;
+  everyHours?: number | null;
+  minute?: number | null;
+  /** HH:mm, in timeZone. */
+  time?: string | null;
+  days?: WeekDay[] | null;
+  dayOfMonth?: number | null;
+  /** Five fields (minute hour day month weekday), six with seconds, or a macro such as @daily. */
+  cron?: string | null;
+  /** IANA name, e.g. Europe/Berlin; UTC when empty. */
+  timeZone?: string | null;
+}
+
+export interface Schedule {
+  enabled: boolean;
+  kind: ScheduleKind;
+  everyHours: number | null;
+  minute: number | null;
+  time: string | null;
+  days: WeekDay[];
+  dayOfMonth: number | null;
+  cron: string | null;
+  /** The rule as a six-field cron expression. */
+  expression: string;
+  timeZone: string;
+  description: string;
+  /** Runs start as this user, with their permissions at that moment: whoever saved the schedule last. */
+  owner: string;
+  nextRunAt: string | null;
+  /** The next times, ISO with the zone's offset. */
+  nextRuns: string[];
+  lastRunAt: string | null;
+  lastResult: ScheduleResult | null;
+  lastMessage: string | null;
+  /** Why DataMine switched it off (the owner cannot run it any more, or it kept failing to start). */
+  pausedReason: string | null;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface SchedulePreview {
+  expression: string;
+  description: string;
+  timeZone: string;
+  nextRuns: string[];
+}
+
+export interface ScheduleItem {
+  migrationId: number;
+  migrationName: string;
+  status: MigrationStatus;
+  sourceType: DatabaseType;
+  sourceConnectionName: string;
+  targetType: DatabaseType;
+  targetConnectionName: string;
+  schedule: Schedule;
+}
+
+export type RunTrigger = 'MANUAL' | 'SCHEDULE';
+export type RunOutcome =
+  'RUNNING' | 'COMPLETED' | 'COMPLETED_WITH_WARNINGS' | 'FAILED' | 'STOPPED' | 'SKIPPED' | 'NOT_STARTED';
+
+/** One run in a migration's history; a time its schedule skipped or could not start has no run number. */
+export interface RunRecord {
+  id: number;
+  run: number | null;
+  attempts: number;
+  trigger: RunTrigger;
+  startedBy: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  outcome: RunOutcome;
+  rowsRead: number;
+  rowsWritten: number;
+  rowsInserted: number;
+  rowsUpdated: number;
+  rowsSkipped: number;
+  tables: number;
+  tablesCompleted: number;
+  warnings: number;
+  message: string | null;
 }
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR';

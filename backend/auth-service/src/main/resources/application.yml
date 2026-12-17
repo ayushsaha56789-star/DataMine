@@ -27,6 +27,8 @@ datamine:
       - /api/auth/login
       # Other services post audit events here; the internal key filter still checks X-Internal-Key.
       - /internal/audit
+      # Tokens for scheduled runs (migration-service); the internal key filter still checks X-Internal-Key.
+      - /internal/auth/run-as
 
 ---
 spring:

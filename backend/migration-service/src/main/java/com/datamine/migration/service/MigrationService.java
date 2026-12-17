@@ -13,16 +13,21 @@ import com.datamine.migration.batch.MigrationJobFactory;
 import com.datamine.migration.batch.RunContext;
 import com.datamine.migration.batch.TaskSnapshot;
 import com.datamine.migration.domain.Migration;
+import com.datamine.migration.domain.MigrationRun;
 import com.datamine.migration.domain.MigrationStatus;
+import com.datamine.migration.domain.RunTrigger;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.dto.MigrationDtos.DayRows;
 import com.datamine.migration.dto.MigrationDtos.LogDto;
 import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
 import com.datamine.migration.dto.MigrationDtos.MigrationRequest;
 import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
+import com.datamine.migration.dto.MigrationDtos.RunDto;
 import com.datamine.migration.dto.MigrationDtos.StatsDto;
 import com.datamine.migration.repository.MigrationLogRepository;
 import com.datamine.migration.repository.MigrationRepository;
+import com.datamine.migration.repository.MigrationRunRepository;
+import com.datamine.migration.repository.ScheduleRepository;
 
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.batch.core.job.Job;
@@ -31,6 +36,7 @@ import org.springframework.batch.core.launch.JobExecutionNotRunningException;
 import org.springframework.batch.core.launch.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.launch.JobOperator;
 import org.springframework.batch.core.launch.NoSuchJobExecutionException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -42,6 +48,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -71,6 +78,10 @@ public class MigrationService {
     private final JdbcSessions sessions;
     private final MigrationLogger logger;
     private final AuditLogger audit;
+    private final RunHistory history;
+    private final MigrationRunRepository runs;
+    private final ScheduleService schedules;
+    private final ScheduleRepository scheduleRows;
     private final TransactionTemplate tx;
     private final TransactionTemplate readOnly;
     private final Clock clock;
@@ -88,6 +99,10 @@ public class MigrationService {
             JdbcSessions sessions,
             MigrationLogger logger,
             AuditLogger audit,
+            RunHistory history,
+            MigrationRunRepository runs,
+            ScheduleService schedules,
+            ScheduleRepository scheduleRows,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.migrations = migrations;
@@ -102,6 +117,10 @@ public class MigrationService {
         this.sessions = sessions;
         this.logger = logger;
         this.audit = audit;
+        this.history = history;
+        this.runs = runs;
+        this.schedules = schedules;
+        this.scheduleRows = scheduleRows;
         this.tx = new TransactionTemplate(transactionManager);
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
@@ -127,19 +146,32 @@ public class MigrationService {
                 null,
                 "Created by " + CurrentUser.username() + " with "
                         + migration.getTables().size() + " tables");
-        if (Boolean.TRUE.equals(request.startNow())) return launch(id, false, source, target);
+        if (Boolean.TRUE.equals(request.startNow())) return launch(id, false, source, target, RunTrigger.MANUAL);
         return get(id);
     }
 
     // ------------------------------------------------------------------ run control
 
     public MigrationDetail start(Long id) {
+        return start(id, RunTrigger.MANUAL);
+    }
+
+    /**
+     * A run started by the migration's schedule. The caller has put the schedule owner's token into the security
+     * context, so credentials are fetched, and the run is recorded, as the owner.
+     */
+    public MigrationDetail startScheduled(Long id) {
+        return start(id, RunTrigger.SCHEDULE);
+    }
+
+    private MigrationDetail start(Long id, RunTrigger trigger) {
         Migration m = read(id);
         if (!MigrationStatus.STARTABLE.contains(m.getStatus())) {
             throw ApiException.conflict(
                     "The migration is " + m.getStatus() + "; it can be started when it is not" + " queued or running");
         }
-        return launch(id, false, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()));
+        return launch(
+                id, false, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()), trigger);
     }
 
     public MigrationDetail restart(Long id) {
@@ -148,11 +180,16 @@ public class MigrationService {
             throw ApiException.conflict("Only a failed or stopped run can be resumed (this one is " + m.getStatus()
                     + "); use start for a fresh run");
         }
-        return launch(id, true, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()));
+        return launch(
+                id,
+                true,
+                credentials(m.getSourceConnectionId()),
+                credentials(m.getTargetConnectionId()),
+                RunTrigger.MANUAL);
     }
 
     private MigrationDetail launch(
-            Long id, boolean resume, ConnectionCredentials source, ConnectionCredentials target) {
+            Long id, boolean resume, ConnectionCredentials source, ConnectionCredentials target, RunTrigger trigger) {
         RuleClient.Rules rules = ruleClient.fetch();
         String user = CurrentUser.username();
         RunContext ctx = tx.execute(s -> {
@@ -164,7 +201,9 @@ public class MigrationService {
             if (resume) m.beginResume(user);
             else m.beginRun(user);
             migrations.saveAndFlush(m);
-            return context(m, source, target, rules);
+            if (resume) history.resumed(m, clock.instant());
+            else history.begun(m, trigger, clock.instant());
+            return context(m, source, target, rules, trigger);
         });
         try {
             Job job = jobs.build(ctx);
@@ -175,13 +214,15 @@ public class MigrationService {
                     ? "This run already finished; use start for a fresh run"
                     : "The job could not be started: " + ConnectionTester.describe(e);
             tx.executeWithoutResult(s -> find(id).fail(message, clock.instant()));
+            history.ended(id, ctx.run(), MigrationStatus.FAILED, clock.instant(), 0, message, 0);
             logger.error(id, null, message);
             throw new ApiException(HttpStatus.CONFLICT, message);
         }
         audit.success(
                 resume ? "MIGRATION_RESTART" : "MIGRATION_START",
                 ctx.name(),
-                "run " + ctx.run() + ", attempt " + ctx.attempt());
+                "run " + ctx.run() + ", attempt " + ctx.attempt()
+                        + (trigger == RunTrigger.SCHEDULE ? ", by its schedule" : ""));
         return get(id);
     }
 
@@ -220,6 +261,8 @@ public class MigrationService {
             Migration m = find(id);
             if (m.getStatus().isActive()) throw ApiException.conflict("The migration is " + m.getStatus() + " now");
             logs.deleteByMigration(id);
+            runs.deleteByMigration(id);
+            scheduleRows.deleteByMigration(id);
             migrations.delete(m);
             return m.getName();
         });
@@ -297,7 +340,17 @@ public class MigrationService {
     // ------------------------------------------------------------------ reading
 
     public MigrationDetail get(Long id) {
-        return readOnly.execute(s -> views.detail(find(id)));
+        return readOnly.execute(s -> views.detail(find(id), schedules.forMigration(id)));
+    }
+
+    /** The run history, newest first. */
+    public PageResponse<RunDto> runs(Long id, Integer page, Integer size) {
+        return readOnly.execute(s -> {
+            find(id);
+            Page<MigrationRun> found = runs.findByMigrationIdOrderByStartedAtDescIdDesc(
+                    id, PageResponse.request(page, size, Sort.unsorted()));
+            return PageResponse.of(found, views::run);
+        });
     }
 
     public PageResponse<MigrationSummary> list(String status, String search, Integer page, Integer size) {
@@ -318,8 +371,12 @@ public class MigrationService {
             return cb.and(where.toArray(Predicate[]::new));
         };
         Sort newest = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
-        return readOnly.execute(s ->
-                PageResponse.of(migrations.findAll(spec, PageResponse.request(page, size, newest)), views::summary));
+        return readOnly.execute(s -> {
+            Page<Migration> found = migrations.findAll(spec, PageResponse.request(page, size, newest));
+            Map<Long, Instant> next = schedules.nextRuns(
+                    found.getContent().stream().map(Migration::getId).toList());
+            return PageResponse.of(found, m -> views.summary(m, next.get(m.getId())));
+        });
     }
 
     public StatsDto stats() {
@@ -392,7 +449,11 @@ public class MigrationService {
     }
 
     private RunContext context(
-            Migration m, ConnectionCredentials source, ConnectionCredentials target, RuleClient.Rules rules) {
+            Migration m,
+            ConnectionCredentials source,
+            ConnectionCredentials target,
+            RuleClient.Rules rules,
+            RunTrigger trigger) {
         List<TaskSnapshot> tables = m.getTables().stream()
                 .map(t -> new TaskSnapshot(
                         t.getId(),
@@ -412,6 +473,7 @@ public class MigrationService {
                 m.getRun(),
                 m.getAttempt(),
                 m.getStartedBy(),
+                trigger,
                 source,
                 target,
                 m.getSourceSchema(),

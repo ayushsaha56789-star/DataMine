@@ -5,12 +5,12 @@
   display: flex;
   flex-direction: column;
   gap: 22px;
-  animation: fade-in 0.35s var(--ease-out) both;
+  animation: fade-in 0.35s var(--ease-out) backwards;
 }
 
 // The page's sections arrive one after another (a list that animates its own items is left alone).
 .page > :is(header, section, .card, .grid):not(.stagger) {
-  animation: fade-up 0.55s var(--ease-out) both;
+  animation: fade-up 0.55s var(--ease-out) backwards;
 }
 @for $i from 2 through 8 {
   .page > :nth-child(#{$i}) {
@@ -642,7 +642,7 @@ button.chip,
 
 // Rows arrive one after another (the first dozen; the rest together).
 .table tbody tr {
-  animation: fade-up 0.4s var(--ease-out) both;
+  animation: fade-up 0.4s var(--ease-out) backwards;
 }
 @for $i from 1 through 12 {
   .table tbody tr:nth-child(#{$i}) {
@@ -852,6 +852,15 @@ button.chip,
     padding: 16px 24px;
     border-top: 1px solid var(--border);
     background: var(--surface-hover);
+    // The footer's content comes in one wrapper (<div drawer-foot>): it lays out the buttons, so a spacer works.
+    > [drawer-foot] {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      align-items: center;
+    }
     .spacer {
       flex: 1;
     }
@@ -913,12 +922,14 @@ button.chip,
 [data-tip] {
   position: relative;
 }
-[data-tip]::after {
+// The tooltip exists only while it shows: a hidden one would still take room and could widen the page.
+[data-tip]:hover::after,
+[data-tip]:focus-visible::after {
   content: attr(data-tip);
   position: absolute;
   left: 50%;
   bottom: calc(100% + 8px);
-  transform: translate(-50%, 4px);
+  transform: translateX(-50%);
   padding: 5px 9px;
   border-radius: 8px;
   background: var(--text);
@@ -927,18 +938,16 @@ button.chip,
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  transition:
-    opacity 0.15s,
-    transform 0.15s;
   z-index: 50;
   font-family: var(--font-body);
   letter-spacing: 0;
+  animation: tip-in 0.15s var(--ease-out) both;
 }
-[data-tip]:hover::after,
-[data-tip]:focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
 }
 
 // ── Empty / error states ──────────────────────────────────────

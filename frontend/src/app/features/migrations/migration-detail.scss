@@ -367,3 +367,92 @@
     font-size: 0.8rem;
   }
 }
+
+// ── Schedule ──────────────────────────────────────────────────
+.sched {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 18px;
+  border-color: rgba(var(--a-rgb), 0.28);
+  background: radial-gradient(90% 160% at 0% 50%, rgba(var(--a-rgb), 0.1), transparent 55%), var(--surface);
+
+  &.off {
+    border-color: var(--border);
+    background: var(--surface);
+  }
+  &.empty {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    background: var(--surface);
+  }
+}
+
+.sched-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  flex-shrink: 0;
+  background: var(--surface-active);
+  color: var(--text-3);
+
+  &.on {
+    background: var(--grad);
+    color: var(--on-accent);
+    box-shadow: var(--glow);
+    dm-icon {
+      animation: tick-tock 4s ease-in-out infinite;
+    }
+  }
+}
+
+@keyframes tick-tock {
+  0%,
+  86%,
+  100% {
+    transform: rotate(0);
+  }
+  90% {
+    transform: rotate(-12deg);
+  }
+  95% {
+    transform: rotate(10deg);
+  }
+}
+
+.sched-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sched-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.mini-switch {
+  display: inline-flex;
+}
+
+@media (max-width: 720px) {
+  .sched {
+    flex-wrap: wrap;
+  }
+  .sched-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-icon.on dm-icon {
+    animation: none;
+  }
+}

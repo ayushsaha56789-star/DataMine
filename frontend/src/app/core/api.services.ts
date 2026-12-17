@@ -27,6 +27,11 @@ import {
   PreviewRequest,
   RoleDto,
   RoleRequest,
+  RunRecord,
+  Schedule,
+  ScheduleItem,
+  SchedulePreview,
+  ScheduleRequest,
   SyncPlan,
   SyncRequest,
   SyncRun,
@@ -181,6 +186,24 @@ export class MigrationsApi {
   }
   logs(id: number, afterId = 0, o: Opts = {}): Observable<MigrationLog[]> {
     return this.http.get<MigrationLog[]>(`${this.base}/${id}/logs`, { params: toParams({ afterId }), ...o });
+  }
+  /** The run history, newest first (scheduled times that were skipped or did not start included). */
+  runs(id: number, p: { page?: number; size?: number } = {}, o: Opts = {}): Observable<Page<RunRecord>> {
+    return this.http.get<Page<RunRecord>>(`${this.base}/${id}/runs`, { params: toParams(p), ...o });
+  }
+  schedules(o: Opts = {}): Observable<ScheduleItem[]> {
+    return this.http.get<ScheduleItem[]>(`${this.base}/schedules`, o);
+  }
+  /** Checks a rule and gives its next times; a 400 names the fields that are wrong. */
+  previewSchedule(req: ScheduleRequest, o: Opts = {}): Observable<SchedulePreview> {
+    return this.http.post<SchedulePreview>(`${this.base}/schedules/preview`, req, o);
+  }
+  /** Adds or changes the schedule; whoever saves it becomes its owner. */
+  saveSchedule(id: number, req: ScheduleRequest): Observable<Schedule> {
+    return this.http.put<Schedule>(`${this.base}/${id}/schedule`, req);
+  }
+  deleteSchedule(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${id}/schedule`);
   }
   stats(o: Opts = {}): Observable<MigrationStats> {
     return this.http.get<MigrationStats>(`${this.base}/stats`, o);

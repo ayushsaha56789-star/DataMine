@@ -122,6 +122,8 @@ jobs:
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Incremental copies through the API
         run: .github/scripts/noted.sh "Incremental" node tests/incremental.mjs --engines postgresql --require
+      - name: A schedule starts a migration by itself
+        run: .github/scripts/noted.sh "Schedules" node tests/schedules.mjs
       - name: Browser test (40 checks)
         working-directory: tests
         run: |
@@ -172,6 +174,10 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Incremental" node tests/incremental.mjs --engines postgresql --require
+      - name: A schedule starts a migration by itself
+        env:
+          SAMPLE_HOST: host.docker.internal
+        run: .github/scripts/noted.sh "Schedules" node tests/schedules.mjs
       - name: Browser test (40 checks)
         working-directory: tests
         env:

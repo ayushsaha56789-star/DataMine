@@ -15,7 +15,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 8 | Hardening backlog (documented, not built yet) | ✅ Done |
 | 1.0.1 | Release: checks on GitHub, all four engines in all 16 directions, Windows, macOS and Docker proven | ✅ Done |
 | 9 | Keep targets in sync: insert-or-update, incremental copies (release 1.1) | ✅ Done |
-| 10 | Schedules and run history (release 1.1) | ⏳ Planned |
+| 10 | Schedules and run history (release 1.1) | ✅ Done |
 | 11 | Notifications: in the app and webhooks (release 1.1) | ⏳ Planned |
 | 12 | Data compare: source and target row by row (release 1.1) | ⏳ Planned |
 | 13 | SQL workspace, read-only (release 1.1) | ⏳ Planned |
@@ -529,3 +529,115 @@ copies that read only the rows added or changed since the last run. The user's s
     millisecond) are read again and updated, never lost. With append it is strict, which suits an id.
   * SQL Server's legacy `datetime` rounds to 1/300 s. Both bounds compare the same way, so a row on a boundary
     can wait for the next run, but it is never lost or copied twice.
+
+## Phase 10 — Schedules and run history (17 December 2026)
+The second phase of release 1.1 ([PLAN.md](PLAN.md), section 5): migrations that start by themselves, and a
+history of every run. The user's side is in [CHANGELOG.md](../CHANGELOG.md), the API in [API.md](API.md)
+("Schedules", "Run history", and `/internal/auth/run-as` under the internal endpoints).
+* **Rules** (`ScheduleRules`, migration-service):
+  * Six kinds:
+    * `HOURLY`: every 1, 2, 3, 4, 6, 8 or 12 hours, at a chosen minute;
+    * `DAILY`, `WEEKDAYS` and `WEEKLY` (chosen days);
+    * `MONTHLY`: a day from 1 to 28, or the last day (`L`);
+    * `CRON`: five fields get `0` for the seconds; six fields and macros such as `@daily` are used as they are.
+  * Every kind becomes a Spring `CronExpression`, plus a sentence for people ("Every 6 hours at :20, from 00:20").
+  * Times follow the wall clock of an IANA zone (UTC by default). The next time is the rule's next local time,
+    placed in the zone:
+    * a time in a gap (clocks forward) runs right after it (02:30 → 03:30);
+    * in an overlap (clocks back), the first pass is used, and the times in the repeated hour's second pass are
+      skipped, so such a time runs once.
+  * Checked in the preview and when saved: the rule must come due, and not more often than once a minute.
+    Errors name the field.
+* **Saving** (`ScheduleService`):
+  * One schedule per migration (`MigrationSchedule`, with `@Version`).
+  * Whoever saves it becomes its owner, which needs `MIGRATION_RUN` and `CONNECTION_USE`. Saving clears a pause
+    and the count of failed starts.
+  * Saving and removing are logged on the migration and audited (`SCHEDULE_SAVE`, `SCHEDULE_DELETE`). Deleting a
+    migration deletes its schedule and history.
+* **Running** (`ScheduleRunner`, its own thread, every `schedule-poll`, 15 s by default). For each due schedule:
+  * The previous run is still going: `SKIPPED`. Two runs never overlap.
+  * Otherwise migration-service asks auth-service for a token of the owner (`RunAsClient`, through Eureka or
+    `DATAMINE_AUTH_SERVICE_URL`). It decodes the token, puts it in the security context, and calls
+    `MigrationService.startScheduled`. That is the same start as a person's: the credentials are fetched with that
+    token, and the run's trigger is `SCHEDULE`.
+  * Owner problems (`404`, `409` or `403` from auth-service, or `403` from the start) switch the schedule off,
+    with the reason.
+  * auth-service or connection-service does not answer (`503`, no answer, or a token that is not accepted): the
+    same due time is tried at every check for up to `schedule-retry` (10 minutes), then it is `NOT_STARTED`.
+  * Any other error: `NOT_STARTED`. Three in a row switch the schedule off.
+  * An outcome is written only while the schedule still has that due time (`update`), so a schedule saved
+    meanwhile keeps the new rule.
+  * A time missed while the service was down runs once, at the first check.
+* **Tokens for a schedule's owner** (auth-service, `datamine-common`, api-gateway):
+  * `POST /internal/auth/run-as` (with the internal key only) gives a token for one minute. It holds only the
+    permissions asked for, and only if the user exists, is enabled and still holds them. Grants and refusals are
+    audited as `RUN_AS_TOKEN`.
+  * These tokens carry the claim `run_as`. The gateway refuses them (a JWT validator), and `RunAsTokenFilter` in
+    every service refuses them outside `/internal/**`. So even a leaked one cannot be used on the public API.
+* **Run history** (`MigrationRun`, `RunHistory`):
+  * A line when a run begins (number, trigger, who), updated when it is resumed (`attempts`) and at the end of
+    each attempt: rows read, written, inserted, updated and skipped, tables, warnings, message and duration.
+  * A line without a run for each `SKIPPED` and `NOT_STARTED` time.
+  * Writing the history never fails a run (a failure is logged).
+  * When the service starts, `StartupRecovery` gives migrations from before 1.1 their latest run as the first line.
+* **UI**:
+  * Migration page:
+    * a schedule card: the rule in words, the next run in the schedule's zone and how soon, the owner, the last
+      result, and the reason when it was switched off;
+    * an on/off switch that asks first when it would take over another user's schedule;
+    * "Run it on a schedule" when there is none;
+    * the run history: a bar chart of the last 30 runs (height: duration, colour: result) and a table with pages.
+  * Schedule editor (a drawer):
+    * cards for the kinds; hours and minute, time, day chips, day of the month;
+    * a cron field with examples; a time-zone field with suggestions and "Use mine";
+    * a live preview of the next five times, in the zone and in the browser's, with errors under the field.
+  * New Schedules page (`/schedules`, in the menu and the command palette):
+    * counts: on, next 24 hours, did not start, off;
+    * a 24-hour time line with every coming run;
+    * filters and search, and each schedule with its switch.
+  * Migrations list: when each one runs next.
+  * Demo mode:
+    * the same rules in TypeScript (`mock/schedule-rules.ts`, checked against 22 cases of the Java rules);
+    * four seeded schedules with a history;
+    * due schedules start while the demo is open.
+  * Fixed on the way:
+    * The entrance animations of pages, sections, list items and table rows now fill `backwards`. A held end state
+      made the page its own stacking context, so the schedule editor opened under the top bar.
+    * Tooltips exist only while shown. Hidden ones near the right edge made the Schedules page wider than the
+      window.
+    * Drawer footers lay out the buttons placed in them, so left-hand buttons such as "Remove" sit on the left
+      again.
+* **Tests**:
+  * `ScheduleRulesTest` (6 tests):
+    * presets, zones, weekly, monthly and last day, and the cron forms;
+    * summer time in Berlin: gap, overlap, hourly, and the second pass;
+    * errors.
+  * `ScheduleApiTest` (9 tests), with a clock the test moves and a fake auth-service:
+    * preview, permissions and the list;
+    * a due start as the owner, with the token passed on to connection-service;
+    * skipped while running; switched off when the owner is disabled;
+    * waiting for auth-service, then giving up after 10 minutes;
+    * three times without a start; delete;
+    * a run-as token refused on the API.
+  * `AuthApiTest`: run-as tokens (key, claims, one minute, refusals with their messages, audit).
+  * `GatewayApiTest`: a run-as token is refused.
+  * New `tests/schedules.mjs`, in CI on Linux and in Docker: 25 checks in about 90 s.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 133 tests (17 new), none skipped. Spotless passes.
+  * UI: production, development and demo builds; Prettier.
+  * The six services started on the Phase 9 data: the history started for 62 migrations with their latest run.
+  * On that stack:
+    * `schedules.mjs`: 25 checks; the scheduled run started 1.5 s after its time;
+    * `smoke.mjs`, and `incremental.mjs --engines postgresql`;
+    * the 40-check `ui-e2e.mjs`;
+    * screenshots against the real API: the Schedules page, a migration with its schedule and history, and the
+      editor. The demo was also captured, in both themes.
+* **Decisions and limits**:
+  * A schedule runs as whoever saved it last, so a run never has more rights than a person who chose it. Saving
+    another user's schedule takes it over (the UI asks first).
+  * Run-as tokens last one minute and are used only to start the run. The copy keeps the credentials in memory,
+    as for a person's start.
+  * Checks run every 15 s, so a run starts up to 15 s after its time.
+  * One migration-service instance, as for runs (backlog 2.1). With two, the start refuses a second run, but the
+    other instance could record that time as skipped.
+  * Monthly schedules offer days 1 to 28 (every month has them); "last day" covers month ends.

@@ -14,6 +14,9 @@
   trim, case, replace, mask, hash, value maps, date formats, computed columns, row filters).
 * **Keep targets in sync**: "insert or update" by primary key, and incremental copies that read only the rows
   added or changed since the last run (by an id or a last-change time), on all four engines.
+* **Schedules**: migrations that start by themselves, hourly, daily, on weekdays, weekly, monthly or by a cron
+  rule, in a chosen time zone, as the user who saved the schedule; never two runs at once. Every run is kept in
+  the migration's history (who or what started it, how long it took, rows, result).
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
@@ -136,7 +139,10 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_SCHEMA_CONNECT_TIMEOUT` / `DATAMINE_SCHEMA_STATEMENT_TIMEOUT` | schema-service: opening a database / one DDL statement | `10s` / `5m` |
 | `DATAMINE_CONNECTION_SERVICE_URL` | schema and migration service: fixed address of connection-service instead of Eureka | empty (Eureka) |
 | `DATAMINE_SCHEMA_SERVICE_URL` | migration-service: fixed address of schema-service (custom type rules) | empty (Eureka) |
+| `DATAMINE_AUTH_SERVICE_URL` | migration-service: fixed address of auth-service (tokens for scheduled runs) | empty (Eureka) |
 | `DATAMINE_MIGRATION_MAX_JOBS` | migration-service: migrations running at the same time (others wait as QUEUED) | `4` |
+| `DATAMINE_SCHEDULE_POLL` | migration-service: how often due schedules are looked for; `0` switches schedules off for that instance | `15s` |
+| `DATAMINE_SCHEDULE_RETRY` | migration-service: how long a due run waits for auth-service or connection-service before that time is given up | `10m` |
 | `DATAMINE_MIGRATION_CONNECT_TIMEOUT` / `DATAMINE_MIGRATION_QUERY_TIMEOUT` | migration-service: opening a database / row counts and finishing statements | `15s` / `30m` |
 | `DATAMINE_MIGRATION_DB_POOL` | migration-service: connections to its own database (parallel tables each use one) | `40` |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |

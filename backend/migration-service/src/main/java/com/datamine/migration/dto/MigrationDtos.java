@@ -9,6 +9,10 @@ import com.datamine.migration.domain.LoadMode;
 import com.datamine.migration.domain.LogLevel;
 import com.datamine.migration.domain.MigrationOptions;
 import com.datamine.migration.domain.MigrationStatus;
+import com.datamine.migration.domain.RunOutcome;
+import com.datamine.migration.domain.RunTrigger;
+import com.datamine.migration.domain.ScheduleKind;
+import com.datamine.migration.domain.ScheduleResult;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.Validation;
 
@@ -155,7 +159,8 @@ public final class MigrationDtos {
             Instant createdAt,
             Instant startedAt,
             Instant endedAt,
-            Long durationMs) {}
+            Long durationMs,
+            Instant nextRunAt) {}
 
     /** {@code columns} and {@code computedColumns} are returned as they were saved (only the fields that were set). */
     public record TableTaskDto(
@@ -220,7 +225,83 @@ public final class MigrationDtos {
             Double rowsPerSecond,
             int warnings,
             String errorMessage,
-            List<TableTaskDto> tables) {}
+            List<TableTaskDto> tables,
+            ScheduleDto schedule) {}
+
+    /**
+     * A schedule as the user writes it. {@code kind} decides which fields count: HOURLY ({@code everyHours} 1, 2, 3,
+     * 4, 6, 8 or 12 and {@code minute}), DAILY and WEEKDAYS ({@code time} HH:mm), WEEKLY ({@code time} and
+     * {@code days} such as MON, THU), MONTHLY ({@code time} and {@code dayOfMonth} 1 to 28, or -1 for the last day),
+     * CRON ({@code cron}: five fields, minute hour day month weekday, or six with seconds first). {@code timeZone}
+     * is a name such as Europe/Berlin (default UTC).
+     */
+    public record ScheduleRequest(
+            Boolean enabled,
+            ScheduleKind kind,
+            Integer everyHours,
+            Integer minute,
+            String time,
+            List<String> days,
+            Integer dayOfMonth,
+            String cron,
+            String timeZone) {}
+
+    /** A saved schedule; {@code nextRuns} are the next five times in its zone (ISO, with offset). */
+    public record ScheduleDto(
+            boolean enabled,
+            ScheduleKind kind,
+            Integer everyHours,
+            Integer minute,
+            String time,
+            List<String> days,
+            Integer dayOfMonth,
+            String cron,
+            String expression,
+            String timeZone,
+            String description,
+            String owner,
+            Instant nextRunAt,
+            List<String> nextRuns,
+            Instant lastRunAt,
+            ScheduleResult lastResult,
+            String lastMessage,
+            String pausedReason,
+            String updatedBy,
+            Instant updatedAt) {}
+
+    public record SchedulePreview(String expression, String description, String timeZone, List<String> nextRuns) {}
+
+    /** A line of the schedules page. */
+    public record ScheduleItem(
+            Long migrationId,
+            String migrationName,
+            MigrationStatus status,
+            DatabaseType sourceType,
+            String sourceConnectionName,
+            DatabaseType targetType,
+            String targetConnectionName,
+            ScheduleDto schedule) {}
+
+    /** A line of a migration's run history ({@code run} is null for a schedule time without a run). */
+    public record RunDto(
+            Long id,
+            Integer run,
+            int attempts,
+            RunTrigger trigger,
+            String startedBy,
+            Instant startedAt,
+            Instant endedAt,
+            Long durationMs,
+            RunOutcome outcome,
+            long rowsRead,
+            long rowsWritten,
+            long rowsInserted,
+            long rowsUpdated,
+            long rowsSkipped,
+            int tables,
+            int tablesCompleted,
+            int warnings,
+            String message) {}
 
     public record LogDto(Long id, Instant timestamp, LogLevel level, String table, String message) {}
 

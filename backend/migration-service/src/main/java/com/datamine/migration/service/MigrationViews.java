@@ -1,11 +1,15 @@
 package com.datamine.migration.service;
 
 import com.datamine.migration.domain.Migration;
+import com.datamine.migration.domain.MigrationRun;
+import com.datamine.migration.domain.RunOutcome;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
 import com.datamine.migration.dto.MigrationDtos.MigrationOptionsDto;
 import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
+import com.datamine.migration.dto.MigrationDtos.RunDto;
+import com.datamine.migration.dto.MigrationDtos.ScheduleDto;
 import com.datamine.migration.dto.MigrationDtos.TableTaskDto;
 
 import org.springframework.stereotype.Component;
@@ -28,6 +32,11 @@ public class MigrationViews {
     }
 
     public MigrationSummary summary(Migration m) {
+        return summary(m, null);
+    }
+
+    /** With the time the migration's schedule runs it next (null: no schedule, or switched off). */
+    public MigrationSummary summary(Migration m, Instant nextRunAt) {
         Totals t = totals(m);
         return new MigrationSummary(
                 m.getId(),
@@ -49,10 +58,11 @@ public class MigrationViews {
                 m.getCreatedAt(),
                 m.getStartedAt(),
                 m.getEndedAt(),
-                duration(m.getStartedAt(), m.getEndedAt()));
+                duration(m.getStartedAt(), m.getEndedAt()),
+                nextRunAt);
     }
 
-    public MigrationDetail detail(Migration m) {
+    public MigrationDetail detail(Migration m, ScheduleDto schedule) {
         Totals t = totals(m);
         Long duration = duration(m.getStartedAt(), m.getEndedAt());
         Double rate = duration == null || duration == 0 ? null : round(t.written() * 1000.0 / duration);
@@ -89,7 +99,34 @@ public class MigrationViews {
                 rate,
                 m.getWarnings(),
                 m.getErrorMessage(),
-                m.getTables().stream().map(this::table).toList());
+                m.getTables().stream().map(this::table).toList(),
+                schedule);
+    }
+
+    public RunDto run(MigrationRun r) {
+        Long duration;
+        if (r.getRun() == null) duration = null; // a schedule time without a run
+        else if (r.getOutcome() == RunOutcome.RUNNING) duration = duration(r.getStartedAt(), null);
+        else duration = r.getActiveMs();
+        return new RunDto(
+                r.getId(),
+                r.getRun(),
+                r.getAttempts(),
+                r.getTrigger(),
+                r.getStartedBy(),
+                r.getStartedAt(),
+                r.getEndedAt(),
+                duration,
+                r.getOutcome(),
+                r.getRowsRead(),
+                r.getRowsWritten(),
+                Math.max(0, r.getRowsWritten() - r.getRowsUpdated()),
+                r.getRowsUpdated(),
+                r.getRowsSkipped(),
+                r.getTableCount(),
+                r.getTablesCompleted(),
+                r.getWarnings(),
+                r.getMessage());
     }
 
     public TableTaskDto table(TableTask t) {

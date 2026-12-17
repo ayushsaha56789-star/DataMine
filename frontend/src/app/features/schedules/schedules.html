@@ -1,0 +1,216 @@
+<div class="page">
+  <header class="page-head">
+    <dm-page-art icon="event_repeat" />
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="event_repeat" /> Schedules</span>
+      <h1>On autopilot</h1>
+      <p class="subtitle">
+        Migrations that start by themselves: hourly, daily, weekly, monthly or by a cron rule, each in its own time
+        zone.
+      </p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-outline" routerLink="/migrations"><dm-icon name="rocket_launch" /> Migrations</a>
+    </div>
+  </header>
+
+  <section class="grid grid-4 stagger">
+    <dm-stat
+      style="--i: 0"
+      label="Switched on"
+      icon="event_available"
+      tone="success"
+      [value]="items() ? counts().on : null"
+      hint="start by themselves"
+    />
+    <dm-stat
+      style="--i: 1"
+      label="Next 24 hours"
+      icon="event_upcoming"
+      [value]="items() ? upcoming().length : null"
+      [hint]="nextOne() ? 'next ' + until(nextOne()!.at) : 'nothing due'"
+    />
+    <dm-stat
+      style="--i: 2"
+      label="Did not start"
+      icon="block"
+      tone="danger"
+      [value]="items() ? counts().trouble : null"
+      hint="last time, switched on"
+    />
+    <dm-stat
+      style="--i: 3"
+      label="Off"
+      icon="event_busy"
+      tone="warning"
+      [value]="items() ? counts().off : null"
+      [hint]="counts().paused ? counts().paused + ' switched off by DataMine' : 'kept, not running'"
+    />
+  </section>
+
+  @if (items()?.length) {
+    <section class="card day" aria-label="Runs in the next 24 hours">
+      <div class="section-title">
+        <h3><dm-icon name="timeline" /> The next 24 hours</h3>
+        <span class="hint">your time · {{ upcoming().length }} {{ upcoming().length === 1 ? 'run' : 'runs' }}</span>
+      </div>
+      <div class="strip">
+        <span class="now-mark" data-tip="Now"></span>
+        @for (t of ticks(); track t.left) {
+          <span class="tick" [style.left.%]="t.left"
+            ><i>{{ t.label }}</i></span
+          >
+        }
+        @for (u of upcoming(); track u.item.migrationId + u.at; let i = $index) {
+          <a
+            class="pin"
+            [routerLink]="['/migrations', u.item.migrationId]"
+            [style.left.%]="u.left"
+            [class.start]="u.left < 15"
+            [class.end]="u.left > 85"
+            [style.--lane]="u.lane"
+            [style.--i]="i"
+            [attr.data-tip]="u.item.migrationName + ' · ' + local(u.at) + ' (' + until(u.at) + ')'"
+            [attr.aria-label]="u.item.migrationName + ' at ' + local(u.at)"
+          ></a>
+        } @empty {
+          <span class="quiet small text-3">Nothing is due in the next 24 hours.</span>
+        }
+      </div>
+    </section>
+  }
+
+  <div class="card toolbar filters">
+    <div class="seg">
+      <button [class.active]="filter() === 'all'" (click)="filter.set('all')">All</button>
+      <button [class.active]="filter() === 'on'" (click)="filter.set('on')">
+        <dm-icon name="event_available" /> On <span class="count">{{ counts().on }}</span>
+      </button>
+      <button [class.active]="filter() === 'off'" (click)="filter.set('off')">
+        <dm-icon name="event_busy" /> Off <span class="count">{{ counts().off }}</span>
+      </button>
+    </div>
+    <div class="search-box grow">
+      <dm-icon name="search" />
+      <input
+        class="input sm"
+        placeholder="Search by migration, rule or owner…"
+        [value]="search()"
+        (input)="search.set($any($event.target).value)"
+      />
+    </div>
+  </div>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body"><strong>Schedules are not available</strong>{{ error() }}</div>
+      <button class="btn btn-sm btn-outline" (click)="load()">Retry</button>
+    </div>
+  } @else if (items() === null) {
+    @for (s of [1, 2, 3]; track s) {
+      <div class="skeleton" style="height: 92px; border-radius: var(--radius-lg)"></div>
+    }
+  } @else if (!visible().length) {
+    <div class="card">
+      @if (items()!.length) {
+        <dm-empty icon="search_off" title="Nothing here" text="No schedule matches this filter." />
+      } @else {
+        <dm-empty
+          icon="event_repeat"
+          title="No schedules yet"
+          text="Open a migration and add a schedule: it then starts by itself, as you, at the times you pick."
+        >
+          <a class="btn btn-primary" routerLink="/migrations"><dm-icon name="rocket_launch" /> Pick a migration</a>
+        </dm-empty>
+      }
+    </div>
+  } @else {
+    <div class="list stagger">
+      @for (i of visible(); track i.migrationId; let n = $index) {
+        @let s = i.schedule;
+        <article class="item card" [class.off]="!s.enabled" [style.--i]="n">
+          <div class="route">
+            <dm-db-badge [type]="i.sourceType" size="md" />
+            <dm-icon name="arrow_forward" class="text-3" />
+            <dm-db-badge [type]="i.targetType" size="md" />
+          </div>
+
+          <div class="main">
+            <div class="row gap-8 wrap">
+              <a class="name ellipsis" [routerLink]="['/migrations', i.migrationId]">{{ i.migrationName }}</a>
+              <dm-status [status]="i.status" />
+              @if (s.pausedReason) {
+                <span class="chip warning" [attr.title]="s.pausedReason"
+                  ><dm-icon name="pause_circle" [fill]="true" /> switched off by DataMine</span
+                >
+              }
+            </div>
+            <span class="rule"><dm-icon name="event_repeat" [size]="16" /> {{ s.description }}</span>
+            <span class="small text-3 ellipsis">
+              {{ i.sourceConnectionName }} → {{ i.targetConnectionName }} · runs as <strong>{{ s.owner }}</strong>
+            </span>
+          </div>
+
+          <div class="when">
+            <span class="stat-label">Next run</span>
+            @if (s.enabled && s.nextRunAt) {
+              <strong class="mono">{{ zoned(s.nextRunAt, s.timeZone) }}</strong>
+              <small class="text-3">{{ until(s.nextRunAt) }}</small>
+            } @else {
+              <strong class="text-3">—</strong>
+              <small class="text-3">{{ s.enabled ? 'never' : 'switched off' }}</small>
+            }
+          </div>
+
+          <div class="last">
+            <span class="stat-label">Last time</span>
+            @if (s.lastResult && s.lastRunAt) {
+              <span class="chip" [class]="'chip ' + resultMeta[s.lastResult].cls" [attr.title]="s.lastMessage">
+                <dm-icon [name]="resultMeta[s.lastResult].icon" [fill]="true" />
+                {{ resultMeta[s.lastResult].label }}
+              </span>
+              <small class="text-3">{{ s.lastRunAt | ago }}</small>
+            } @else {
+              <small class="text-3">not yet</small>
+            }
+          </div>
+
+          @if (canSchedule()) {
+            <div class="acts">
+              <input
+                #sw
+                type="checkbox"
+                class="switch"
+                [checked]="s.enabled"
+                (change)="toggle(i, sw)"
+                [disabled]="busy() === i.migrationId"
+                [attr.aria-label]="
+                  (s.enabled ? 'Switch off the schedule of ' : 'Switch on the schedule of ') + i.migrationName
+                "
+              />
+              <button
+                class="icon-btn"
+                (click)="editing.set(i)"
+                [attr.aria-label]="'Edit the schedule of ' + i.migrationName"
+                data-tip="Edit"
+              >
+                <dm-icon name="edit_calendar" />
+              </button>
+            </div>
+          }
+        </article>
+      }
+    </div>
+  }
+
+  @if (editing(); as e) {
+    <dm-schedule-editor
+      [migrationId]="e.migrationId"
+      [migrationName]="e.migrationName"
+      [schedule]="e.schedule"
+      (closed)="editing.set(null)"
+      (saved)="saved(e, $event)"
+    />
+  }
+</div>

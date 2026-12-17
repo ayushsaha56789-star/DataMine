@@ -17,6 +17,12 @@ import {
   MigrationRequest,
   MigrationSummary,
   PreviewRequest,
+  RunOutcome,
+  RunTrigger,
+  Schedule,
+  ScheduleItem,
+  SchedulePreview,
+  ScheduleRequest,
   SyncPlan,
   SyncRequest,
   TablePlan,
@@ -43,6 +49,8 @@ import {
   CreatedTable,
   loadState,
   MockConnection,
+  MockRun,
+  MockSchedule,
   MockState,
   MockUser,
   PERMISSION_INFO,
@@ -50,6 +58,7 @@ import {
   SimMigration,
   SimTable,
 } from './state';
+import { compileRule, isoInZone, Rule, upcoming } from './schedule-rules';
 import { applyTransform, CATALOGUE, TransformError } from './transforms';
 
 type Body = unknown;
@@ -745,8 +754,10 @@ function prepare(m: SimMigration): void {
     }
   }
 }
-function beginRun(m: SimMigration, user: MockUser, fresh: boolean): void {
+function beginRun(m: SimMigration, user: MockUser, fresh: boolean, trigger: RunTrigger = 'MANUAL'): void {
   if (fresh) {
+    // The run before keeps how it ended.
+    syncRun(m);
     m.run += 1;
     m.attempt = 1;
     m.emitted = [];
@@ -768,7 +779,13 @@ function beginRun(m: SimMigration, user: MockUser, fresh: boolean): void {
         targetRowCount: null,
         failAt: t.badRows && m.options.maxErrorRows < t.badRows ? 0.37 : null,
       });
-    log(m, 'INFO', `Run ${m.run} started by ${user.username}`);
+    log(
+      m,
+      'INFO',
+      trigger === 'SCHEDULE'
+        ? `Run ${m.run} started by its schedule, as ${user.username}`
+        : `Run ${m.run} started by ${user.username}`,
+    );
     log(m, 'INFO', `Prepare: checking ${m.tables.length} table(s) on ${m.targetConnectionName}.${m.targetSchema}`);
     for (const t of m.tables) planRun(m, t);
     prepare(m);
@@ -809,6 +826,8 @@ function beginRun(m: SimMigration, user: MockUser, fresh: boolean): void {
   m.stopRequestedAt = null;
   m.runStartedAt = now();
   schedule(m);
+  if (fresh) runsList().push(newRun(m, trigger, user.username));
+  syncRun(m);
 }
 function setRows(m: SimMigration, t: SimTable): void {
   const tgt = conn(m.targetConnectionId);
@@ -1029,6 +1048,7 @@ function summary(m: SimMigration): MigrationSummary {
     startedAt: m.startedAt,
     endedAt: m.endedAt,
     durationMs: t.durationMs,
+    nextRunAt: nextRunOf(m),
   };
 }
 function detail(m: SimMigration): MigrationDetail {
@@ -1048,6 +1068,7 @@ function detail(m: SimMigration): MigrationDetail {
     rowsPerSecond: t.rowsPerSecond,
     warnings: m.warnings,
     errorMessage: m.errorMessage,
+    schedule: scheduleOf(m) ? scheduleView(scheduleOf(m)!) : null,
     tables: m.tables.map(
       ({
         startOffset: _a,
@@ -1062,6 +1083,317 @@ function detail(m: SimMigration): MigrationDetail {
       }) => ({ ...task }),
     ),
   };
+}
+// ── Schedules & run history ───────────────────────────────────
+const runsList = () => (S.runs ??= []);
+const schedulesList = () => (S.schedules ??= []);
+const NEEDED = ['MIGRATION_RUN', 'CONNECTION_USE'];
+
+function newRun(m: SimMigration, trigger: RunTrigger, by: string | null, run: number | null = m.run): MockRun {
+  return {
+    id: nextId(),
+    migrationId: m.id,
+    run,
+    attempts: 1,
+    trigger,
+    startedBy: by,
+    startedAt: m.startedAt ?? iso(),
+    endedAt: null,
+    durationMs: null,
+    outcome: 'RUNNING',
+    rowsRead: 0,
+    rowsWritten: 0,
+    rowsInserted: 0,
+    rowsUpdated: 0,
+    rowsSkipped: 0,
+    tables: m.tables.length,
+    tablesCompleted: 0,
+    warnings: 0,
+    message: null,
+  };
+}
+/** Copies the migration's state into the record of its current run (created for runs older than the history). */
+function syncRun(m: SimMigration): void {
+  if (m.run < 1) return;
+  let r = runsList().find((x) => x.migrationId === m.id && x.run === m.run);
+  if (!r) {
+    r = newRun(m, 'MANUAL', m.startedBy);
+    runsList().push(r);
+  }
+  const t = totals(m);
+  const active = ACTIVE.includes(m.status);
+  Object.assign(r, {
+    attempts: m.attempt,
+    startedBy: m.startedBy ?? r.startedBy,
+    startedAt: m.startedAt ?? r.startedAt,
+    endedAt: active ? null : m.endedAt,
+    durationMs: t.durationMs,
+    outcome: (active || m.status === 'DRAFT' ? 'RUNNING' : m.status) as RunOutcome,
+    rowsRead: t.rowsRead,
+    rowsWritten: t.rowsWritten,
+    rowsUpdated: t.rowsUpdated,
+    rowsInserted: t.rowsWritten - t.rowsUpdated,
+    rowsSkipped: t.rowsSkipped,
+    tables: m.tables.length,
+    tablesCompleted: t.tablesCompleted,
+    warnings: m.warnings,
+    message: m.errorMessage,
+  });
+}
+function scheduleOf(m: SimMigration): MockSchedule | undefined {
+  return schedulesList().find((x) => x.migrationId === m.id);
+}
+function nextRunOf(m: SimMigration): string | null {
+  const s = scheduleOf(m);
+  return s?.enabled && s.nextRunAt !== null ? iso(s.nextRunAt) : null;
+}
+function ruleOf(s: MockSchedule): Rule | null {
+  return compileRule(
+    {
+      kind: s.kind,
+      everyHours: s.everyHours,
+      minute: s.minute,
+      time: s.time,
+      days: s.days,
+      dayOfMonth: s.dayOfMonth,
+      cron: s.cronInput,
+      timeZone: s.timeZone,
+    },
+    now(),
+    {},
+  );
+}
+function compileOrFail(body: Record<string, unknown>): Rule {
+  const errors: Record<string, string> = {};
+  const rule = compileRule(body as unknown as ScheduleRequest, now(), errors);
+  if (!rule) throw invalid(errors);
+  return rule;
+}
+function scheduleView(s: MockSchedule): Schedule {
+  const rule = ruleOf(s);
+  return {
+    enabled: s.enabled,
+    kind: s.kind,
+    everyHours: s.everyHours,
+    minute: s.minute,
+    time: s.time,
+    days: s.days,
+    dayOfMonth: s.dayOfMonth,
+    cron: s.cronInput,
+    expression: s.cron,
+    timeZone: s.timeZone,
+    description: rule ? rule.description : 'The rule is no longer valid: save the schedule again',
+    owner: s.owner,
+    nextRunAt: s.enabled && s.nextRunAt !== null ? iso(s.nextRunAt) : null,
+    nextRuns: rule && s.enabled ? upcoming(rule, now(), 5).map((t) => isoInZone(t, s.timeZone)) : [],
+    lastRunAt: s.lastRunAt,
+    lastResult: s.lastResult,
+    lastMessage: s.lastMessage,
+    pausedReason: s.pausedReason,
+    updatedBy: s.updatedBy,
+    updatedAt: s.updatedAt,
+  };
+}
+/** "2026-12-18 02:30" on the schedule's clock. */
+function dueText(ms: number, zone: string): string {
+  return isoInZone(ms, zone).slice(0, 16).replace('T', ' ');
+}
+function handled(s: MockSchedule, result: MockSchedule['lastResult'], message: string, next: number | null): void {
+  s.lastResult = result;
+  s.lastMessage = message;
+  s.lastRunAt = iso();
+  s.nextRunAt = s.enabled ? next : null;
+  s.failuresInRow = result === 'NOT_STARTED' ? s.failuresInRow + 1 : 0;
+}
+function pauseSchedule(s: MockSchedule, m: SimMigration, reason: string): void {
+  const message = `${reason}. The schedule was switched off; saving it again makes you its owner and switches it back on.`;
+  handled(s, 'NOT_STARTED', message, null);
+  s.enabled = false;
+  s.pausedReason = message;
+  runsList().push({ ...newRun(m, 'SCHEDULE', s.owner, null), startedAt: iso(), outcome: 'NOT_STARTED', message });
+  log(m, 'ERROR', `Schedule: ${message}`);
+  audit(s.owner, 'migration-service', 'SCHEDULE_PAUSE', m.name, 'FAILURE', message);
+}
+let checkingSchedules = false;
+/** What migration-service's scheduler does every 15 s, done here at each request of the demo. */
+function runDueSchedules(): void {
+  if (checkingSchedules) return;
+  checkingSchedules = true;
+  try {
+    const t = now();
+    for (const s of schedulesList()) {
+      if (!s.enabled || s.nextRunAt === null || s.nextRunAt > t) continue;
+      const m = S.migrations.find((x) => x.id === s.migrationId);
+      if (!m) continue;
+      const rule = ruleOf(s);
+      if (!rule) {
+        pauseSchedule(s, m, `The schedule's rule is no longer valid (time zone ${s.timeZone})`);
+        continue;
+      }
+      const next = upcoming(rule, t, 1)[0] ?? null;
+      tick(m);
+      if (ACTIVE.includes(m.status)) {
+        const message = `Run ${m.run} was still going at ${dueText(s.nextRunAt, s.timeZone)}, so this time was skipped`;
+        handled(s, 'SKIPPED', message, next);
+        runsList().push({ ...newRun(m, 'SCHEDULE', s.owner, null), startedAt: iso(), outcome: 'SKIPPED', message });
+        log(m, 'WARN', `Schedule: ${message}`);
+        audit(s.owner, 'migration-service', 'SCHEDULE_SKIP', m.name, 'SUCCESS', message);
+        continue;
+      }
+      const owner = S.users.find((u) => u.username === s.owner);
+      if (!owner) {
+        pauseSchedule(s, m, `The user ${s.owner} no longer exists`);
+        continue;
+      }
+      if (!owner.enabled) {
+        pauseSchedule(s, m, `The user ${s.owner} is disabled`);
+        continue;
+      }
+      const missing = NEEDED.filter((p) => !permissionsOf(owner).includes(p));
+      if (missing.length) {
+        const labels = missing.map((p) => `"${PERMISSION_INFO[p]?.[1] ?? p}"`).join(' and ');
+        pauseSchedule(
+          s,
+          m,
+          `The user ${s.owner} no longer has the permission${missing.length > 1 ? 's' : ''} ${labels}`,
+        );
+        continue;
+      }
+      beginRun(m, owner, true, 'SCHEDULE');
+      m.status = 'QUEUED';
+      audit(
+        owner.username,
+        'migration-service',
+        'MIGRATION_START',
+        m.name,
+        'SUCCESS',
+        `run ${m.run}, attempt 1, by its schedule`,
+      );
+      handled(s, 'STARTED', `Run ${m.run} started as ${owner.username}`, next);
+    }
+  } finally {
+    checkingSchedules = false;
+  }
+}
+/** Schedules for a few sample migrations, and a history that shows each kind of entry. */
+function seedSchedules(): void {
+  if (S.schedules) return;
+  S.schedules = [];
+  for (const m of S.migrations) syncRun(m);
+  const t = now();
+  const find = (name: string) => S.migrations.find((m) => m.name === name);
+  const add = (m: SimMigration, req: ScheduleRequest, owner: string, extra: Partial<MockSchedule> = {}) => {
+    const rule = compileRule(req, t, {})!;
+    const s: MockSchedule = {
+      migrationId: m.id,
+      enabled: true,
+      kind: rule.kind,
+      everyHours: rule.everyHours,
+      minute: rule.minute,
+      time: rule.time,
+      days: rule.days,
+      dayOfMonth: rule.dayOfMonth,
+      cronInput: rule.cronInput,
+      cron: rule.cron,
+      timeZone: rule.zone,
+      owner,
+      nextRunAt: upcoming(rule, t, 1)[0] ?? null,
+      lastRunAt: null,
+      lastResult: null,
+      lastMessage: null,
+      pausedReason: null,
+      updatedBy: owner,
+      updatedAt: iso(t - 16 * 86400000),
+      failuresInRow: 0,
+      ...extra,
+    };
+    if (!s.enabled) s.nextRunAt = null;
+    schedulesList().push(s);
+    return { s, rule };
+  };
+  const past = (m: SimMigration, r: Partial<MockRun> & Pick<MockRun, 'startedAt' | 'outcome'>) =>
+    runsList().push({ ...newRun(m, 'SCHEDULE', 'maya', null), ...r });
+
+  const hr = find('HR nightly to analytics');
+  if (hr) {
+    const { s, rule } = add(hr, { kind: 'DAILY', time: '02:00', timeZone: 'Europe/Berlin' }, 'maya');
+    const nights = upcoming(rule, t - 15 * 86400000, 16).filter((x) => x < t - 3 * 86400000);
+    const rows = Math.max(
+      1000,
+      hr.tables.reduce((n, x) => n + x.rowsTotal, 0),
+    );
+    const took = runsList().find((x) => x.migrationId === hr.id && x.run === hr.run)?.durationMs ?? 3200;
+    nights.forEach((at, i) => {
+      const failed = i === nights.length - 5;
+      const ms = Math.round(took * (failed ? 0.45 : 0.82 + ((i * 37) % 36) / 100));
+      past(hr, {
+        run: i + 1,
+        startedAt: iso(at),
+        endedAt: iso(at + ms),
+        durationMs: ms,
+        outcome: failed ? 'FAILED' : 'COMPLETED',
+        rowsRead: failed ? Math.round(rows * 0.4) : rows + i * 37,
+        rowsWritten: failed ? Math.round(rows * 0.4) : rows + i * 37,
+        rowsInserted: failed ? Math.round(rows * 0.4) : rows + i * 37,
+        tablesCompleted: failed ? Math.max(0, hr.tables.length - 1) : hr.tables.length,
+        message: failed
+          ? '1 table(s) failed. EMPLOYEES: ORA-03113: end-of-file on communication channel (the network dropped)'
+          : null,
+      });
+    });
+    // The current run is the latest night's; renumber it after the history.
+    const latest = nights.length + 1;
+    const cur = runsList().find((x) => x.migrationId === hr.id && x.run === hr.run);
+    for (const l of hr.logs)
+      l.message = l.message
+        .replace(/\b([Rr]un) 1\b/, `$1 ${latest}`)
+        .replace(/^(Run \d+ started by) (\S+)$/, '$1 its schedule, as $2');
+    if (cur) Object.assign(cur, { run: latest, trigger: 'SCHEDULE' });
+    hr.run = latest;
+    const missed = upcoming(rule, t - 2 * 86400000, 1)[0];
+    if (missed < t) {
+      const message =
+        'The scheduled run did not start: connection-service is not running or not reachable, so the connection details cannot be read (waited 10 minutes)';
+      past(hr, { startedAt: iso(missed + 600000), outcome: 'NOT_STARTED', message });
+      Object.assign(s, { lastResult: 'NOT_STARTED', lastMessage: message, lastRunAt: iso(missed + 600000) });
+    }
+  }
+
+  const ledger = find('Ledger sync (incremental)');
+  if (ledger) {
+    const { s } = add(ledger, { kind: 'HOURLY', everyHours: 6, minute: 20, timeZone: 'UTC' }, 'admin');
+    for (const r of runsList().filter((x) => x.migrationId === ledger.id && x.run !== null && x.run > 1))
+      Object.assign(r, { trigger: 'SCHEDULE', startedBy: 'admin' });
+    past(ledger, {
+      startedBy: 'admin',
+      startedAt: iso(t - 18 * 3600000),
+      outcome: 'SKIPPED',
+      message: `Run 2 was still going at ${dueText(t - 18 * 3600000, 'UTC')}, so this time was skipped`,
+    });
+    Object.assign(s, {
+      lastResult: 'STARTED',
+      lastMessage: `Run ${ledger.run} started as admin`,
+      lastRunAt: iso(t - 40 * 60000),
+    });
+  }
+
+  const fin = find('Finance ledger to SQL Server');
+  if (fin) {
+    const reason =
+      'The user omar no longer has the permission "Use connections". The schedule was switched off; saving it again makes you its owner and switches it back on.';
+    add(fin, { kind: 'WEEKDAYS', time: '06:30', timeZone: 'America/New_York' }, 'omar', {
+      enabled: false,
+      pausedReason: reason,
+      lastResult: 'NOT_STARTED',
+      lastMessage: reason,
+      lastRunAt: iso(t - 26 * 3600000),
+    });
+    past(fin, { startedBy: 'omar', startedAt: iso(t - 26 * 3600000), outcome: 'NOT_STARTED', message: reason });
+  }
+
+  const masking = find('Customer masking test');
+  if (masking)
+    add(masking, { kind: 'WEEKLY', days: ['MON', 'THU'], time: '22:00', timeZone: 'UTC' }, 'maya', { enabled: false });
 }
 function migration(id: string): SimMigration {
   const m = S.migrations.find((x) => x.id === Number(id));
@@ -2030,6 +2362,112 @@ on('GET', '/schema/history/:id', ({ user, m }) => {
 
 // Migrations
 on('GET', '/migrations/transforms', () => CATALOGUE);
+on('GET', '/migrations/schedules', ({ user }) => {
+  need(user, 'MIGRATION_READ');
+  const items: ScheduleItem[] = [];
+  for (const s of schedulesList()) {
+    const m = S.migrations.find((x) => x.id === s.migrationId);
+    if (!m) continue;
+    tick(m);
+    items.push({
+      migrationId: m.id,
+      migrationName: m.name,
+      status: m.status,
+      sourceType: m.sourceType,
+      sourceConnectionName: m.sourceConnectionName,
+      targetType: m.targetType,
+      targetConnectionName: m.targetConnectionName,
+      schedule: scheduleView(s),
+    });
+  }
+  const far = Number.MAX_SAFE_INTEGER;
+  const at = (i: ScheduleItem) => (i.schedule.nextRunAt ? Date.parse(i.schedule.nextRunAt) : far);
+  return items.sort(
+    (a, b) =>
+      Number(b.schedule.enabled) - Number(a.schedule.enabled) ||
+      at(a) - at(b) ||
+      a.migrationName.localeCompare(b.migrationName),
+  );
+});
+on('POST', '/migrations/schedules/preview', ({ user, body }): SchedulePreview => {
+  need(user, 'MIGRATION_READ');
+  const rule = compileOrFail(body);
+  return {
+    expression: rule.cron,
+    description: rule.description,
+    timeZone: rule.zone,
+    nextRuns: upcoming(rule, now(), 5).map((t) => isoInZone(t, rule.zone)),
+  };
+});
+on('PUT', '/migrations/:id/schedule', ({ user, m, body }) => {
+  need(user, 'MIGRATION_RUN', 'CONNECTION_USE');
+  const mig = migration(m[1]);
+  const rule = compileOrFail(body);
+  const enabled = body['enabled'] !== false;
+  let s = scheduleOf(mig);
+  const created = !s;
+  if (!s) {
+    s = { migrationId: mig.id, lastRunAt: null, lastResult: null, lastMessage: null } as MockSchedule;
+    schedulesList().push(s);
+  }
+  Object.assign(s, {
+    enabled,
+    kind: rule.kind,
+    everyHours: rule.everyHours,
+    minute: rule.minute,
+    time: rule.time,
+    days: rule.days,
+    dayOfMonth: rule.dayOfMonth,
+    cronInput: rule.cronInput,
+    cron: rule.cron,
+    timeZone: rule.zone,
+    owner: user.username,
+    updatedBy: user.username,
+    updatedAt: iso(),
+    nextRunAt: enabled ? (upcoming(rule, now(), 1)[0] ?? null) : null,
+    pausedReason: null,
+    failuresInRow: 0,
+  });
+  const when = !enabled
+    ? ' (switched off)'
+    : s.nextRunAt
+      ? `; next run ${dueText(s.nextRunAt, rule.zone)} ${rule.zone}`
+      : '';
+  log(
+    mig,
+    'INFO',
+    `Schedule ${created ? 'added' : 'saved'} by ${user.username}: ${rule.description}${when}. Its runs start as ${user.username}.`,
+  );
+  audit(
+    user.username,
+    'migration-service',
+    'SCHEDULE_SAVE',
+    mig.name,
+    'SUCCESS',
+    rule.description + (enabled ? '' : ' (switched off)'),
+  );
+  return scheduleView(s);
+});
+on('DELETE', '/migrations/:id/schedule', ({ user, m }) => {
+  need(user, 'MIGRATION_RUN');
+  const mig = migration(m[1]);
+  if (!scheduleOf(mig)) throw new Problem(404, `Schedule of migration ${mig.id} was not found`);
+  S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
+  log(mig, 'INFO', `Schedule removed by ${user.username}`);
+  audit(user.username, 'migration-service', 'SCHEDULE_DELETE', mig.name);
+  return noContent();
+});
+on('GET', '/migrations/:id/runs', ({ user, m, q }) => {
+  need(user, 'MIGRATION_READ');
+  const mig = migration(m[1]);
+  tick(mig);
+  syncRun(mig);
+  const list = runsList()
+    .filter((r) => r.migrationId === mig.id)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id - a.id)
+    .map(({ migrationId: _m, ...r }) => r);
+  return page(list, q);
+});
 on('GET', '/migrations/stats', ({ user }) => {
   need(user, 'MIGRATION_READ');
   const list = S.migrations.map(summary);
@@ -2161,6 +2599,8 @@ on('DELETE', '/migrations/:id', ({ user, m }) => {
   tick(mig);
   if (ACTIVE.includes(mig.status)) throw new Problem(409, 'Stop the migration before deleting it');
   S.migrations = S.migrations.filter((x) => x.id !== mig.id);
+  S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
+  S.runs = runsList().filter((x) => x.migrationId !== mig.id);
   audit(user.username, 'migration-service', 'MIGRATION_DELETE', mig.name);
   return noContent();
 });
@@ -2218,6 +2658,8 @@ function toReply(result: Reply | Body | Promise<Body>): Reply {
 export const mockBackend: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith(API)) return next(req);
   seedMigrations();
+  seedSchedules();
+  runDueSchedules();
   const path = req.url.slice(API.length).split('?')[0];
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {

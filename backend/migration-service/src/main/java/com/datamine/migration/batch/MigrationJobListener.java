@@ -5,12 +5,14 @@ import com.datamine.common.audit.AuditOutcome;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationStatus;
+import com.datamine.migration.domain.RunTrigger;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.domain.Validation;
 import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.TableTaskRepository;
 import com.datamine.migration.service.MigrationLogger;
+import com.datamine.migration.service.RunHistory;
 
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.JobExecution;
@@ -31,6 +33,7 @@ final class MigrationJobListener implements JobExecutionListener {
     private final TableTaskRepository tables;
     private final MigrationLogger logger;
     private final AuditLogger audit;
+    private final RunHistory history;
     private final Clock clock;
 
     MigrationJobListener(
@@ -39,12 +42,14 @@ final class MigrationJobListener implements JobExecutionListener {
             TableTaskRepository tables,
             MigrationLogger logger,
             AuditLogger audit,
+            RunHistory history,
             Clock clock) {
         this.ctx = ctx;
         this.migrations = migrations;
         this.tables = tables;
         this.logger = logger;
         this.audit = audit;
+        this.history = history;
         this.clock = clock;
     }
 
@@ -56,7 +61,11 @@ final class MigrationJobListener implements JobExecutionListener {
                 ctx.migrationId(),
                 null,
                 ctx.attempt() == 1
-                        ? "Run " + ctx.run() + " started by " + ctx.startedBy() + ": "
+                        ? "Run " + ctx.run() + " started by "
+                                + (ctx.trigger() == RunTrigger.SCHEDULE
+                                        ? "its schedule, as " + ctx.startedBy()
+                                        : ctx.startedBy())
+                                + ": "
                                 + ctx.tables().size() + " tables, " + parallel + " at a time"
                         : "Run " + ctx.run() + " resumed by " + ctx.startedBy() + " (attempt " + ctx.attempt()
                                 + "): finished tables are kept, the others continue where they stopped");
@@ -94,6 +103,11 @@ final class MigrationJobListener implements JobExecutionListener {
         TableStatus leftover = status == MigrationStatus.STOPPED ? TableStatus.STOPPED : TableStatus.FAILED;
         tables.finishRunning(id, leftover, now, status == MigrationStatus.STOPPED ? null : error);
         migrations.finish(id, status, now, error);
+        long attemptMs = execution.getStartTime() == null
+                ? 0
+                : Duration.between(execution.getStartTime(), LocalDateTime.now())
+                        .toMillis();
+        history.ended(id, ctx.run(), status, now, attemptMs, error, migration == null ? 0 : migration.getWarnings());
 
         long rows = current.stream().mapToLong(TableTask::getRowsWritten).sum();
         long skipped = current.stream().mapToLong(TableTask::getRowsSkipped).sum();

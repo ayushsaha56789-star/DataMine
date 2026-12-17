@@ -15,7 +15,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MigrationsApi } from '../../core/api.services';
 import { AuthService, silent } from '../../core/auth.service';
 import { DB_META, STATUS_META } from '../../core/db-meta';
-import { downloadText, mark, num, problemMessage, prettyEnum } from '../../core/format';
+import { downloadText, mark, num, problemMessage, prettyEnum, timeUntil, zonedTime } from '../../core/format';
 import {
   ACTIVE_STATUSES,
   LogLevel,
@@ -23,6 +23,7 @@ import {
   MigrationLog,
   MigrationStatus,
   RESUMABLE_STATUSES,
+  Schedule,
   TableTask,
 } from '../../core/models';
 import { ConfettiService, ConfirmService, ToastService } from '../../core/ui.services';
@@ -30,6 +31,8 @@ import { ProgressBar, ProgressRing } from '../../shared/charts';
 import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
 import { DbBadge, EmptyState, Icon, StatusChip, TaskStatusChip } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
+import { RunHistory } from './run-history';
+import { ScheduleEditor } from './schedule-editor';
 
 const MAX_LOG_LINES = 3000;
 
@@ -51,6 +54,8 @@ const MAX_LOG_LINES = 3000;
     NumPipe,
     DurationPipe,
     DateTimePipe,
+    RunHistory,
+    ScheduleEditor,
   ],
   templateUrl: './migration-detail.html',
   styleUrl: './migration-detail.scss',
@@ -80,6 +85,7 @@ export class MigrationDetailPage implements OnInit {
   protected readonly busy = signal<string | null>(null);
   protected readonly open = signal<Set<number>>(new Set());
   protected readonly now = signal(Date.now());
+  protected readonly editingSchedule = signal(false);
 
   private readonly logBox = viewChild<ElementRef<HTMLElement>>('logBox');
   private lastLogId = 0;
@@ -103,6 +109,13 @@ export class MigrationDetailPage implements OnInit {
     const c = { INFO: 0, WARN: 0, ERROR: 0 };
     for (const l of this.logs()) c[l.level]++;
     return c;
+  });
+  /** Saving a schedule needs what a run needs: its runs start as whoever saves it. */
+  protected readonly canSchedule = computed(() => this.auth.can('MIGRATION_RUN') && this.auth.can('CONNECTION_USE'));
+  /** Read the run history again when a run begins, resumes or ends. */
+  protected readonly historyVersion = computed(() => {
+    const m = this.m();
+    return m ? `${m.run}:${m.attempt}:${this.active()}` : '';
   });
   protected readonly tableNames = computed(() => (this.m()?.tables ?? []).map((t) => t.sourceTable));
   protected readonly ringTone = computed(() => {
@@ -209,6 +222,60 @@ export class MigrationDetailPage implements OnInit {
 
   /** Tables that copy only new or changed rows. */
   protected readonly incremental = computed(() => (this.m()?.tables ?? []).filter((t) => !!t.incrementalColumn));
+
+  // ── Schedule ────────────────────────────────────────────────
+  protected zoned(iso: string | null, zone: string): string {
+    return zonedTime(iso, zone);
+  }
+
+  protected until(iso: string | null): string {
+    this.now();
+    return timeUntil(iso);
+  }
+
+  protected scheduleSaved(s: Schedule | null): void {
+    this.editingSchedule.set(false);
+    this.m.update((m) => (m ? { ...m, schedule: s } : m));
+    this.loadLogs();
+  }
+
+  /** Switches the schedule on or off as it is; whoever does it becomes the owner. */
+  async toggleSchedule(): Promise<void> {
+    const m = this.m();
+    const s = m?.schedule;
+    if (!m || !s) return;
+    const me = this.auth.user()?.username;
+    if (s.owner !== me) {
+      const ok = await this.confirm.ask({
+        title: s.enabled ? 'Switch the schedule off?' : 'Switch the schedule on?',
+        message: `You become its owner: its runs start as ${me} instead of ${s.owner}, with your permissions.`,
+        confirmText: s.enabled ? 'Switch off' : 'Switch on',
+        icon: 'event_repeat',
+      });
+      if (!ok) return;
+    }
+    this.busy.set('schedule');
+    this.api
+      .saveSchedule(m.id, {
+        enabled: !s.enabled,
+        kind: s.kind,
+        everyHours: s.everyHours,
+        minute: s.minute,
+        time: s.time,
+        days: s.days,
+        dayOfMonth: s.dayOfMonth,
+        cron: s.cron,
+        timeZone: s.timeZone,
+      })
+      .subscribe({
+        next: (saved) => {
+          this.busy.set(null);
+          this.toast.success(saved.enabled ? 'Schedule switched on' : 'Schedule switched off', saved.description);
+          this.scheduleSaved(saved);
+        },
+        error: () => this.busy.set(null),
+      });
+  }
 
   // ── Actions ─────────────────────────────────────────────────
   async start(): Promise<void> {

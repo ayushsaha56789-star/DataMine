@@ -21,6 +21,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /** Gateway security, CORS, error messages and system health, with no services registered. */
 @SpringBootTest(
@@ -49,6 +50,20 @@ class GatewayApiTest {
         String forged = token(List.of("SYSTEM_MONITOR"), "another-secret-that-is-long-enough-0123456789");
         HttpResponse<String> r = send(get("/api/system/health").header("Authorization", "Bearer " + forged));
         assertThat(r.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void tokensForServicesActingForAUserAreRejected() throws Exception {
+        // auth-service gives these to migration-service for scheduled runs; they never work through the gateway.
+        String runAs = token(List.of("SYSTEM_MONITOR"), SECRET, Map.of("run_as", "schedule of migration 7"));
+        HttpResponse<String> r = send(get("/api/system/health").header("Authorization", "Bearer " + runAs));
+        assertThat(r.statusCode()).isEqualTo(401);
+        assertThat(r.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+
+        String plain = token(List.of("SYSTEM_MONITOR"), SECRET);
+        assertThat(send(get("/api/system/health").header("Authorization", "Bearer " + plain))
+                        .statusCode())
+                .isEqualTo(200);
     }
 
     @Test
@@ -128,6 +143,10 @@ class GatewayApiTest {
     }
 
     private static String token(List<String> permissions, String secret) {
+        return token(permissions, secret, Map.of());
+    }
+
+    private static String token(List<String> permissions, String secret, Map<String, Object> extra) {
         NimbusJwtEncoder encoder = NimbusJwtEncoder.withSecretKey(
                         new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
                 .algorithm(MacAlgorithm.HS256)
@@ -139,6 +158,7 @@ class GatewayApiTest {
                 .issuedAt(now)
                 .expiresAt(now.plusSeconds(600))
                 .claim("perms", permissions)
+                .claims(c -> c.putAll(extra))
                 .build();
         return encoder.encode(JwtEncoderParameters.from(
                         JwsHeader.with(MacAlgorithm.HS256).build(), claims))

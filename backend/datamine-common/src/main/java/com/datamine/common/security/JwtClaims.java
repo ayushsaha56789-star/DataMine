@@ -15,6 +15,12 @@ public final class JwtClaims {
     public static final String ROLES = "roles";
     /** Permission codes, mapped 1:1 to Spring Security authorities. */
     public static final String PERMISSIONS = "perms";
+    /**
+     * Set on tokens a DataMine service got for a user (a scheduled run starts as the schedule's owner), with what
+     * they are for. Such tokens last a minute and are accepted only by internal endpoints: the gateway and the
+     * public endpoints of every service refuse them.
+     */
+    public static final String RUN_AS = "run_as";
 
     /** HS256 needs a key of at least 256 bits. */
     public static final int MIN_SECRET_BYTES = 32;

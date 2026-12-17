@@ -1,0 +1,297 @@
+<dm-drawer
+  [title]="schedule() ? 'Schedule' : 'Add a schedule'"
+  [subtitle]="migrationName()"
+  icon="event_repeat"
+  width="600px"
+  (closed)="closed.emit()"
+>
+  @let draft = d();
+  <form class="form-stack" id="schedule-form" (ngSubmit)="save()" novalidate>
+    @if (schedule()?.pausedReason; as reason) {
+      <div class="callout warning">
+        <dm-icon name="pause_circle" />
+        <div class="callout-body">
+          <strong>DataMine switched this schedule off</strong>
+          <span class="break">{{ reason }}</span>
+        </div>
+      </div>
+    }
+
+    <div class="field">
+      <span class="label">How often</span>
+      <div class="kinds" role="radiogroup" aria-label="How often">
+        @for (k of kinds; track k) {
+          <button
+            type="button"
+            class="kind"
+            role="radio"
+            [attr.aria-checked]="draft.kind === k"
+            [class.on]="draft.kind === k"
+            (click)="patch({ kind: k })"
+          >
+            <dm-icon [name]="kindMeta[k].icon" />
+            <strong>{{ kindMeta[k].label }}</strong>
+            <small>{{ kindMeta[k].hint }}</small>
+          </button>
+        }
+      </div>
+      @if (err('kind')) {
+        <span class="error-text">{{ err('kind') }}</span>
+      }
+    </div>
+
+    @switch (draft.kind) {
+      @case ('HOURLY') {
+        <div class="form-grid hourly">
+          <div class="field">
+            <span class="label">Every</span>
+            <div class="seg block">
+              @for (h of hours; track h) {
+                <button type="button" [class.active]="draft.everyHours === h" (click)="patch({ everyHours: h })">
+                  {{ h }} h
+                </button>
+              }
+            </div>
+            @if (err('everyHours')) {
+              <span class="error-text">{{ err('everyHours') }}</span>
+            }
+          </div>
+          <div class="field">
+            <label for="se-minute">At minute</label>
+            <input
+              id="se-minute"
+              class="input mono"
+              name="minute"
+              type="number"
+              min="0"
+              max="59"
+              [ngModel]="draft.minute"
+              (ngModelChange)="patch({ minute: $event ?? 0 })"
+            />
+            @if (err('minute')) {
+              <span class="error-text">{{ err('minute') }}</span>
+            }
+          </div>
+        </div>
+      }
+      @case ('CRON') {
+        <div class="field">
+          <label for="se-cron">Cron rule</label>
+          <input
+            id="se-cron"
+            class="input mono"
+            name="cron"
+            [ngModel]="draft.cron"
+            (ngModelChange)="patch({ cron: $event })"
+            placeholder="30 2 * * 1-5"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          @if (err('cron')) {
+            <span class="error-text">{{ err('cron') }}</span>
+          } @else {
+            <span class="help"
+              >Minute, hour, day of the month, month, day of the week. Six fields add seconds in front; @daily and
+              friends work too.</span
+            >
+          }
+          <div class="examples">
+            @for (x of examples; track x.rule) {
+              <button type="button" class="chip clickable" (click)="patch({ cron: x.rule })">
+                <code class="mono">{{ x.rule }}</code> {{ x.text }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+      @default {
+        @if (draft.kind === 'WEEKLY') {
+          <div class="field">
+            <span class="label">On</span>
+            <div class="days" role="group" aria-label="Days of the week">
+              @for (day of weekDays; track day) {
+                <button
+                  type="button"
+                  class="chip clickable"
+                  [class.on]="draft.days.includes(day)"
+                  [attr.aria-pressed]="draft.days.includes(day)"
+                  (click)="toggleDay(day)"
+                >
+                  {{ dayNames[day] }}
+                </button>
+              }
+            </div>
+            @if (err('days')) {
+              <span class="error-text">{{ err('days') }}</span>
+            } @else if (!draft.days.length) {
+              <span class="error-text">Pick at least one day</span>
+            }
+          </div>
+        }
+        <div class="form-grid">
+          @if (draft.kind === 'MONTHLY') {
+            <div class="field">
+              <label for="se-dom">On day</label>
+              <select
+                id="se-dom"
+                class="select"
+                name="dayOfMonth"
+                [ngModel]="draft.dayOfMonth"
+                (ngModelChange)="patch({ dayOfMonth: +$event })"
+              >
+                @for (n of monthDays; track n) {
+                  <option [ngValue]="n">{{ n }}</option>
+                }
+                <option [ngValue]="lastDay">Last day of the month</option>
+              </select>
+              @if (err('dayOfMonth')) {
+                <span class="error-text">{{ err('dayOfMonth') }}</span>
+              } @else {
+                <span class="help">Up to the 28th, so every month has it.</span>
+              }
+            </div>
+          }
+          <div class="field">
+            <label for="se-time">At</label>
+            <input
+              id="se-time"
+              class="input mono"
+              name="time"
+              type="time"
+              [ngModel]="draft.time"
+              (ngModelChange)="patch({ time: $event })"
+              required
+            />
+            @if (err('time')) {
+              <span class="error-text">{{ err('time') }}</span>
+            }
+          </div>
+        </div>
+      }
+    }
+
+    <div class="field">
+      <label for="se-zone">Time zone</label>
+      <input
+        id="se-zone"
+        class="input"
+        name="timeZone"
+        list="se-zones"
+        [ngModel]="draft.timeZone"
+        (ngModelChange)="patch({ timeZone: $event })"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <datalist id="se-zones">
+        @for (z of zones; track z) {
+          <option [value]="z"></option>
+        }
+      </datalist>
+      @if (err('timeZone')) {
+        <span class="error-text">{{ err('timeZone') }}</span>
+      } @else {
+        <span class="help">
+          Summer time is followed: a time the clocks skip runs right after the change, one that comes twice runs once.
+          @if (draft.timeZone !== myZone) {
+            <button type="button" class="link-btn" (click)="patch({ timeZone: myZone })">
+              Use mine ({{ myZone }})
+            </button>
+          }
+        </span>
+      }
+    </div>
+
+    <section class="preview" [class.dim]="previewing()" aria-live="polite">
+      @if (preview(); as p) {
+        <div class="row gap-8 head">
+          <dm-icon name="event_upcoming" />
+          <strong class="grow">{{ p.description }}</strong>
+          <code class="mono expr" data-tip="As a six-field cron expression">{{ p.expression }}</code>
+        </div>
+        <ol class="next">
+          @for (t of p.nextRuns; track t; let i = $index) {
+            <li [style.--i]="i">
+              <span class="when mono">{{ when(t) }}</span>
+              <span class="rel">{{ until(t) }}</span>
+              @if (otherZone()) {
+                <span class="mine text-3">{{ mine(t) }} your time</span>
+              }
+            </li>
+          }
+        </ol>
+        @if (!draft.enabled) {
+          <span class="small text-3">Switched off: these times are skipped until you switch it on.</span>
+        }
+      } @else if (err('form')) {
+        <span class="error-text">{{ err('form') }}</span>
+      } @else {
+        <span class="small text-3">
+          @if (draft.kind === 'CRON') {
+            Write a rule, or pick an example, to see when it runs.
+          } @else {
+            Pick when it runs to see the next times.
+          }
+        </span>
+      }
+    </section>
+
+    <label class="switch-row">
+      <span class="sr-text">
+        <strong>Switched on</strong>
+        <span>Off keeps the schedule but nothing starts.</span>
+      </span>
+      <input
+        type="checkbox"
+        class="switch"
+        name="enabled"
+        [ngModel]="draft.enabled"
+        (ngModelChange)="patch({ enabled: $event })"
+      />
+    </label>
+
+    <div class="callout owner">
+      <dm-icon name="badge" />
+      <div class="callout-body small">
+        @if (ownerChanges()) {
+          <strong>Saving makes you its owner</strong>
+          Runs start as {{ me() }} instead of {{ schedule()!.owner }}, with your permissions at that moment.
+        } @else {
+          <strong>Runs start as you ({{ me() }})</strong>
+          With your permissions at that moment.
+        }
+        If you lose them, or your account is disabled, DataMine switches the schedule off and says why. A run still
+        going at the next time makes that time skipped.
+      </div>
+    </div>
+
+    @if (formError()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body">{{ formError() }}</div>
+      </div>
+    }
+  </form>
+
+  <div drawer-foot>
+    @if (schedule()) {
+      <button type="button" class="btn btn-ghost danger-text" (click)="remove()" [disabled]="removing() || saving()">
+        @if (removing()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="event_busy" />
+        }
+        Remove
+      </button>
+    }
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-ghost" (click)="closed.emit()">Cancel</button>
+    <button type="submit" form="schedule-form" class="btn btn-primary" [disabled]="!canSave()">
+      @if (saving()) {
+        <span class="spinner"></span>
+      } @else {
+        <dm-icon name="save" />
+      }
+      Save schedule
+    </button>
+  </div>
+</dm-drawer>

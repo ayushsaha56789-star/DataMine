@@ -3,7 +3,7 @@
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
-1.1, productivity (phases 9 to 14, section 5): phase 9 is done. Decisions confirmed (section 8).
+1.1, productivity (phases 9 to 14, section 5): phases 9 and 10 are done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -36,8 +36,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
 | 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
 | 8 | Hardening backlog (documented) | DONE | 5fd860b |
-| 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | see PHASES.md |
-| 10 | Schedules and run history | PLANNED (1.1) | |
+| 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | 8fd344a |
+| 10 | Schedules and run history | DONE | see PHASES.md |
 | 11 | Notifications: in the app and webhooks | PLANNED (1.1) | |
 | 12 | Data compare: source and target row by row | PLANNED (1.1) | |
 | 13 | SQL workspace (read-only queries) | PLANNED (1.1) | |
@@ -283,14 +283,14 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
 * Done when: a source that gains rows and changes rows reaches the target with a second, incremental run, checked
   in CI by a round trip PostgreSQL → each engine → PostgreSQL that must end identical.
 
-**Phase 10 — Schedules and run history.**
+**Phase 10 — Schedules and run history (DONE, 17 December 2026; details in [PHASES.md](PHASES.md)).**
 * A schedule per migration: presets (every N hours, daily, weekdays, weekly, monthly) or a cron rule, a time zone,
   on/off, and the next run times before saving. migration-service checks due schedules every 15 s. A run starts
   as the schedule's owner: auth-service issues a short-lived token with the owner's current permissions, so a
   disabled owner or a lost permission stops the run with a clear message. A run still going is never started
   twice (the skip is recorded); a time missed while the service was down runs once when it starts.
 * Run history: every run with its trigger (a person or the schedule), times, rows read, written, inserted, updated
-  and skipped, warnings and error, on the migration page with a chart of duration and rows.
+  and skipped, warnings and error, on the migration page with a chart of the last 30 runs (duration and result).
 * Done when: a schedule set for the next minute starts a run with nobody signed in, in CI, and its history shows it.
 
 **Phase 11 — Notifications.**

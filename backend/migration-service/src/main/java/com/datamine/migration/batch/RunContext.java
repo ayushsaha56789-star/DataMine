@@ -7,6 +7,7 @@ import com.datamine.dialect.ddl.NameMapper;
 import com.datamine.dialect.types.TypeMapper;
 import com.datamine.dialect.types.TypeMappingRule;
 import com.datamine.migration.domain.MigrationOptions;
+import com.datamine.migration.domain.RunTrigger;
 import com.datamine.migration.service.Credentials;
 
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.List;
  * Everything one launch of a migration job needs. The credentials were fetched for the user who pressed
  * start or restart and live only in memory, for as long as the job runs.
  *
+ * @param trigger        a person, or the migration's schedule (then {@code startedBy} is the schedule's owner)
  * @param rulesAvailable false when schema-service could not be asked for the custom type rules
  */
 public record RunContext(
@@ -23,6 +25,7 @@ public record RunContext(
         int run,
         int attempt,
         String startedBy,
+        RunTrigger trigger,
         ConnectionCredentials source,
         ConnectionCredentials target,
         String sourceSchema,

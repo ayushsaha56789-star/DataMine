@@ -7,6 +7,7 @@ import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.TableTaskRepository;
 import com.datamine.migration.service.JdbcSessions;
 import com.datamine.migration.service.MigrationLogger;
+import com.datamine.migration.service.RunHistory;
 import com.datamine.migration.service.SpecJson;
 
 import org.springframework.batch.core.job.Job;
@@ -53,6 +54,7 @@ public class MigrationJobFactory {
     private final SpecJson json;
     private final AuditLogger audit;
     private final MigrationProperties properties;
+    private final RunHistory history;
     private final Clock clock;
 
     public MigrationJobFactory(
@@ -64,6 +66,7 @@ public class MigrationJobFactory {
             MigrationLogger logger,
             SpecJson json,
             AuditLogger audit,
+            RunHistory history,
             MigrationProperties properties,
             Clock clock) {
         this.jobRepository = jobRepository;
@@ -74,6 +77,7 @@ public class MigrationJobFactory {
         this.logger = logger;
         this.json = json;
         this.audit = audit;
+        this.history = history;
         this.properties = properties;
         this.clock = clock;
     }
@@ -115,7 +119,7 @@ public class MigrationJobFactory {
                 .next(finish)
                 .build();
         return new JobBuilder(JOB_NAME, jobRepository)
-                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, clock))
+                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, history, clock))
                 .start(main)
                 .end()
                 .build();

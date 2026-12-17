@@ -115,6 +115,11 @@
               @if (m.attempt > 1) {
                 <span class="chip outline" data-tip="Resumed after a stop or failure">attempt {{ m.attempt }}</span>
               }
+              @if (m.nextRunAt) {
+                <span class="chip accent" [attr.data-tip]="'Next scheduled run: ' + (m.nextRunAt | dt)"
+                  ><dm-icon name="event_repeat" /> {{ until(m.nextRunAt) }}</span
+                >
+              }
             </div>
             <span class="small text-3 ellipsis">
               {{ m.sourceConnectionName }}.<span class="mono">{{ m.sourceSchema }}</span> →

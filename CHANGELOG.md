@@ -33,6 +33,34 @@ Release 1.1 makes everyday work faster and lets DataMine keep data in step witho
   of each leg must insert exactly the new rows and update the changed ones. It runs in CI (PostgreSQL) and in the
   Engines workflow (all four engines).
 
+### Schedules and run history (phase 10)
+
+* **Schedules**: a migration can start by itself. On its page, "Add schedule" offers every few hours, every day,
+  Monday to Friday, chosen days of the week, a day of the month (or its last day) or a cron rule, in any time
+  zone. The next five times show while you choose, in the schedule's zone and in yours. Summer time is followed:
+  a time the clocks skip runs right after the change, and a time that comes twice runs once.
+  * A scheduled run starts **as the person who saved the schedule**, with their permissions as they are at that
+    moment. If that user was removed or disabled, or lost "Run migrations" or "Use connections", the schedule
+    switches itself off and says why. Saving it again switches it back on, with you as its owner.
+  * A run that is still going is never started twice: that time is skipped and recorded. A time missed while
+    DataMine was stopped runs once when it starts again. When a service DataMine needs does not answer, the run
+    is tried again for 10 minutes. After three times in a row without a start, the schedule switches itself off.
+  * Switch a schedule on or off from the migration page or the new **Schedules** page. That page shows every
+    schedule, the runs of the next 24 hours on a time line, and which ones did not start last time.
+* **Run history** on every migration page: each run with who or what started it, when, how long it took, the
+  rows, and the result. Times a schedule came due without a run are listed with the reason. A chart shows the
+  last 30 runs by duration. Migrations that ran before this version start their history with their latest run.
+* The migrations list shows when a migration runs next.
+* Scheduled starts, skips, refusals and schedule changes are in the audit trail and the migration's log.
+* New settings: `DATAMINE_SCHEDULE_POLL` (how often due schedules are looked for, 15 s; `0` switches them off for
+  an instance) and `DATAMINE_SCHEDULE_RETRY` (10 minutes).
+* **New test** `tests/schedules.mjs`, in CI on Linux and in Docker: a schedule due at the next minute must start
+  the copy with nobody signed in and show in the history, and the schedule of a user disabled in the meantime
+  must switch itself off with the reason.
+* Fixed in the UI along the way: a drawer opened inside a page (such as the schedule editor) no longer slides
+  under the top bar, tooltips near the edge of the screen no longer make the page wider, and the left-hand
+  buttons of drawer footers (such as "Remove") sit on the left again.
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

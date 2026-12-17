@@ -372,7 +372,15 @@ Newest first. Connection names are copied when the run happens, so history still
 * `POST /api/migrations/{id}/reset-incremental?tableId=` → `MigrationDetail` — the next run of the incremental
   tables reads every row again (only the table `tableId` when given; its saved mark is cleared). Not while queued
   or running (`409`); `404` for a `tableId` that is not an incremental table of the migration (`MIGRATION_RUN`)
-* `DELETE /api/migrations/{id}` → `204` (not while queued or running; `MIGRATION_RUN`)
+* `DELETE /api/migrations/{id}` → `204` (not while queued or running; `MIGRATION_RUN`); its schedule and run history
+  go with it
+* `GET /api/migrations/{id}/runs?page=&size=` → page of `Run`, newest first (20 a page; `MIGRATION_READ`), below
+* `GET /api/migrations/schedules` → `[ScheduleItem]`, every schedule (`MIGRATION_READ`), below
+* `POST /api/migrations/schedules/preview` → `SchedulePreview`: a `ScheduleRequest` checked and put in words, with
+  its next five times; nothing is saved (`MIGRATION_READ`)
+* `PUT /api/migrations/{id}/schedule` → `Schedule`: adds or changes the migration's schedule; whoever saves it
+  becomes its owner (`MIGRATION_RUN` + `CONNECTION_USE`)
+* `DELETE /api/migrations/{id}/schedule` → `204` (`404` when it has none; `MIGRATION_RUN`)
 * `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
 * `GET /api/migrations/stats` (`MIGRATION_READ`)
 ```json
@@ -445,6 +453,60 @@ time). Types: `SMALLINT, INTEGER, BIGINT, DECIMAL, DATE, TIMESTAMP, TIMESTAMP_TZ
 * Not with `TRUNCATE_INSERT` or a `rowLimit` (`400`, on `tables[i].incrementalColumn`, as for an unknown column or
   a type that cannot grow).
 * `POST .../reset-incremental` makes the next run read every row again.
+
+**Schedules** (one per migration). `ScheduleRequest`, the same for the preview and for saving:
+```json
+{ "enabled": true, "kind": "DAILY", "time": "02:00", "timeZone": "Europe/Berlin" }
+```
+| `kind` | Fields | Example in words |
+|---|---|---|
+| `HOURLY` | `everyHours` (1, 2, 3, 4, 6, 8 or 12), `minute` (0 to 59) | Every 6 hours at :20, from 00:20 |
+| `DAILY` | `time` (`HH:mm`) | Every day at 02:00 |
+| `WEEKDAYS` | `time` | Monday to Friday at 06:30 |
+| `WEEKLY` | `time`, `days` (`["MON", "THU"]`, at least one) | Every Monday and Thursday at 22:00 |
+| `MONTHLY` | `time`, `dayOfMonth` (1 to 28, or -1 for the last day) | On the last day of every month at 23:30 |
+| `CRON` | `cron`: five fields (minute hour day month weekday), six (with seconds first) or a macro such as `@daily` | Custom rule 30 2 * * 1-5 |
+
+* `timeZone` is an IANA name (`UTC` when empty); `enabled` is `true` when left out. Times follow the zone's
+  clock, summer time included: a time the clocks skip runs right after the change (02:30 → 03:30), and a time that
+  comes twice runs once, the first time.
+* Refused with `400` and `errors` on the field: an unknown zone, a value outside the lists above, a rule that never
+  comes due (`0 0 30 2 *`), or one that would run more often than once a minute.
+* `SchedulePreview`: `{ "expression": "0 0 2 * * *", "description": "Every day at 02:00, Europe/Berlin time",
+  "timeZone": "Europe/Berlin", "nextRuns": ["2026-12-18T02:00:00+01:00", ...] }` (five times, ISO with the zone's
+  offset).
+* `Schedule` (also `MigrationDetail.schedule`, null without one): the request's fields and `expression`,
+  `description`, `owner`, `nextRunAt` (null when off), `nextRuns`, `lastRunAt`, `lastResult` (`STARTED`,
+  `SKIPPED`, `NOT_STARTED`), `lastMessage`, `pausedReason`, `updatedBy`, `updatedAt`. `MigrationSummary.nextRunAt`
+  gives the next time in the list.
+* `ScheduleItem`: `{ "migrationId", "migrationName", "status", "sourceType", "sourceConnectionName",
+  "targetType", "targetConnectionName", "schedule": Schedule }`.
+
+How a schedule runs (migration-service looks for due schedules every `DATAMINE_SCHEDULE_POLL`, 15 s; `0`
+switches schedules off for that instance):
+* A due run starts as the owner, through the same start as a person's: auth-service gives a token for one minute
+  with the owner's permissions as they are now (`/internal/auth/run-as`, below). The log says "Run N started by its
+  schedule, as owner", the audit trail `MIGRATION_START` "..., by its schedule".
+* The previous run is still going: this time is skipped (`SKIPPED`, audited `SCHEDULE_SKIP`). Two runs never
+  overlap.
+* The owner no longer exists, is disabled or has lost `MIGRATION_RUN` or `CONNECTION_USE`, or the run did not start
+  three times in a row: the schedule is switched off with the reason in `pausedReason` (audited `SCHEDULE_PAUSE`).
+  Saving it again switches it back on, with the new owner.
+* auth-service or connection-service does not answer: the run is tried again at every check for up to
+  `DATAMINE_SCHEDULE_RETRY` (10 minutes), then that time is `NOT_STARTED` (audited `SCHEDULE_NOT_STARTED`).
+* A time missed while migration-service was down runs once, at the first check after it starts.
+* Saving and removing are audited as `SCHEDULE_SAVE` and `SCHEDULE_DELETE`, and written to the migration's log.
+
+**Run history** (`Run`): a line for every run, and for every time a schedule came due without a run.
+```json
+{ "id": 63, "run": 1, "attempts": 1, "trigger": "SCHEDULE", "startedBy": "admin",
+  "startedAt": "2026-12-17T09:14:01.53Z", "endedAt": "2026-12-17T09:14:02.00Z", "durationMs": 397,
+  "outcome": "COMPLETED", "rowsRead": 2000, "rowsWritten": 2000, "rowsInserted": 2000, "rowsUpdated": 0,
+  "rowsSkipped": 0, "tables": 1, "tablesCompleted": 1, "warnings": 0, "message": null }
+```
+`trigger`: `MANUAL | SCHEDULE`. `outcome`: `RUNNING`, `COMPLETED`, `COMPLETED_WITH_WARNINGS`, `FAILED`, `STOPPED`,
+or `SKIPPED` and `NOT_STARTED` (then `run` is null and `message` says why). A restart updates the same line
+(`attempts` + 1). Migrations that ran before 1.1 start their history with their latest run.
 
 `MigrationRequest`
 ```json
@@ -583,6 +645,13 @@ Paths under `/internal/**` are never routed by the gateway. Callers must send th
 * `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
   "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in
   `datamine-common`, in the background; a lost event never fails the user's action.
+* `POST /internal/auth/run-as` (auth-service) → `{ "accessToken", "expiresIn": 60, "username", "permissions" }`,
+  body `{ "username", "permissions": ["MIGRATION_RUN", "CONNECTION_USE"], "purpose" }`. A token for one minute, so
+  migration-service can start a schedule's run as its owner while nobody is signed in. It holds only the asked
+  permissions, and only when the user exists (`404`), is enabled (`409`) and still has every one of them (`403`,
+  naming the missing ones); no username or an unknown permission: `400`. Grants and refusals are audited as
+  `RUN_AS_TOKEN`. These tokens carry the claim `run_as`: the gateway refuses them (`401`), and a service accepts
+  them only on `/internal/**` paths (elsewhere `401`, "This token is only for DataMine's own services").
 * `GET /internal/connections/{id}` (connection-service) → full credentials for the schema and migration services:
   `{ "id", "name", "type", "host", "port", "database", "username", "password", "defaultSchema", "ssl",
   "oracleConnectMode", "jdbcUrlOverride", "properties", "jdbcUrl" }` with decrypted values and

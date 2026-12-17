@@ -71,6 +71,24 @@ final class ApiClient {
                 .getTokenValue();
     }
 
+    /** A token like auth-service gives a DataMine service acting for {@code username} (a scheduled run). */
+    static String runAsToken(String username, List<String> permissions, String purpose) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer("datamine")
+                .subject(username)
+                .issuedAt(now)
+                .expiresAt(now.plusSeconds(60))
+                .claim(JwtClaims.USER_ID, 7L)
+                .claim(JwtClaims.ROLES, List.of("OPERATOR"))
+                .claim(JwtClaims.PERMISSIONS, permissions)
+                .claim(JwtClaims.RUN_AS, purpose)
+                .build();
+        return ENCODER.encode(JwtEncoderParameters.from(
+                        JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+    }
+
     static String admin() {
         return token("admin", Permission.values());
     }

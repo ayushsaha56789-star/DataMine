@@ -4,6 +4,9 @@ import {
   DatabaseType,
   Environment,
   MigrationStatus,
+  RunOutcome,
+  ScheduleKind,
+  ScheduleResult,
   TableTaskStatus,
 } from './models';
 
@@ -154,6 +157,31 @@ export const STATUS_META: Record<MigrationStatus, { label: string; cls: string; 
   COMPLETED: { label: 'Completed', cls: 'success', icon: 'check_circle' },
   COMPLETED_WITH_WARNINGS: { label: 'Done · warnings', cls: 'warning', icon: 'warning' },
   FAILED: { label: 'Failed', cls: 'danger', icon: 'error' },
+};
+
+export const RUN_OUTCOME_META: Record<RunOutcome, { label: string; cls: string; icon: string }> = {
+  RUNNING: { label: 'Running', cls: 'accent', icon: 'sync' },
+  COMPLETED: { label: 'Completed', cls: 'success', icon: 'check_circle' },
+  COMPLETED_WITH_WARNINGS: { label: 'Done · warnings', cls: 'warning', icon: 'warning' },
+  FAILED: { label: 'Failed', cls: 'danger', icon: 'error' },
+  STOPPED: { label: 'Stopped', cls: 'warning', icon: 'stop_circle' },
+  SKIPPED: { label: 'Skipped', cls: '', icon: 'redo' },
+  NOT_STARTED: { label: 'Did not start', cls: 'danger', icon: 'block' },
+};
+
+export const SCHEDULE_KIND_META: Record<ScheduleKind, { label: string; hint: string; icon: string }> = {
+  HOURLY: { label: 'Hourly', hint: 'Every few hours', icon: 'schedule' },
+  DAILY: { label: 'Daily', hint: 'Every day', icon: 'today' },
+  WEEKDAYS: { label: 'Weekdays', hint: 'Monday to Friday', icon: 'work_history' },
+  WEEKLY: { label: 'Weekly', hint: 'Days you pick', icon: 'date_range' },
+  MONTHLY: { label: 'Monthly', hint: 'Once a month', icon: 'calendar_month' },
+  CRON: { label: 'Custom', hint: 'A cron rule', icon: 'code' },
+};
+
+export const SCHEDULE_RESULT_META: Record<ScheduleResult, { label: string; cls: string; icon: string }> = {
+  STARTED: { label: 'Started', cls: 'success', icon: 'play_circle' },
+  SKIPPED: { label: 'Skipped', cls: 'warning', icon: 'redo' },
+  NOT_STARTED: { label: 'Did not start', cls: 'danger', icon: 'block' },
 };
 
 export const TASK_STATUS_META: Record<TableTaskStatus, { label: string; cls: string; icon: string }> = {

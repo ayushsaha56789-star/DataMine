@@ -9,8 +9,12 @@ import {
   MigrationOptions,
   MigrationStatus,
   RoleDto,
+  RunRecord,
+  ScheduleKind,
+  ScheduleResult,
   SyncRun,
   TableTask,
+  WeekDay,
 } from '../core/models';
 import { nativeType, TABLES } from './catalog';
 
@@ -138,6 +142,33 @@ export interface SimMigration {
   emitted: string[];
 }
 
+/** A migration's schedule as migration-service keeps it. */
+export interface MockSchedule {
+  migrationId: number;
+  enabled: boolean;
+  kind: ScheduleKind;
+  everyHours: number | null;
+  minute: number | null;
+  time: string | null;
+  days: WeekDay[];
+  dayOfMonth: number | null;
+  cronInput: string | null;
+  cron: string;
+  timeZone: string;
+  owner: string;
+  /** Epoch ms; null when switched off. */
+  nextRunAt: number | null;
+  lastRunAt: string | null;
+  lastResult: ScheduleResult | null;
+  lastMessage: string | null;
+  pausedReason: string | null;
+  updatedBy: string;
+  updatedAt: string;
+  failuresInRow: number;
+}
+
+export type MockRun = RunRecord & { migrationId: number };
+
 export interface MockState {
   seq: number;
   /** Sample migrations are added on the first request. */
@@ -149,6 +180,9 @@ export interface MockState {
   rules: MappingRuleDto[];
   history: SyncRun[];
   migrations: SimMigration[];
+  /** Added later than the rest: absent in a demo session that began before schedules existed. */
+  schedules?: MockSchedule[];
+  runs?: MockRun[];
   /** Rows migrated per day before the demo started (for the dashboard chart). */
   pastDays: { date: string; rows: number; jobs: number }[];
 }

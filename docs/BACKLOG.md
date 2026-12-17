@@ -243,6 +243,9 @@ over, and starting two instances today could start the same queued work twice.
 * Credentials for resumed runs: a service-to-service grant from connection-service, limited to the connections of
   that migration.
 * Graceful drain on shutdown: finish the current chunks, release the claims.
+* Schedules (1.1) the same way: an instance claims a due time before it starts the run. Today every instance
+  would check the schedules; the start itself refuses a second run, but another instance could record that time
+  as skipped. A resumed scheduled run can ask auth-service for a token of the schedule's owner, as a due run does.
 
 **Done when.** Killing the instance that runs a migration lets another one finish it, with exact row counts.
 

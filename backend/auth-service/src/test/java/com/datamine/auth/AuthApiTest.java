@@ -15,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -323,12 +324,84 @@ class AuthApiTest {
         assertThat(found.body().get("content").get(0).get("service").asString()).isEqualTo("migration-service");
     }
 
+    @Test
+    void runAsTokensFollowTheUserAndOnlyWorkInternally() throws IOException {
+        String name = uniqueName("owner");
+        long id = createUser(name, "Owner1234", roleId("OPERATOR")).get("id").asLong();
+        Map<String, Object> ask = Map.of(
+                "username",
+                name.toUpperCase(),
+                "permissions",
+                List.of("MIGRATION_RUN", "connection_use"),
+                "purpose",
+                "schedule of migration 7 (Nightly)");
+
+        assertThat(runAs(ask, null).status()).isEqualTo(403);
+
+        Response granted = runAs(ask, INTERNAL_KEY);
+        assertThat(granted.status()).as(String.valueOf(granted.body())).isEqualTo(200);
+        assertThat(granted.body().get("expiresIn").asLong()).isEqualTo(60);
+        assertThat(granted.body().get("username").asString()).isEqualTo(name);
+        assertThat(texts(granted.body().get("permissions"))).containsExactly("CONNECTION_USE", "MIGRATION_RUN");
+        String token = granted.body().get("accessToken").asString();
+        JsonNode claims = JSON.readTree(Base64.getUrlDecoder().decode(token.split("\\.")[1]));
+        assertThat(claims.get("sub").asString()).isEqualTo(name);
+        assertThat(claims.get("run_as").asString()).isEqualTo("schedule of migration 7 (Nightly)");
+        assertThat(texts(claims.get("perms"))).containsExactly("CONNECTION_USE", "MIGRATION_RUN");
+        assertThat(claims.get("exp").asLong() - claims.get("iat").asLong()).isEqualTo(60);
+
+        Response outside = call(HttpMethod.GET, "/api/auth/me", null, token);
+        assertThat(outside.status()).isEqualTo(401);
+        assertThat(outside.body().get("detail").asString()).contains("only for DataMine's own services");
+
+        Response missing =
+                runAs(Map.of("username", name, "permissions", List.of("MIGRATION_RUN", "USER_MANAGE")), INTERNAL_KEY);
+        assertThat(missing.status()).isEqualTo(403);
+        assertThat(missing.body().get("detail").asString())
+                .isEqualTo("The user " + name + " no longer has the permission \"Manage users\"");
+        assertThat(runAs(Map.of("username", name, "permissions", List.of("FLY")), INTERNAL_KEY)
+                        .status())
+                .isEqualTo(400);
+        assertThat(runAs(Map.of("permissions", List.of("MIGRATION_RUN")), INTERNAL_KEY)
+                        .status())
+                .isEqualTo(400);
+
+        call(
+                HttpMethod.PUT,
+                "/api/users/" + id,
+                Map.of("fullName", "Owner", "roleIds", List.of(roleId("OPERATOR")), "enabled", false),
+                adminToken);
+        Response disabled = runAs(ask, INTERNAL_KEY);
+        assertThat(disabled.status()).isEqualTo(409);
+        assertThat(disabled.body().get("detail").asString()).isEqualTo("The user " + name + " is disabled");
+
+        assertThat(call(HttpMethod.DELETE, "/api/users/" + id, null, adminToken).status())
+                .isEqualTo(204);
+        Response gone = runAs(ask, INTERNAL_KEY);
+        assertThat(gone.status()).isEqualTo(404);
+        assertThat(gone.body().get("detail").asString()).isEqualTo("The user " + name + " no longer exists");
+
+        JsonNode audit = call(HttpMethod.GET, "/api/audit?action=run_as_token&search=" + name, null, adminToken)
+                .body();
+        // One token given, three refused (requests that are malformed are not audited).
+        assertThat(audit.get("totalElements").asLong()).isEqualTo(4);
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────
 
     private String login(String username, String password) {
         Response r = call(HttpMethod.POST, "/api/auth/login", credentials(username, password), null);
         assertThat(r.status()).as("login %s: %s", username, r.body()).isEqualTo(200);
         return r.body().get("accessToken").asString();
+    }
+
+    private Response runAs(Map<String, Object> body, String internalKey) {
+        RestClient.RequestBodySpec spec = http.post().uri("/internal/auth/run-as");
+        if (internalKey != null) spec.header("X-Internal-Key", internalKey);
+        return spec.contentType(MediaType.APPLICATION_JSON).body(body).exchange((req, res) -> {
+            byte[] bytes = res.getBody().readAllBytes();
+            return new Response(res.getStatusCode().value(), bytes.length == 0 ? null : readTree(bytes), "");
+        });
     }
 
     private JsonNode createUser(String username, String password, long roleId) {

@@ -1,6 +1,9 @@
 // Keyframes + classes used with Angular's `animate.enter` / `animate.leave`.
 // Keyframes always end on `transform: none` so finished elements never become
 // containing blocks for position: fixed descendants (drawers, dialogs).
+// Entrances on elements that stay (pages, sections, list items, rows) fill
+// `backwards`, not `both`: a held end state keeps the element its own stacking
+// context, and a drawer inside it would then open under the top bar.
 
 @keyframes vt-fade-out {
   to {
@@ -363,7 +366,7 @@
 
 // Staggered list entrances: set --i on each child.
 .stagger > * {
-  animation: fade-up 0.5s var(--ease-out) both;
+  animation: fade-up 0.5s var(--ease-out) backwards;
   animation-delay: calc(min(var(--i, 0), 14) * 45ms);
 }
 

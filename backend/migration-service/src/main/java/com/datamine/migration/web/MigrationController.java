@@ -8,10 +8,16 @@ import com.datamine.migration.dto.MigrationDtos.MigrationRequest;
 import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
 import com.datamine.migration.dto.MigrationDtos.PreviewRequest;
 import com.datamine.migration.dto.MigrationDtos.PreviewResponse;
+import com.datamine.migration.dto.MigrationDtos.RunDto;
+import com.datamine.migration.dto.MigrationDtos.ScheduleDto;
+import com.datamine.migration.dto.MigrationDtos.ScheduleItem;
+import com.datamine.migration.dto.MigrationDtos.SchedulePreview;
+import com.datamine.migration.dto.MigrationDtos.ScheduleRequest;
 import com.datamine.migration.dto.MigrationDtos.StatsDto;
 import com.datamine.migration.dto.MigrationDtos.TransformTypeDto;
 import com.datamine.migration.service.MigrationService;
 import com.datamine.migration.service.PreviewService;
+import com.datamine.migration.service.ScheduleService;
 
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -20,6 +26,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -43,10 +50,12 @@ public class MigrationController {
 
     private final MigrationService migrations;
     private final PreviewService previews;
+    private final ScheduleService schedules;
 
-    public MigrationController(MigrationService migrations, PreviewService previews) {
+    public MigrationController(MigrationService migrations, PreviewService previews, ScheduleService schedules) {
         this.migrations = migrations;
         this.previews = previews;
+        this.schedules = schedules;
     }
 
     @GetMapping
@@ -124,6 +133,43 @@ public class MigrationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) {
         migrations.delete(id);
+    }
+
+    @GetMapping("/{id}/runs")
+    @PreAuthorize(CAN_READ)
+    public PageResponse<RunDto> runs(
+            @PathVariable Long id,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return migrations.runs(id, page, size);
+    }
+
+    /** Every schedule (the schedules page). */
+    @GetMapping("/schedules")
+    @PreAuthorize(CAN_READ)
+    public List<ScheduleItem> schedules() {
+        return schedules.list();
+    }
+
+    /** The rule as a sentence and its next five times, without saving anything. */
+    @PostMapping("/schedules/preview")
+    @PreAuthorize(CAN_READ)
+    public SchedulePreview previewSchedule(@RequestBody ScheduleRequest request) {
+        return schedules.preview(request);
+    }
+
+    /** Adds or changes the migration's schedule; whoever saves it becomes its owner (runs start as them). */
+    @PutMapping("/{id}/schedule")
+    @PreAuthorize(CAN_RUN_AND_USE)
+    public ScheduleDto saveSchedule(@PathVariable Long id, @RequestBody ScheduleRequest request) {
+        return schedules.save(id, request);
+    }
+
+    @DeleteMapping("/{id}/schedule")
+    @PreAuthorize(CAN_RUN)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteSchedule(@PathVariable Long id) {
+        schedules.delete(id);
     }
 
     @GetMapping("/{id}/logs")

@@ -35,6 +35,7 @@ const NAV: NavGroup[] = [
       { path: '/schema-sync', label: 'Schema sync', icon: 'account_tree', perm: 'SCHEMA_READ', exact: true },
       { path: '/type-mappings', label: 'Type mappings', icon: 'swap_horiz', perm: 'SCHEMA_READ' },
       { path: '/migrations', label: 'Migrations', icon: 'rocket_launch', perm: 'MIGRATION_READ' },
+      { path: '/schedules', label: 'Schedules', icon: 'event_repeat', perm: 'MIGRATION_READ' },
     ],
   },
   {

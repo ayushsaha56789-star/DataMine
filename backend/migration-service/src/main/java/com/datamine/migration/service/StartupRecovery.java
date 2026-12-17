@@ -20,7 +20,8 @@ import java.time.Instant;
 
 /**
  * After the service was stopped (or crashed) while migrations were running, their jobs can no longer finish.
- * They are marked failed (or stopped, when a stop was requested) so they can be resumed with restart.
+ * They are marked failed (or stopped, when a stop was requested) so they can be resumed with restart. Also starts the
+ * run history of migrations from before it existed (their latest run).
  */
 @Component
 public class StartupRecovery implements ApplicationRunner {
@@ -34,6 +35,7 @@ public class StartupRecovery implements ApplicationRunner {
     private final JobRepository jobRepository;
     private final JobOperator jobOperator;
     private final MigrationLogger logger;
+    private final RunHistory history;
     private final Clock clock;
 
     public StartupRecovery(
@@ -42,12 +44,14 @@ public class StartupRecovery implements ApplicationRunner {
             JobRepository jobRepository,
             JobOperator jobOperator,
             MigrationLogger logger,
+            RunHistory history,
             Clock clock) {
         this.migrations = migrations;
         this.tables = tables;
         this.jobRepository = jobRepository;
         this.jobOperator = jobOperator;
         this.logger = logger;
+        this.history = history;
         this.clock = clock;
     }
 
@@ -75,6 +79,20 @@ public class StartupRecovery implements ApplicationRunner {
                     now,
                     stopRequested ? null : MESSAGE);
             logger.warn(m.getId(), null, stopRequested ? "Stopped while the service was down" : MESSAGE);
+            history.ended(
+                    m.getId(),
+                    m.getRun(),
+                    stopRequested ? MigrationStatus.STOPPED : MigrationStatus.FAILED,
+                    now,
+                    0,
+                    stopRequested ? null : MESSAGE,
+                    m.getWarnings());
+        }
+        try {
+            int added = history.backfill(migrations.findAll());
+            if (added > 0) log.info("Run history started for {} migration(s) with their latest run", added);
+        } catch (RuntimeException e) {
+            log.warn("Run history of earlier runs not recorded: {}", e.toString());
         }
     }
 }

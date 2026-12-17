@@ -201,6 +201,79 @@
       </div>
     }
 
+    @if (mig.schedule; as s) {
+      <section class="card sched" [class.off]="!s.enabled" animate.enter="a-fade-up">
+        <span class="sched-icon" [class.on]="s.enabled"><dm-icon name="event_repeat" /></span>
+        <div class="sched-main">
+          <div class="row gap-8 wrap">
+            <strong>{{ s.description }}</strong>
+            @if (s.pausedReason) {
+              <span class="chip warning"><dm-icon name="pause_circle" [fill]="true" /> switched off by DataMine</span>
+            } @else if (!s.enabled) {
+              <span class="chip outline">off</span>
+            }
+          </div>
+          <span class="small text-2">
+            @if (s.enabled && s.nextRunAt) {
+              Next run <strong>{{ zoned(s.nextRunAt, s.timeZone) }}</strong>
+              <span class="text-3">&nbsp;({{ until(s.nextRunAt) }})</span> ·
+            }
+            runs as <strong>{{ s.owner }}</strong>
+            @if (s.lastResult && s.lastRunAt) {
+              · last time {{ s.lastRunAt | ago }}:
+              <span
+                [class]="
+                  s.lastResult === 'STARTED'
+                    ? 'text-success'
+                    : s.lastResult === 'SKIPPED'
+                      ? 'text-warning'
+                      : 'text-danger'
+                "
+                >{{
+                  s.lastResult === 'STARTED' ? 'started' : s.lastResult === 'SKIPPED' ? 'skipped' : 'did not start'
+                }}</span
+              >
+            }
+          </span>
+          @if (s.pausedReason) {
+            <span class="small text-warning break">{{ s.pausedReason }}</span>
+          } @else if (s.lastMessage && s.lastResult !== 'STARTED') {
+            <span class="small text-3 break">{{ s.lastMessage }}</span>
+          }
+        </div>
+        @if (canSchedule()) {
+          <div class="sched-actions">
+            <label class="mini-switch" [attr.data-tip]="s.enabled ? 'Switch off' : 'Switch on'">
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="s.enabled"
+                (change)="toggleSchedule(); $any($event.target).checked = s.enabled"
+                [disabled]="busy() !== null"
+                [attr.aria-label]="s.enabled ? 'Switch the schedule off' : 'Switch the schedule on'"
+              />
+            </label>
+            <button class="btn btn-sm btn-outline" (click)="editingSchedule.set(true)">
+              <dm-icon name="edit_calendar" /> Edit
+            </button>
+          </div>
+        }
+      </section>
+    } @else if (canSchedule()) {
+      <section class="card sched empty">
+        <span class="sched-icon"><dm-icon name="event_repeat" /></span>
+        <div class="sched-main">
+          <strong>Run it on a schedule</strong>
+          <span class="small text-3"
+            >Hourly, daily, on weekdays, weekly, monthly or a cron rule, in your time zone. Runs start as you.</span
+          >
+        </div>
+        <button class="btn btn-sm btn-outline" (click)="editingSchedule.set(true)">
+          <dm-icon name="add_alarm" /> Add schedule
+        </button>
+      </section>
+    }
+
     <div class="split">
       <section class="card">
         <div class="section-title">
@@ -418,6 +491,8 @@
       </section>
     </div>
 
+    <dm-run-history [migrationId]="mig.id" [version]="historyVersion()" [upsert]="upsert(mig)" />
+
     <section class="card">
       <div class="section-title">
         <h3><dm-icon name="tune" /> Settings</h3>
@@ -435,5 +510,15 @@
         }
       </div>
     </section>
+
+    @if (editingSchedule()) {
+      <dm-schedule-editor
+        [migrationId]="mig.id"
+        [migrationName]="mig.name"
+        [schedule]="mig.schedule ?? null"
+        (closed)="editingSchedule.set(false)"
+        (saved)="scheduleSaved($event)"
+      />
+    }
   }
 </div>

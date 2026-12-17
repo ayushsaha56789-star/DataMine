@@ -1,0 +1,132 @@
+<section class="card">
+  <div class="section-title">
+    <h3><dm-icon name="history" /> Run history</h3>
+    @if (runs()?.length) {
+      <span class="hint">
+        {{ total() }} {{ total() === 1 ? 'entry' : 'entries' }} · {{ summary().ok }} completed
+        @if (summary().avg !== null) {
+          · {{ summary().avg | duration }} on average
+        }
+        @if (summary().scheduled) {
+          · {{ summary().scheduled }} by the schedule
+        }
+      </span>
+    }
+  </div>
+
+  @if (runs() === null) {
+    <div class="skeleton" style="height: 120px; border-radius: var(--radius)"></div>
+  } @else if (!runs()!.length) {
+    @if (failed()) {
+      <dm-empty icon="cloud_off" title="History not available" text="The run history could not be read." />
+    } @else {
+      <dm-empty
+        icon="history"
+        title="No runs yet"
+        text="Every run is listed here: started by hand or by the schedule, with the times a schedule skipped."
+      />
+    }
+  } @else {
+    <div class="bars" role="img" [attr.aria-label]="'Duration of the last ' + bars().length + ' runs'">
+      @for (b of bars(); track b.run.id; let i = $index) {
+        <span
+          class="bar"
+          [class]="'bar ' + tone(b.run)"
+          [class.ghost]="b.run.run === null"
+          [class.live]="b.run.outcome === 'RUNNING'"
+          [class.sched]="b.run.trigger === 'SCHEDULE'"
+          [class.end]="i >= bars().length - 4"
+          [style.--h.%]="b.height"
+          [style.--i]="i"
+          [attr.data-tip]="b.tip"
+        ></span>
+      }
+    </div>
+    <div class="legend small text-3">
+      <span><i class="sw success"></i> completed</span>
+      <span><i class="sw warning"></i> warnings or stopped</span>
+      <span><i class="sw danger"></i> failed</span>
+      <span><i class="sw muted"></i> skipped</span>
+      <span class="grow"></span>
+      <span>height: how long it took</span>
+    </div>
+
+    <div class="table-wrap">
+      <table class="table compact runs">
+        <thead>
+          <tr>
+            <th>Run</th>
+            <th>Started</th>
+            <th>By</th>
+            <th>Took</th>
+            <th class="num">Rows</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (r of runs(); track r.id) {
+            <tr [class.ghost]="r.run === null">
+              <td class="nowrap">
+                @if (r.run !== null) {
+                  <strong class="mono">#{{ r.run }}</strong>
+                  @if (r.attempts > 1) {
+                    <span class="chip outline" data-tip="Resumed after a stop or failure">{{ r.attempts }} tries</span>
+                  }
+                } @else {
+                  <span class="text-3">—</span>
+                }
+              </td>
+              <td class="nowrap" [attr.data-tip]="r.startedAt | dt">{{ r.startedAt | ago }}</td>
+              <td class="nowrap">
+                <span class="by">
+                  <dm-icon [name]="r.trigger === 'SCHEDULE' ? 'event_repeat' : 'touch_app'" [size]="16" />
+                  {{ r.trigger === 'SCHEDULE' ? 'schedule' : 'hand' }}
+                  @if (r.startedBy) {
+                    <small class="text-3">as {{ r.startedBy }}</small>
+                  }
+                </span>
+              </td>
+              <td class="nowrap mono">{{ r.run === null ? '—' : (r.durationMs | duration) }}</td>
+              <td class="num nowrap">
+                @if (r.run === null) {
+                  <span class="text-3">—</span>
+                } @else {
+                  {{ r.rowsWritten | num }}
+                  @if (upsert() && r.rowsUpdated) {
+                    <small class="text-3 block">{{ r.rowsUpdated | num }} updated</small>
+                  }
+                  @if (r.rowsSkipped) {
+                    <small class="text-warning block">{{ r.rowsSkipped | num }} skipped</small>
+                  }
+                }
+              </td>
+              <td class="result">
+                <span class="chip" [class]="'chip ' + meta[r.outcome].cls">
+                  @if (r.outcome === 'RUNNING') {
+                    <span class="dot live accent"></span>
+                  } @else {
+                    <dm-icon [name]="meta[r.outcome].icon" [fill]="true" />
+                  }
+                  {{ meta[r.outcome].label }}
+                </span>
+                @if (r.message) {
+                  <small class="msg text-3" [attr.title]="r.message">{{ r.message }}</small>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (hasMore()) {
+      <button class="btn btn-sm btn-ghost self-start" (click)="more()" [disabled]="loading()">
+        @if (loading()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="expand_more" />
+        }
+        Older runs
+      </button>
+    }
+  }
+</section>

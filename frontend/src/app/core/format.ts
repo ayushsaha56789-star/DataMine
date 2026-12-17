@@ -59,6 +59,78 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   });
 }
 
+/** "in 3 h", "in 12 min", "in 2 d" for a time to come; "now" once it is due. */
+export function timeUntil(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '—';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '—';
+  const diff = Math.round((t - now) / 1000);
+  if (diff <= 30) return 'now';
+  if (diff < 90) return 'in 1 min';
+  const min = Math.round(diff / 60);
+  if (min < 60) return `in ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 10) return min % 60 ? `in ${h} h ${min % 60} min` : `in ${h} h`;
+  if (h < 36) return `in ${Math.round(min / 60)} h`;
+  return `in ${Math.round(h / 24)} d`;
+}
+
+/** The browser's time zone (IANA name), UTC if unknown. */
+export function browserZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+let zoneList: string[] | null = null;
+
+/** Every IANA time zone the browser knows, UTC first. */
+export function timeZones(): string[] {
+  if (zoneList) return zoneList;
+  let all: string[] = [];
+  try {
+    all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? [];
+  } catch {
+    all = [];
+  }
+  if (!all.length) all = ['Europe/London', 'Europe/Berlin', 'America/New_York', 'Asia/Kolkata', 'Asia/Tokyo'];
+  zoneList = ['UTC', ...all.filter((z) => z !== 'UTC')];
+  return zoneList;
+}
+
+/** Whether the browser knows this time zone. */
+export function knownZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "Fri 18 Dec, 02:30" as the clock shows it in {@code zone} (the browser's own zone when null). */
+export function zonedTime(iso: string | null | undefined, zone: string | null = null, withYear = false): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  try {
+    return d.toLocaleString('en-GB', {
+      timeZone: zone ?? undefined,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: withYear ? 'numeric' : undefined,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+  } catch {
+    return d.toLocaleString('en-GB');
+  }
+}
+
 export function dateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('en', {

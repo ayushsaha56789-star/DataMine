@@ -33,6 +33,12 @@ datamine:
   migration:
     # Empty: schema-service (custom type rules) is found through Eureka.
     schema-service-url: ${DATAMINE_SCHEMA_SERVICE_URL:}
+    # Empty: auth-service (tokens for scheduled runs) is found through Eureka.
+    auth-service-url: ${DATAMINE_AUTH_SERVICE_URL:}
+    # How often due schedules are looked for (0 switches schedules off for this instance).
+    schedule-poll: ${DATAMINE_SCHEDULE_POLL:15s}
+    # How long a due run waits for auth-service or connection-service before that time is given up.
+    schedule-retry: ${DATAMINE_SCHEDULE_RETRY:10m}
     connect-timeout: ${DATAMINE_MIGRATION_CONNECT_TIMEOUT:15s}
     query-timeout: ${DATAMINE_MIGRATION_QUERY_TIMEOUT:30m}
     max-concurrent-jobs: ${DATAMINE_MIGRATION_MAX_JOBS:4}

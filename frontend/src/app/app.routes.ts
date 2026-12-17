@@ -64,6 +64,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/migrations/migration-wizard').then((m) => m.MigrationWizardPage),
       },
       {
+        path: 'schedules',
+        title: 'Schedules · DataMine',
+        canActivate: [permissionGuard('MIGRATION_READ')],
+        loadComponent: () => import('./features/schedules/schedules').then((m) => m.SchedulesPage),
+      },
+      {
         path: 'migrations/:id',
         title: 'Migration · DataMine',
         canActivate: [permissionGuard('MIGRATION_READ')],
