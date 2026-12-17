@@ -29,13 +29,13 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 2.1 | Highly available migration runner | P2 | L |
 | 2.2 | Faster copies: split big tables, native bulk loading | P2 | L |
 | 2.3 | Consistent reads for tables without a primary key | P2 | M |
-| 2.4 | Data validation beyond row counts | P2 | M |
+| 2.4 | Data validation beyond row counts (planned in 1.1, phase 12) | P2 | M |
 | 2.5 | Redundant registry and gateway, Kubernetes deployment | P2 | M–L |
 | 2.6 | Events over a message broker, live progress pushed to the UI | P2 | M–L |
 | 3.1 | Per-connection access, teams, approval for production targets | P3 | M–L |
 | 3.2 | Single sign-on (OIDC / SAML) | P3 | M |
-| 3.3 | Scheduled and recurring migrations, templates | P3 | M |
-| 3.4 | Notifications (e-mail, Slack, Teams, webhooks) | P3 | S–M |
+| 3.3 | Scheduled and recurring migrations, templates (planned in 1.1, phase 10) | P3 | M |
+| 3.4 | Notifications (e-mail, Slack, Teams, webhooks) (planned in 1.1, phase 11) | P3 | S–M |
 | 3.5 | More objects in schema sync (views, sequences, checks, comments, partitions) | P3 | L–XL |
 | 3.6 | More data types (intervals, arrays, spatial, user-defined) | P3 | M–L |
 | 3.7 | Change data capture: keep the target in sync after the first copy | P3 | XL |
@@ -50,9 +50,12 @@ Suggested releases:
 * **1.0.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): 0.1 to 0.3 and 1.1 (prove what exists, and keep it
   proven). Left from these items: live tests per engine inside the Maven build (the cross-engine workflow covers
   the four engines through the API), and turning on "require status checks" for `main` in the repository settings.
-* **1.1**: 1.2 to 1.9 and 4.1 (ready for a shared environment).
-* **1.2**: section 2 and 4.2 to 4.5 (scale, reliability).
-* **2.0**: section 3, chosen by what users ask for.
+* **1.1** (in progress, see [PLAN.md](PLAN.md) section 5): productivity. 3.3 and 3.4, 2.4 as a row-by-row
+  comparison, and new work: insert-or-update and incremental copies (a first step towards 3.7), a read-only SQL
+  workspace, search, bulk actions, shortcuts and reports.
+* **1.2**: 1.2 to 1.9 and 4.1 (ready for a shared environment).
+* **1.3**: the rest of section 2 and 4.2 to 4.5 (scale, reliability).
+* **2.0**: the rest of section 3, chosen by what users ask for.
 
 ---
 

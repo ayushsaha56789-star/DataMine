@@ -1,9 +1,9 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 1.8, December 2026. Status: all phases done (0 to 8), and release 1.0.1 proved them on every system:
-checks on GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker. What comes
-next is in the hardening backlog (docs/BACKLOG.md). Decisions confirmed (section 8).
+Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
+GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
+1.1, productivity (phases 9 to 14, section 5). Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -20,7 +20,8 @@ in any direction (Oracle ⇄ SQL Server ⇄ PostgreSQL ⇄ Db2, including the sa
 | Modern UI | Angular 22, dark/light themes with accent colours, glass design, floating animations, command palette |
 
 Out of scope for version 1: stored procedures/triggers/views translation, continuous replication (CDC),
-scheduling, engines other than the four above. These are listed in the backlog (docs/BACKLOG.md, Phase 8).
+scheduling, engines other than the four above. These are listed in the backlog (docs/BACKLOG.md, Phase 8);
+scheduling, notifications and data comparison come in release 1.1.
 
 ## 2. Status at a glance
 
@@ -35,6 +36,12 @@ scheduling, engines other than the four above. These are listed in the backlog (
 | 6 | Frontend (Angular 22) | DONE | 4cd2933 |
 | 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
 | 8 | Hardening backlog (documented) | DONE | 5fd860b |
+| 9 | Keep targets in sync: insert-or-update, incremental copies | PLANNED (1.1) | |
+| 10 | Schedules and run history | PLANNED (1.1) | |
+| 11 | Notifications: in the app and webhooks | PLANNED (1.1) | |
+| 12 | Data compare: source and target row by row | PLANNED (1.1) | |
+| 13 | SQL workspace (read-only queries) | PLANNED (1.1) | |
+| 14 | Faster everyday work: search, bulk actions, shortcuts, reports | PLANNED (1.1) | |
 
 ## 3. Architecture
 
@@ -233,8 +240,8 @@ reason, the approach and a "done when". The priorities:
 * **P3**, new features: per-connection access and approvals, single sign-on, schedules, notifications, more schema
   objects and data types, change data capture, more engines.
 
-Suggested releases: 1.0.1 (the owed checks and CI), 1.1 (ready for a shared environment), 1.2 (scale), 2.0
-(features).
+Suggested releases (changed in plan 2.0): 1.0.1 (the owed checks and CI), 1.1 (productivity, below), 1.2 (ready
+for a shared environment), 1.3 (scale), 2.0 (features).
 
 ### Release 1.0.1 — proven on every system (DONE, tag `v1.0.1`)
 The P0 checks and CI (backlog 0.1 to 0.3 and 1.1), as GitHub Actions workflows:
@@ -250,6 +257,74 @@ keys with mismatched types on PostgreSQL and SQL Server; four Windows script pro
 configuration; services invisible to the gateway for up to 30 s after a restart (Eureka's response cache); and
 Intel Macs, where Homebrew now compiles PostgreSQL, Node.js and Git (the guide gives other ways). The list is in
 `CHANGELOG.md`.
+
+### Release 1.1 — productivity (phases 9 to 14, IN PROGRESS)
+Make everyday work faster and let DataMine work unattended: fewer full reloads, no watching long runs, proof that
+the data matches, and quicker ways to look at data and move around. Hardening for a shared environment (backlog
+1.2 to 1.9 and 4.1) moves to release 1.2.
+
+| Phase | Name | What users get |
+|---|---|---|
+| 9 | Keep targets in sync | A load mode "insert or update" by primary key on all four engines, and incremental copies that read only the rows added or changed since the last run |
+| 10 | Schedules and run history | Runs hourly, daily, weekly or on any cron rule, in a chosen time zone, as the schedule's owner, never twice at once; every run recorded with rows, duration and result |
+| 11 | Notifications | A bell with messages when runs finish, fail or need attention; webhooks to Slack, Microsoft Teams or any URL (signed), with a test button and a delivery log |
+| 12 | Data compare | Source and target compared row by row by primary key, after the same transforms: missing, extra and different rows, with the column and both values |
+| 13 | SQL workspace | A read-only SQL editor for every connection: schema browser, results grid, CSV export, history and saved queries, with time and row limits, audited |
+| 14 | Faster everyday work | Search for connections, migrations and tables in the command palette, bulk start/stop/delete, keyboard shortcuts, migration reports to download or print |
+
+**Phase 9 — Keep targets in sync.**
+* Load mode `UPSERT` ("insert or update"): for each chunk, an UPDATE by primary key for every row, then an INSERT
+  for the rows that did not exist. The same on all four engines, large values included. Inserted and updated rows
+  are counted separately; the row-count check uses the inserted rows.
+* Incremental tables: pick a column whose value only grows (an id, a last-modified time). Each run fixes its
+  window before copying: from the high-water mark of the last completed run up to the current maximum, so a nightly
+  run of a large table reads only the new rows. The mark moves only when the table completes; "Reset" goes back
+  to a full copy. Deleted rows are not copied (that needs change data capture, backlog 3.7).
+* Done when: a source that gains rows and changes rows reaches the target with a second, incremental run, checked
+  in CI by a round trip PostgreSQL → each engine → PostgreSQL that must end identical.
+
+**Phase 10 — Schedules and run history.**
+* A schedule per migration: presets (every N hours, daily, weekdays, weekly, monthly) or a cron rule, a time zone,
+  on/off, and the next run times before saving. migration-service checks due schedules every 15 s. A run starts
+  as the schedule's owner: auth-service issues a short-lived token with the owner's current permissions, so a
+  disabled owner or a lost permission stops the run with a clear message. A run still going is never started
+  twice (the skip is recorded); a time missed while the service was down runs once when it starts.
+* Run history: every run with its trigger (a person or the schedule), times, rows read, written, inserted, updated
+  and skipped, warnings and error, on the migration page with a chart of duration and rows.
+* Done when: a schedule set for the next minute starts a run with nobody signed in, in CI, and its history shows it.
+
+**Phase 11 — Notifications.**
+* In the app: a bell with an unread count and messages when your run (or a run of a migration you watch)
+  completes, completes with warnings or fails, or when a schedule is skipped or cannot start; a toast while the
+  app is open; mark as read.
+* Webhooks (new permission "Manage integrations"): Slack, Microsoft Teams or generic JSON signed with HMAC-SHA256,
+  an event filter, a test button, retries with back-off and a delivery log.
+* Done when: a failed run gives its owner a message with the reason and a link, and a webhook receiver in CI gets
+  the signed event.
+
+**Phase 12 — Data compare.**
+* For each table with a primary key, source rows (after the migration's transforms) are compared in batches with
+  the target rows of the same keys. Values are compared as values (numbers, times, text, bytes), not as text.
+  Result per table: matching rows, rows missing on the target, extra rows on the target, and different rows with
+  the column and both values (the first 50). Tables without a primary key compare row counts. Runs in the
+  background with progress, on demand or after every run (differences then mean "completed with warnings").
+* Done when: all 16 directions compare equal after their copy in the Engines workflow, and a deliberately changed
+  target row is reported with its key, column and both values.
+
+**Phase 13 — SQL workspace.**
+* A page with a connection and schema picker, the schema's tables and columns (click to insert), an editor with
+  SQL highlighting, results in a grid (types, sticky header, copy), CSV export, and history and saved queries.
+* Read-only by design: one SELECT, WITH or EXPLAIN-style statement at a time, in a read-only transaction that is
+  always rolled back, with a time limit and a row limit (1,000 by default, at most 10,000). New permission "Run
+  queries" (ADMIN and DATA_ENGINEER); every query goes into the audit trail.
+* Done when: queries run on all four engines in the API test, and statements that change data are refused.
+
+**Phase 14 — Faster everyday work.**
+* The command palette searches connections, migrations, schedules and tables, and remembers recent items.
+* Migrations list: select several to start, stop or delete; filter by engine and connection.
+* Keyboard shortcuts: "?" lists them, "g" then a letter opens a page.
+* A migration report (summary, tables, validation, comparison, errors) to download as CSV or print as PDF.
+* Done when: the browser test covers search, bulk actions and the report.
 
 Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
 

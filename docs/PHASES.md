@@ -14,6 +14,12 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 7 | Integration: run scripts, Docker, sample databases, end-to-end tests, setup guide | ✅ Done |
 | 8 | Hardening backlog (documented, not built yet) | ✅ Done |
 | 1.0.1 | Release: checks on GitHub, all four engines in all 16 directions, Windows, macOS and Docker proven | ✅ Done |
+| 9 | Keep targets in sync: insert-or-update, incremental copies (release 1.1) | ⏳ Planned |
+| 10 | Schedules and run history (release 1.1) | ⏳ Planned |
+| 11 | Notifications: in the app and webhooks (release 1.1) | ⏳ Planned |
+| 12 | Data compare: source and target row by row (release 1.1) | ⏳ Planned |
+| 13 | SQL workspace, read-only (release 1.1) | ⏳ Planned |
+| 14 | Faster everyday work: search, bulk actions, shortcuts, reports (release 1.1) | ⏳ Planned |
 
 ---
 
