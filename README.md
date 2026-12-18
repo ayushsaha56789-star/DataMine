@@ -3,6 +3,10 @@
 [![CI](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/ci.yml/badge.svg)](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/ci.yml)
 [![Engines](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/engines.yml/badge.svg)](https://github.com/ayushsaha56789-star/DataMine/actions/workflows/engines.yml)
 
+**Live demo: [datamine-demo.onrender.com](https://datamine-demo.onrender.com)**. Click **Demo mode** on the sign-in
+page (`admin` / `Admin@123`). The demo runs entirely in your browser on sample data, with no server or real
+databases behind it; each tab gets its own copy, which resets when the tab is closed.
+
 **Move data between worlds.** DataMine is a web platform for moving schemas and data between
 **Oracle, SQL Server, PostgreSQL and IBM Db2**, in any direction:
 
