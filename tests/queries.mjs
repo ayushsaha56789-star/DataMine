@@ -98,7 +98,8 @@ try {
       const plain = await query(x.conn, 'SELECT COUNT(*) FROM customers');
       check(
         `${x.label}: runs in the schema asked for (unqualified names find shop's tables)`,
-        String(value(where)).toLowerCase() === 'shop' && Number(value(plain)) === 2000,
+        // Db2 gives CURRENT SCHEMA blank-padded ("SHOP    "); the workspace shows values as the database returns them
+        String(value(where)).trim().toLowerCase() === 'shop' && Number(value(plain)) === 2000,
         `current schema ${value(where) ?? where.detail}, customers ${value(plain) ?? plain.detail}`,
       );
     }
