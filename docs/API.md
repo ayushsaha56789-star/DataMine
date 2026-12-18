@@ -385,6 +385,16 @@ Newest first. Connection names are copied when the run happens, so history still
 * `PUT /api/migrations/{id}/watch` → `{ "watching": true, "watchers": 2 }`: you get a message in the bell whenever
   a run of it ends; `DELETE /api/migrations/{id}/watch` stops that (`MIGRATION_READ`). `MigrationDetail` has
   `watching` (you) and `watchers` (how many). Deleting a migration removes its watchers.
+* `POST /api/migrations/{id}/compare` → `202 ComparisonDetail`: compares the source rows with the target rows
+  in the background, below (`MIGRATION_RUN` + `CONNECTION_USE`). `409` while the migration is queued, running or
+  stopping, while another compare of it runs, or when it has no tables. While a compare runs, `start`, `restart`
+  and `DELETE` answer `409`, and a schedule that comes due skips that time.
+* `GET /api/migrations/{id}/comparisons?page=&size=` → page of `ComparisonSummary`, newest first (the last 20 are
+  kept; `MIGRATION_READ`)
+* `GET /api/migrations/{id}/comparisons/{comparisonId}` → `ComparisonDetail` (`MIGRATION_READ`; sample keys and
+  values only with `CONNECTION_USE`)
+* `POST /api/migrations/{id}/comparisons/{comparisonId}/stop` → `ComparisonDetail`: stops after the current batch
+  of rows (`MIGRATION_RUN`). `409` when it is not running, or when it is part of a run (stop the migration then).
 * `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
 * `GET /api/migrations/stats` (`MIGRATION_READ`)
 ```json
@@ -411,6 +421,9 @@ How a migration runs (one Spring Batch job per run):
    the removed foreign keys added back, identity columns moved past the copied values (`resetIdentity`), row counts
    checked (`validateRowCounts`: the target holds exactly the rows before the run plus the rows inserted). Problems
    here are warnings (`COMPLETED_WITH_WARNINGS`), not failures.
+4. **Compare** (only with `compareAfterRun`): a data compare of every table, as below, as part of the run (`afterRun`
+   true). Differences, or a compare that fails, are a warning: the run ends `COMPLETED_WITH_WARNINGS`. Stopping the
+   run stops the compare.
 
 * **Foreign keys of existing tables** are removed for the load so tables can be copied in parallel and in any order,
   and added back by the finishing step. They are recorded before anything is removed and kept until restored, also
@@ -521,7 +534,7 @@ or `SKIPPED` and `NOT_STARTED` (then `run` is null and `message` says why). A re
   "options": { "chunkSize": 1000, "fetchSize": 2000, "parallelism": 4,
                "loadMode": "TRUNCATE_INSERT", "createMissingTables": true, "nameCase": "TARGET_DEFAULT",
                "includeIndexes": true, "applyForeignKeys": true, "resetIdentity": true,
-               "validateRowCounts": true, "maxErrorRows": 0 },
+               "validateRowCounts": true, "maxErrorRows": 0, "compareAfterRun": false },
   "startNow": true }
 ```
 `tables` empty = all tables of the source schema. `targetTable` null = derived with `nameCase`.
@@ -621,7 +634,59 @@ Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
 `UPSERT`). `lastMark` is where the next incremental run starts (null: it reads every row). `windowFrom` and
 `windowTo` are the window of the latest run of an incremental table (`windowFrom` is null on a run that reads
 from the start); both are null for other tables. Marks are text: `2026-12-17T02:00:00` for times, digits for
-numbers.
+numbers. `comparison` is the migration's newest data compare (`ComparisonSummary`), or null.
+
+### Data compare
+
+A compare reads each table's source rows the way the copy reads them (the same filter, row limit and primary-key
+order; incremental tables in full), applies the column settings, and looks the rows up on the target by primary
+key, in batches (at most 500 keys, 100 for tables with large columns). Each value is first converted to the
+target column's type the way the copy writes it, then compared as a value:
+* numbers by value, rounded to the column's scale (half up, or half even where the copy rounds so); `REAL` with a
+  relative tolerance of 10⁻⁶ and `DOUBLE` of 10⁻¹²;
+* text exactly, except that fixed-length (`CHAR`) values are compared without their padding, PostgreSQL drops
+  NUL characters, and with Oracle on either side `''` and `NULL` are the same (an Oracle `NOT NULL` column holds
+  `' '` instead);
+* times within one unit of the target column's precision (SQL Server `DATETIME`: 4 ms, `SMALLDATETIME`: 30 s);
+  times with a time zone by instant;
+* `JSON` by content (key order and number spelling aside), `XML` by content (declaration and whitespace between
+  tags aside; read without DTDs or external entities), bytes exactly (trailing zero bytes of fixed-length
+  binary aside).
+
+Computed `NOW` and `UUID` columns are not compared. Tables without a primary key, or whose key is not copied in
+full, compare their numbers of rows (`method` `COUNT`). Rows the column settings reject are counted as `skipped`
+(the copy skips them too). Extra rows are listed with their keys unless the table has a row limit or a key column
+is transformed; then they are only counted (`message` says why). Compares run on `DATAMINE_COMPARE_THREADS`
+threads (2); at most one per migration.
+
+`ComparisonSummary` (while it runs, the totals add up the tables compared so far)
+```json
+{ "id": 12, "migrationId": 8, "run": 3, "afterRun": false, "status": "DIFFERENT", "startedBy": "admin",
+  "startedAt": "...", "endedAt": "...", "durationMs": 4210, "tableCount": 4, "tablesDone": 4,
+  "tablesEqual": 2, "tablesDifferent": 2, "tablesFailed": 0, "rowsCompared": 142300, "rowsMatching": 142298,
+  "rowsMissing": 1, "rowsDifferent": 1, "rowsExtra": 1, "rowsSkipped": 0, "progress": 100.0, "message": null }
+```
+`status`: `PENDING | RUNNING | EQUAL | DIFFERENT | FAILED | STOPPED`. `run` is the run the target was left by (0:
+never run). `message`: why a compare failed, or who stopped it (`Stopped by admin`).
+
+`ComparisonDetail`
+```json
+{ "comparison": ComparisonSummary,
+  "valuesHidden": false,
+  "tables": [{ "id": 41, "sourceTable": "products", "targetTable": "products", "method": "KEYS",
+               "status": "DIFFERENT", "sourceRows": 300, "targetRows": 301, "rowsRead": 300, "matching": 299,
+               "missing": 0, "different": 1, "extra": 1, "skipped": 0, "progress": 100.0,
+               "columns": { "price": 1 },
+               "samples": [{ "kind": "DIFFERENT", "key": "id=7",
+                             "columns": [{ "column": "price", "source": "858.28", "target": "859.28" }] },
+                           { "kind": "EXTRA", "key": "id=100001", "columns": [] }],
+               "message": null, "startedAt": "...", "endedAt": "...", "durationMs": 120 }] }
+```
+`method`: `KEYS` (row by row) or `COUNT` (numbers of rows), null before the table starts. `columns`: rows that
+differ per target column. `samples`: the first 50 different rows (with each differing column and both values:
+the source after the column settings, and the target), and the first 20 keys `MISSING` on the target and `EXTRA`
+on it. Keys and values are shown as text (bytes in hex, long values cut). Without `CONNECTION_USE`,
+`valuesHidden` is true and `key`, `source` and `target` are null.
 
 ---
 

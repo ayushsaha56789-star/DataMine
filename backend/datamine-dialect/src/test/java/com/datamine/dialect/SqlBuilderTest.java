@@ -54,6 +54,27 @@ class SqlBuilderTest {
     }
 
     @Test
+    void keyLookups() {
+        Dialect pg = Dialects.of(DatabaseType.POSTGRESQL);
+        Dialect ms = Dialects.of(DatabaseType.SQLSERVER);
+        assertThat(SqlBuilder.keyIn(pg, List.of("id"), 3)).isEqualTo("t.\"id\" IN (?, ?, ?)");
+        assertThat(SqlBuilder.keyIn(ms, List.of("A", "B"), 2))
+                .isEqualTo("(t.[A] = ? AND t.[B] = ?) OR (t.[A] = ? AND t.[B] = ?)");
+        assertThat(SqlBuilder.select(
+                        pg,
+                        "public",
+                        "t1",
+                        List.of(col("id", 1, Types.INTEGER, "int4", 10, 0, false, null, false)),
+                        List.of(CanonicalType.of(CanonicalKind.INTEGER)),
+                        SqlBuilder.keyIn(pg, List.of("id"), 2),
+                        List.of(),
+                        null))
+                .isEqualTo("SELECT t.\"id\" FROM \"public\".\"t1\" t WHERE t.\"id\" IN (?, ?)");
+        assertThatThrownBy(() -> SqlBuilder.keyIn(pg, List.of(), 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SqlBuilder.keyIn(pg, List.of("id"), 0)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void upsertAndIncrementalStatements() {
         Dialect pg = Dialects.of(DatabaseType.POSTGRESQL);
         assertThat(SqlBuilder.update(pg, "public", "t1", List.of("a", "b"), List.of("id")))

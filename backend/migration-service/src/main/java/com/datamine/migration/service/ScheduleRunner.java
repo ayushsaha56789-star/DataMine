@@ -65,6 +65,7 @@ public class ScheduleRunner implements SmartLifecycle {
     private final ScheduleRepository schedules;
     private final MigrationRepository migrations;
     private final MigrationService migrationService;
+    private final CompareService compares;
     private final RunAsClient runAs;
     private final RunHistory history;
     private final Notifier notifier;
@@ -83,6 +84,7 @@ public class ScheduleRunner implements SmartLifecycle {
             ScheduleRepository schedules,
             MigrationRepository migrations,
             MigrationService migrationService,
+            CompareService compares,
             RunAsClient runAs,
             RunHistory history,
             Notifier notifier,
@@ -96,6 +98,7 @@ public class ScheduleRunner implements SmartLifecycle {
         this.schedules = schedules;
         this.migrations = migrations;
         this.migrationService = migrationService;
+        this.compares = compares;
         this.runAs = runAs;
         this.history = history;
         this.notifier = notifier;
@@ -196,6 +199,10 @@ public class ScheduleRunner implements SmartLifecycle {
                     "Run " + m.getRun() + " was still going at " + dueText + ", so this time was skipped");
             return true;
         }
+        if (compares.running(m.getId())) {
+            skip(s, m, due, next, comparing(dueText));
+            return true;
+        }
 
         RunAsClient.Grant grant;
         try {
@@ -230,6 +237,8 @@ public class ScheduleRunner implements SmartLifecycle {
                             .map(x -> x.getStatus().isActive())
                             .orElse(false)) {
                 skip(s, m, due, next, "Another run began at " + dueText + ", so this time was skipped");
+            } else if (status == 409 && compares.running(m.getId())) {
+                skip(s, m, due, next, comparing(dueText));
             } else if (status == 403) {
                 pause(s, m, due, e.getMessage());
             } else if (status == 404 && migrations.findById(m.getId()).isEmpty()) {
@@ -243,6 +252,11 @@ public class ScheduleRunner implements SmartLifecycle {
             SecurityContextHolder.clearContext();
         }
         return true;
+    }
+
+    /** A data compare reads the target: a run would change it underneath, so the run waits for the next time. */
+    private static String comparing(String dueText) {
+        return "A data compare was running at " + dueText + ", so this time was skipped";
     }
 
     private void skip(MigrationSchedule s, Migration m, Instant due, Instant next, String message) {

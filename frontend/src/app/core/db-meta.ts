@@ -1,4 +1,5 @@
 import {
+  CompareStatus,
   ConnectionRequest,
   ConnectionTypeInfo,
   DatabaseType,
@@ -167,6 +168,15 @@ export const RUN_OUTCOME_META: Record<RunOutcome, { label: string; cls: string; 
   STOPPED: { label: 'Stopped', cls: 'warning', icon: 'stop_circle' },
   SKIPPED: { label: 'Skipped', cls: '', icon: 'redo' },
   NOT_STARTED: { label: 'Did not start', cls: 'danger', icon: 'block' },
+};
+
+export const COMPARE_STATUS_META: Record<CompareStatus, { label: string; cls: string; icon: string }> = {
+  PENDING: { label: 'Waiting', cls: '', icon: 'hourglass_empty' },
+  RUNNING: { label: 'Comparing', cls: 'accent', icon: 'sync' },
+  EQUAL: { label: 'Equal', cls: 'success', icon: 'check_circle' },
+  DIFFERENT: { label: 'Different', cls: 'warning', icon: 'difference' },
+  FAILED: { label: 'Failed', cls: 'danger', icon: 'error' },
+  STOPPED: { label: 'Stopped', cls: '', icon: 'stop_circle' },
 };
 
 export const SCHEDULE_KIND_META: Record<ScheduleKind, { label: string; hint: string; icon: string }> = {

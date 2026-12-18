@@ -1,7 +1,7 @@
 // End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
 // PostgreSQL: sign-in, a connection, the explorer, schema sync, a migration with transforms and its preview, watching
-// it and the bell, users, roles, a webhook, audit, system health, and what a viewer may not see. About 50 checks;
-// screenshots go to tests/output/ui.
+// it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a webhook, audit,
+// system health, and what a viewer may not see. 56 checks; screenshots go to tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
 //
@@ -269,6 +269,44 @@ check(
 );
 await page.keyboard.press('Escape');
 
+// 6b. Data compare: the copy matches its source (after the column settings); then three rows changed on the target
+// behind DataMine's back are found, with their keys and values
+const migrationUrl = page.url();
+await click('Compare now', 'dm-data-compare button');
+check('a data compare finds the copy equal to its source', await waitText('Source and target match', 90000));
+await shot('09b-compare-equal');
+const priceBefore = await scalar('select price::text from warehouse.products where id = 7');
+await sql('update warehouse.products set price = price + 1 where id = 7');
+const priceAfter = await scalar('select price::text from warehouse.products where id = 7');
+const [gone] = await sql(
+  'delete from warehouse.order_items where (order_id, line_no) = ' +
+    '(select order_id, line_no from warehouse.order_items order by order_id, line_no limit 1) returning order_id, line_no',
+);
+await sql(
+  "insert into warehouse.products (id, sku, name, category, price, in_stock) values (100001, 'UI-EXTRA', 'Extra', 'Test', 1.00, true)",
+);
+await click('Compare again', 'dm-data-compare button');
+check('a second compare finds two tables different', await waitText('2 tables of 4 differ', 90000));
+check(
+  'it counts one row different, one missing and one extra',
+  await waitText('Rows: 1 different, 1 missing on the target, 1 extra on the target.', 5000),
+);
+await click('products', 'dm-data-compare button.thead');
+await click('order_items', 'dm-data-compare button.thead');
+await sleep(800);
+const found = await page.evaluate(() => document.querySelector('dm-data-compare')?.innerText ?? '');
+check(
+  'the changed price shows with both values',
+  found.includes('id=7') && found.includes(priceBefore) && found.includes(priceAfter),
+  `${priceBefore} → ${priceAfter}`,
+);
+check(
+  'the deleted line shows as missing, the added product as extra',
+  found.includes(`order_id=${gone.order_id}, line_no=${gone.line_no}`) && found.includes('id=100001'),
+);
+check('the log has the compare', await waitText('Data compare finished', 10000));
+await shot('09c-compare-different');
+
 // 7. Administration: create a viewer, look at roles, add and delete a webhook, audit and system health
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(800);
@@ -336,6 +374,15 @@ check('the viewer cannot create migrations', !(await text()).includes('New migra
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(1200);
 check('the viewer is sent away from an admin address', !page.url().includes('/admin/users'), page.url());
+await page.goto(migrationUrl, { waitUntil: 'networkidle2' });
+check('the viewer sees the data compare', await waitText('2 tables of 4 differ', 15000));
+await click('products', 'dm-data-compare button.thead');
+await sleep(800);
+const hidden = await page.evaluate(() => document.querySelector('dm-data-compare')?.innerText ?? '');
+check(
+  'but not its keys and values (they need the permission to use connections)',
+  hidden.includes('Keys and values are hidden') && !hidden.includes('id=7') && !hidden.includes('Compare again'),
+);
 await shot('12-viewer');
 
 await browser.close();

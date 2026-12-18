@@ -61,7 +61,8 @@ public class MigrationDefinitions {
             String user,
             Instant now) {
         MigrationOptions options = (request.options() == null
-                        ? new MigrationOptionsDto(null, null, null, null, null, null, null, null, null, null, null)
+                        ? new MigrationOptionsDto(
+                                null, null, null, null, null, null, null, null, null, null, null, null)
                         : request.options())
                 .toOptions();
         Dialect sourceDialect = Dialects.of(Credentials.type(source));

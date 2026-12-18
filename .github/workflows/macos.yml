@@ -78,7 +78,7 @@ jobs:
         run: .github/scripts/noted.sh "start.sh" scripts/start.sh
       - name: Smoke test
         run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
-      - name: Schema sync and migration through the API
+      - name: Schema sync, migration and data compare through the API
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Status and stop
         if: always()

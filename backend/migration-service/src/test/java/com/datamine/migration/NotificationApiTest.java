@@ -743,7 +743,8 @@ class NotificationApiTest {
                 "Down PG",
                 DatabaseType.POSTGRESQL,
                 "copy",
-                new MigrationOptionsDto(null, null, null, null, null, null, null, null, null, null, null).toOptions(),
+                new MigrationOptionsDto(null, null, null, null, null, null, null, null, null, null, null, null)
+                        .toOptions(),
                 "admin",
                 Instant.now());
         m.addTable(new TableTask("orders", "orders", null, null, null, null, false, null));

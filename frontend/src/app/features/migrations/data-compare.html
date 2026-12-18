@@ -1,0 +1,281 @@
+<section class="card compare" [class.live]="running()">
+  <div class="section-title">
+    <h3><dm-icon name="fact_check" /> Data compare</h3>
+    <span class="hint">source rows, after the column settings, against the target rows with the same key</span>
+    <span class="grow"></span>
+    @if (running() && !summary()!.afterRun) {
+      @if (canStop()) {
+        <button class="btn btn-sm btn-outline stop" (click)="stop()" [disabled]="stopping()">
+          @if (stopping()) {
+            <span class="spinner"></span>
+          } @else {
+            <dm-icon name="stop_circle" />
+          }
+          Stop
+        </button>
+      }
+    } @else if (canCompare()) {
+      <button
+        class="btn btn-sm btn-outline"
+        (click)="compare()"
+        [disabled]="starting() || migrationActive() || anyRunning()"
+        [attr.data-tip]="migrationActive() ? 'Wait until the run has finished: the target is changing' : null"
+      >
+        @if (starting()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="compare_arrows" />
+        }
+        {{ summary() ? 'Compare again' : 'Compare now' }}
+      </button>
+    }
+  </div>
+
+  @if (!summary()) {
+    @if (latest()) {
+      <div class="skeleton" style="height: 120px; border-radius: var(--radius)"></div>
+    } @else {
+      <dm-empty
+        icon="fact_check"
+        title="Not compared yet"
+        text="A compare reads every source row, applies the column settings and checks the target row with the same key: values are compared as numbers, times, text or bytes, not as text. Tables without a primary key compare their numbers of rows."
+      />
+    }
+  } @else {
+    @let s = summary()!;
+    @if (running()) {
+      <div class="live-head" animate.enter="a-fade-up">
+        <div class="row gap-8 wrap">
+          <span class="dot live accent"></span>
+          <strong>Comparing{{ current() ? ' ' + current()!.sourceTable : '' }}…</strong>
+          <span class="text-3 small"
+            >{{ s.tablesDone }} of {{ s.tableCount }} tables · {{ s.rowsCompared | num }} rows so far</span
+          >
+          <span class="grow"></span>
+          <strong class="mono">{{ s.progress }}%</strong>
+        </div>
+        <dm-progress [value]="s.progress" [striped]="true" />
+      </div>
+    } @else if (verdict(); as v) {
+      <div [class]="'verdict ' + (meta[s.status].cls || 'muted')" animate.enter="a-fade-up">
+        <dm-icon [name]="meta[s.status].icon" [fill]="true" [size]="30" />
+        <div>
+          <strong>{{ v.title }}</strong>
+          <p>{{ v.text }}</p>
+        </div>
+      </div>
+    }
+
+    <div class="stats">
+      <div>
+        <span class="stat-label">Rows compared</span>
+        <strong>{{ s.rowsCompared | num }}</strong>
+      </div>
+      <div class="ok">
+        <span class="stat-label">Matching</span>
+        <strong>{{ s.rowsMatching | num }}</strong>
+      </div>
+      <div [class.bad]="s.rowsDifferent > 0">
+        <span class="stat-label">Different</span>
+        <strong>{{ s.rowsDifferent | num }}</strong>
+      </div>
+      <div [class.bad]="s.rowsMissing > 0">
+        <span class="stat-label">Missing on target</span>
+        <strong>{{ s.rowsMissing | num }}</strong>
+      </div>
+      <div [class.bad]="s.rowsExtra > 0">
+        <span class="stat-label">Extra on target</span>
+        <strong>{{ s.rowsExtra | num }}</strong>
+      </div>
+      @if (s.rowsSkipped) {
+        <div data-tip="Source rows the column settings reject; the copy skips them too">
+          <span class="stat-label">Rejected by settings</span>
+          <strong>{{ s.rowsSkipped | num }}</strong>
+        </div>
+      }
+    </div>
+
+    <div class="tables">
+      @for (t of detail()!.tables; track t.id) {
+        <div [class]="'trow ' + tone(t)" [class.open]="isOpen(t)">
+          <button
+            class="thead"
+            (click)="toggle(t)"
+            [disabled]="!expandable(t)"
+            [attr.aria-expanded]="expandable(t) ? isOpen(t) : null"
+          >
+            <span [class]="'chip ' + meta[t.status].cls">
+              @if (t.status === 'RUNNING') {
+                <span class="dot live accent"></span>
+              } @else {
+                <dm-icon [name]="meta[t.status].icon" [fill]="true" />
+              }
+              {{ meta[t.status].label }}
+            </span>
+            <span class="name">
+              <strong>{{ t.sourceTable }}</strong>
+              <dm-icon name="arrow_forward" [size]="14" />
+              <span class="text-2">{{ t.targetTable }}</span>
+            </span>
+            @if (t.method === 'COUNT') {
+              <span class="chip outline" data-tip="No primary key to match rows on: only the numbers of rows count"
+                >row count</span
+              >
+            }
+            <span class="grow"></span>
+            @if (t.status === 'RUNNING') {
+              <dm-progress class="tprog" [value]="t.progress" height="thin" />
+            }
+            @if (t.status === 'FAILED' && t.message) {
+              <span class="err">{{ t.message }}</span>
+            }
+            <span class="counts">
+              @if (t.method === 'COUNT') {
+                <span>{{ t.sourceRows | num }} source · {{ t.targetRows | num }} target rows</span>
+              } @else if (t.method) {
+                <span>{{ t.matching | num }} match</span>
+                @if (t.different) {
+                  <span class="w">{{ t.different | num }} different</span>
+                }
+                @if (t.missing) {
+                  <span class="w">{{ t.missing | num }} missing</span>
+                }
+                @if (t.extra) {
+                  <span class="w">{{ t.extra | num }} extra</span>
+                }
+              }
+            </span>
+            @if (expandable(t)) {
+              <dm-icon class="caret" [name]="isOpen(t) ? 'expand_less' : 'expand_more'" />
+            }
+          </button>
+
+          @if (isOpen(t)) {
+            <div class="tbody" animate.enter="a-fade-up">
+              @if (t.message && t.status !== 'FAILED') {
+                <p class="note"><dm-icon name="info" [size]="16" /> {{ t.message }}</p>
+              }
+              @if (columns(t).length) {
+                <div class="cols">
+                  <span class="stat-label">Columns that differ</span>
+                  @for (c of columns(t); track c.name) {
+                    <span class="chip outline"
+                      ><code>{{ c.name }}</code> {{ c.count | num }} {{ c.count === 1 ? 'row' : 'rows' }}</span
+                    >
+                  }
+                </div>
+              }
+              @if (detail()!.valuesHidden && t.samples.length) {
+                <p class="note">
+                  <dm-icon name="visibility_off" [size]="16" /> Keys and values are hidden: seeing them needs the
+                  permission to use the connections.
+                </p>
+              }
+              @let different = samples(t, 'DIFFERENT');
+              @if (different.length) {
+                <div class="table-wrap">
+                  <table class="table compact samples">
+                    <thead>
+                      <tr>
+                        <th>Row</th>
+                        <th>Column</th>
+                        <th>Source (after the settings)</th>
+                        <th>Target</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (r of different; track $index) {
+                        @for (c of r.columns; track c.column; let first = $first) {
+                          <tr [class.first]="first">
+                            <td class="mono key">
+                              @if (first) {
+                                {{ r.key ?? 'hidden' }}
+                              }
+                            </td>
+                            <td class="mono">{{ c.column }}</td>
+                            <td class="mono val src">
+                              @if (detail()!.valuesHidden) {
+                                <span class="text-3">hidden</span>
+                              } @else if (c.source === null) {
+                                <em class="null">NULL</em>
+                              } @else {
+                                {{ c.source }}
+                              }
+                            </td>
+                            <td class="mono val tgt">
+                              @if (detail()!.valuesHidden) {
+                                <span class="text-3">hidden</span>
+                              } @else if (c.target === null) {
+                                <em class="null">NULL</em>
+                              } @else {
+                                {{ c.target }}
+                              }
+                            </td>
+                          </tr>
+                        }
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                @if (t.different > different.length) {
+                  <small class="text-3"
+                    >The first {{ different.length }} of {{ t.different | num }} different rows.</small
+                  >
+                }
+              }
+              @let missing = samples(t, 'MISSING');
+              @if (missing.length) {
+                <div class="keys">
+                  <span class="stat-label">Missing on the target</span>
+                  @for (r of missing; track $index) {
+                    <code>{{ r.key ?? 'hidden' }}</code>
+                  }
+                  @if (t.missing > missing.length) {
+                    <small class="text-3">and {{ t.missing - missing.length | num }} more</small>
+                  }
+                </div>
+              }
+              @let extra = samples(t, 'EXTRA');
+              @if (extra.length) {
+                <div class="keys">
+                  <span class="stat-label">Only on the target</span>
+                  @for (r of extra; track $index) {
+                    <code>{{ r.key ?? 'hidden' }}</code>
+                  }
+                  @if (t.extra > extra.length) {
+                    <small class="text-3">and {{ t.extra - extra.length | num }} more</small>
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+
+    <div class="foot small text-3">
+      <span>
+        {{ s.afterRun ? 'After run ' + s.run : 'Started by ' + (s.startedBy ?? 'someone') }} ·
+        <span [attr.data-tip]="s.startedAt | dt">{{ s.startedAt | ago }}</span>
+        @if (s.durationMs !== null && !running()) {
+          · took {{ s.durationMs | duration }}
+        }
+      </span>
+      <span class="grow"></span>
+      @if (history().length > 1) {
+        <span class="hist" role="group" aria-label="Recent compares">
+          <span>History:</span>
+          @for (h of history(); track h.id) {
+            <button
+              [class]="'hdot ' + (meta[h.status].cls || 'muted')"
+              [class.on]="h.id === s.id"
+              (click)="pick(h)"
+              [attr.aria-label]="tip(h)"
+              [attr.data-tip]="tip(h) + ' · ' + (h.startedAt | ago)"
+            ></button>
+          }
+        </span>
+      }
+    </div>
+  }
+</section>

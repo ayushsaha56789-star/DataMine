@@ -33,8 +33,10 @@ import java.util.List;
  * Builds the Spring Batch job of one migration run:
  *
  * <pre>
- *   prepare ──▶ [ table 1 | table 2 | ... ]  (parallel, at most "parallelism" at a time) ──▶ finalize
+ *   prepare ──▶ [ table 1 | table 2 | ... ]  (parallel, at most "parallelism" at a time) ──▶ finalize ──▶ compare
  * </pre>
+ *
+ * The compare step is there when the migration compares its data after every run.
  *
  * Each table is a chunk-oriented step (reader → transform processor → writer). The job is identified by
  * (migrationId, run): launching it again with the same parameters resumes a failed or stopped run, where Spring
@@ -57,6 +59,7 @@ public class MigrationJobFactory {
     private final MigrationProperties properties;
     private final RunHistory history;
     private final Notifier notifier;
+    private final DataCompare compare;
     private final Clock clock;
 
     public MigrationJobFactory(
@@ -70,6 +73,7 @@ public class MigrationJobFactory {
             AuditLogger audit,
             RunHistory history,
             Notifier notifier,
+            DataCompare compare,
             MigrationProperties properties,
             Clock clock) {
         this.jobRepository = jobRepository;
@@ -82,6 +86,7 @@ public class MigrationJobFactory {
         this.audit = audit;
         this.history = history;
         this.notifier = notifier;
+        this.compare = compare;
         this.properties = properties;
         this.clock = clock;
     }
@@ -117,11 +122,14 @@ public class MigrationJobFactory {
                 .add(tableFlows.toArray(Flow[]::new))
                 .build();
 
-        Flow main = new FlowBuilder<SimpleFlow>("main")
-                .start(prepare)
-                .next(copy)
-                .next(finish)
-                .build();
+        FlowBuilder<SimpleFlow> steps =
+                new FlowBuilder<SimpleFlow>("main").start(prepare).next(copy).next(finish);
+        if (ctx.options().isCompareAfterRun()) {
+            steps.next(new StepBuilder("compare", jobRepository)
+                    .tasklet(new CompareTasklet(ctx, compare, migrations), transactionManager)
+                    .build());
+        }
+        Flow main = steps.build();
         return new JobBuilder(JOB_NAME, jobRepository)
                 .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, history, notifier, clock))
                 .start(main)

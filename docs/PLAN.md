@@ -3,7 +3,7 @@
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
-1.1, productivity (phases 9 to 14, section 5): phases 9, 10 and 11 are done. Decisions confirmed (section 8).
+1.1, productivity (phases 9 to 14, section 5): phases 9 to 12 are done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -38,8 +38,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 8 | Hardening backlog (documented) | DONE | 5fd860b |
 | 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | 8fd344a |
 | 10 | Schedules and run history | DONE | 37f83ff |
-| 11 | Notifications: in the app and webhooks | DONE | see PHASES.md |
-| 12 | Data compare: source and target row by row | PLANNED (1.1) | |
+| 11 | Notifications: in the app and webhooks | DONE | 8311948 |
+| 12 | Data compare: source and target row by row | DONE | see PHASES.md |
 | 13 | SQL workspace (read-only queries) | PLANNED (1.1) | |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | PLANNED (1.1) | |
 
@@ -305,14 +305,18 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
 * Done when: a failed run gives its owner a message with the reason and a link, and a webhook receiver in CI gets
   the signed event. Met: `tests/notifications.mjs` in CI on Linux and in Docker.
 
-**Phase 12 — Data compare.**
+**Phase 12 — Data compare (DONE, 18 December 2026; details in [PHASES.md](PHASES.md)).**
 * For each table with a primary key, source rows (after the migration's transforms) are compared in batches with
-  the target rows of the same keys. Values are compared as values (numbers, times, text, bytes), not as text.
+  the target rows of the same keys. Values are compared as values (numbers, times, text, bytes, JSON, XML), not as
+  text, with the engines' known differences allowed for (Oracle's empty text, padding, scale, time precision).
   Result per table: matching rows, rows missing on the target, extra rows on the target, and different rows with
   the column and both values (the first 50). Tables without a primary key compare row counts. Runs in the
   background with progress, on demand or after every run (differences then mean "completed with warnings").
 * Done when: all 16 directions compare equal after their copy in the Engines workflow, and a deliberately changed
-  target row is reported with its key, column and both values.
+  target row is reported with its key, column and both values. Checked by: the cross-engine test, which now
+  compares every copied row after each copy (all 16 directions in the Engines workflow, PostgreSQL in CI), and
+  the browser test, which changes a price, deletes an order line and adds a product on the target and must see
+  exactly those three, with their keys and values.
 
 **Phase 13 — SQL workspace.**
 * A page with a connection and schema picker, the schema's tables and columns (click to insert), an editor with

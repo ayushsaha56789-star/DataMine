@@ -31,6 +31,7 @@ import { ProgressBar, ProgressRing } from '../../shared/charts';
 import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
 import { DbBadge, EmptyState, Icon, StatusChip, TaskStatusChip } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
+import { DataCompare } from './data-compare';
 import { RunHistory } from './run-history';
 import { ScheduleEditor } from './schedule-editor';
 
@@ -55,6 +56,7 @@ const MAX_LOG_LINES = 3000;
     DurationPipe,
     DateTimePipe,
     RunHistory,
+    DataCompare,
     ScheduleEditor,
   ],
   templateUrl: './migration-detail.html',
@@ -251,6 +253,12 @@ export class MigrationDetailPage implements OnInit {
         this.toast.error('Could not change watching', problemMessage(e));
       },
     });
+  }
+
+  /** A data compare started or ended: its log lines and the migration's newest compare are new. */
+  protected compareChanged(): void {
+    this.reload(true);
+    this.loadLogs();
   }
 
   protected scheduleSaved(s: Schedule | null): void {
@@ -502,6 +510,7 @@ export class MigrationDetailPage implements OnInit {
       { label: 'Foreign keys', value: yes(o.applyForeignKeys) },
       { label: 'Move identity', value: yes(o.resetIdentity) },
       { label: 'Check row counts', value: yes(o.validateRowCounts) },
+      { label: 'Compare data after each run', value: yes(!!o.compareAfterRun) },
       { label: 'Bad rows allowed', value: o.maxErrorRows ? `${num(o.maxErrorRows)} per table` : 'none (strict)' },
     ];
   }

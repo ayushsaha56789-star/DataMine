@@ -17,6 +17,7 @@ import java.time.Duration;
  * @param loggedSkipsPerTable skipped rows written to the log one by one per table (the rest are counted)
  * @param schedulePoll       how often due schedules are looked for; 0 switches the schedules off
  * @param scheduleRetry      how long a due run waits for auth-service or connection-service before it is given up
+ * @param compareThreads     data compares started by hand that run at the same time; more wait their turn
  */
 @ConfigurationProperties("datamine.migration")
 public record MigrationProperties(
@@ -28,7 +29,8 @@ public record MigrationProperties(
         @DefaultValue("100") int previewMaxRows,
         @DefaultValue("20") int loggedSkipsPerTable,
         @DefaultValue("15s") Duration schedulePoll,
-        @DefaultValue("10m") Duration scheduleRetry) {
+        @DefaultValue("10m") Duration scheduleRetry,
+        @DefaultValue("2") int compareThreads) {
 
     public int connectTimeoutSeconds() {
         return (int) Math.max(1, connectTimeout.toSeconds());

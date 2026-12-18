@@ -33,6 +33,7 @@ const DEFAULT_OPTIONS: MigrationOptions = {
   resetIdentity: true,
   validateRowCounts: true,
   maxErrorRows: 0,
+  compareAfterRun: false,
 };
 
 /** Wizard: source → target → tables → optional transforms → options → review & create. */

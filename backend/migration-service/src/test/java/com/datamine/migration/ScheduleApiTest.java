@@ -5,10 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.datamine.common.security.Permission;
 import com.datamine.dialect.DatabaseType;
 import com.datamine.migration.ApiClient.Response;
+import com.datamine.migration.domain.Comparison;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.dto.MigrationDtos.MigrationOptionsDto;
+import com.datamine.migration.repository.ComparisonRepository;
 import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.ScheduleRepository;
 import com.datamine.migration.service.ScheduleRunner;
@@ -89,6 +91,9 @@ class ScheduleApiTest {
 
     @Autowired
     ScheduleRepository schedules;
+
+    @Autowired
+    ComparisonRepository comparisons;
 
     ApiClient api;
     String admin;
@@ -282,6 +287,30 @@ class ScheduleApiTest {
     }
 
     @Test
+    void aRunningDataCompareSkipsTheTime() {
+        long id = migration("Compared");
+        JsonNode saved = save(id, admin, Map.of("kind", "HOURLY", "everyHours", 2, "minute", 10));
+        Instant due = Instant.parse(saved.get("nextRunAt").asString());
+        Comparison compare = comparisons.save(Comparison.started(id, 0, false, "admin", clock.instant(), 1));
+        try {
+            clock.moveTo(due.plusSeconds(1));
+            int asked = FAKE.runAsRequests.size();
+            assertThat(runner.tick()).isEqualTo(1);
+            assertThat(FAKE.runAsRequests).hasSize(asked);
+
+            JsonNode s = schedule(id);
+            assertThat(s.get("lastResult").asString()).isEqualTo("SKIPPED");
+            assertThat(s.get("lastMessage").asString()).startsWith("A data compare was running at");
+            assertThat(schedules.findByMigrationId(id).orElseThrow().getFailuresInRow())
+                    .isZero();
+            assertThat(Instant.parse(s.get("nextRunAt").asString())).isEqualTo(due.plus(Duration.ofHours(2)));
+            assertThat(runs(id).get(0).get("outcome").asString()).isEqualTo("SKIPPED");
+        } finally {
+            comparisons.delete(compare);
+        }
+    }
+
+    @Test
     void anOwnerWhoCanNoLongerRunItPausesTheSchedule() {
         long id = migration("Owner gone");
         String bob =
@@ -429,7 +458,8 @@ class ScheduleApiTest {
                 "Down PG",
                 DatabaseType.POSTGRESQL,
                 "copy",
-                new MigrationOptionsDto(null, null, null, null, null, null, null, null, null, null, null).toOptions(),
+                new MigrationOptionsDto(null, null, null, null, null, null, null, null, null, null, null, null)
+                        .toOptions(),
                 "admin",
                 Instant.now());
         m.addTable(new TableTask("orders", "orders", null, null, null, null, false, null));

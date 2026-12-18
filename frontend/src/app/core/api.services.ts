@@ -4,11 +4,13 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
   AdminStats,
-  AppNotification,
   ApplyRequest,
   ApplyResult,
+  AppNotification,
   AuditEventDto,
   AuditQuery,
+  ComparisonDetail,
+  ComparisonSummary,
   ConnectionDto,
   ConnectionRequest,
   ConnectionStats,
@@ -220,6 +222,20 @@ export class MigrationsApi {
   }
   unwatch(id: number): Observable<WatchState> {
     return this.http.delete<WatchState>(`${this.base}/${id}/watch`);
+  }
+  /** Starts a data compare in the background (202); follow it with {@link comparison}. */
+  compare(id: number): Observable<ComparisonDetail> {
+    return this.http.post<ComparisonDetail>(`${this.base}/${id}/compare`, {});
+  }
+  /** The data compares, newest first (the last 20 are kept). */
+  comparisons(id: number, p: { page?: number; size?: number } = {}, o: Opts = {}): Observable<Page<ComparisonSummary>> {
+    return this.http.get<Page<ComparisonSummary>>(`${this.base}/${id}/comparisons`, { params: toParams(p), ...o });
+  }
+  comparison(id: number, comparisonId: number, o: Opts = {}): Observable<ComparisonDetail> {
+    return this.http.get<ComparisonDetail>(`${this.base}/${id}/comparisons/${comparisonId}`, o);
+  }
+  stopComparison(id: number, comparisonId: number): Observable<ComparisonDetail> {
+    return this.http.post<ComparisonDetail>(`${this.base}/${id}/comparisons/${comparisonId}/stop`, {});
   }
   stats(o: Opts = {}): Observable<MigrationStats> {
     return this.http.get<MigrationStats>(`${this.base}/stats`, o);

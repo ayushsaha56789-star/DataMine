@@ -3,6 +3,8 @@
 import {
   AppNotification,
   AuditEventDto,
+  CompareMethod,
+  CompareSample,
   ConnectionDto,
   DatabaseType,
   MappingRuleDto,
@@ -117,6 +119,57 @@ export interface SimTable extends TableTask {
   targetBefore: number;
   /** The incremental column holds a time (else a growing number). */
   markIsTime: boolean;
+  /** Rows changed on the target by hand since the copy (a data compare finds them). */
+  drift?: MockDrift | null;
+}
+
+/** Changes made to a target table outside DataMine: rows are numbered as in the sample data (0 = the first). */
+export interface MockDrift {
+  /** A value someone changed on the target. */
+  changed: { row: number; column: string; target: string | null }[];
+  /** Rows deleted from the target. */
+  deleted: number[];
+  /** Keys of rows added to the target that the source does not have. */
+  added: number[];
+}
+
+/** A data compare the demo plays out over time: how each table ends is decided when it starts. */
+export interface MockComparison {
+  id: number;
+  migrationId: number;
+  run: number;
+  afterRun: boolean;
+  startedBy: string | null;
+  /** Epoch ms. */
+  startedAt: number;
+  /** Epoch ms when the stop lands. */
+  stopAt: number | null;
+  stoppedBy: string | null;
+  tables: MockCompareTable[];
+  /** Log lines already written (each is written once). */
+  logged: string[];
+}
+
+export interface MockCompareTable {
+  id: number;
+  sourceTable: string;
+  targetTable: string;
+  method: CompareMethod | null;
+  /** Why the table cannot be compared (it ends FAILED). */
+  failure: string | null;
+  sourceRows: number;
+  targetRows: number;
+  matching: number;
+  missing: number;
+  different: number;
+  extra: number;
+  skipped: number;
+  columns: Record<string, number>;
+  samples: CompareSample[];
+  message: string | null;
+  /** Ms after the compare's start. */
+  startOffset: number;
+  plannedMs: number;
 }
 
 export interface SimMigration {
@@ -217,6 +270,7 @@ export interface MockState {
   watches?: MockWatch[];
   webhooks?: MockWebhook[];
   deliveries?: WebhookDelivery[];
+  comparisons?: MockComparison[];
   /** Rows migrated per day before the demo started (for the dashboard chart). */
   pastDays: { date: string; rows: number; jobs: number }[];
 }

@@ -29,7 +29,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 2.1 | Highly available migration runner | P2 | L |
 | 2.2 | Faster copies: split big tables, native bulk loading | P2 | L |
 | 2.3 | Consistent reads for tables without a primary key | P2 | M |
-| 2.4 | Data validation beyond row counts (planned in 1.1, phase 12) | P2 | M |
+| 2.4 | ✅ Data validation beyond row counts: a row-by-row data compare (done in 1.1, phase 12) | P2 | M |
 | 2.5 | Redundant registry and gateway, Kubernetes deployment | P2 | M–L |
 | 2.6 | Events over a message broker, live progress pushed to the UI | P2 | M–L |
 | 3.1 | Per-connection access, teams, approval for production targets | P3 | M–L |
@@ -284,6 +284,15 @@ key order from both sides, computed in each database where possible. Transformed
 after applying the same transforms. A report lists the differing rows.
 
 **Done when.** A deliberately damaged target is reported with the table, column and example keys.
+
+**Done in 1.1 (phase 12)**, as a row-by-row compare rather than sums and hashes: every source row, after the
+column settings, against the target row with the same key, value by value, on demand or after every run. Still
+to come:
+* tables without a primary key compare only their numbers of rows; a compare by all columns (or by a unique
+  index) would find changed rows there too;
+* the compare reads every row through DataMine; for very large tables, checksums of key ranges computed in each
+  database would read far less, and only the ranges that differ would then be compared row by row;
+* a compare of chosen tables only, and a schedule of its own (today: by hand, or after every run).
 
 ### 2.5 Redundant registry and gateway, Kubernetes — P2, M–L
 **Why.** One Eureka server and one gateway: if either stops, the UI stops working.

@@ -339,6 +339,18 @@
                 (change)="setOption('validateRowCounts', $any($event.target).checked)"
               />
             </label>
+            <label class="switch-row">
+              <span class="sr-text"
+                ><strong>Compare the data after each run</strong
+                ><span>Every row checked against the source; differences mean “with warnings”</span></span
+              >
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="!!options().compareAfterRun"
+                (change)="setOption('compareAfterRun', $any($event.target).checked)"
+              />
+            </label>
             <div class="field">
               <span class="label">Names of created tables and columns</span>
               <div class="seg block">
@@ -442,6 +454,10 @@
             <div>
               <span class="stat-label">Bad rows</span
               ><strong>{{ options().maxErrorRows ? (options().maxErrorRows | num) : 'strict' }}</strong>
+            </div>
+            <div>
+              <span class="stat-label">Compare after</span
+              ><strong>{{ options().compareAfterRun ? 'yes' : 'no' }}</strong>
             </div>
           </div>
           <div class="ttags">

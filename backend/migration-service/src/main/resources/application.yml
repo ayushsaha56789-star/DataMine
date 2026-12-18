@@ -42,6 +42,8 @@ datamine:
     connect-timeout: ${DATAMINE_MIGRATION_CONNECT_TIMEOUT:15s}
     query-timeout: ${DATAMINE_MIGRATION_QUERY_TIMEOUT:30m}
     max-concurrent-jobs: ${DATAMINE_MIGRATION_MAX_JOBS:4}
+    # Data compares started by hand that run at the same time; more wait their turn.
+    compare-threads: ${DATAMINE_COMPARE_THREADS:2}
   notify:
     # The address people open DataMine at: links in Slack, Teams and JSON messages point here.
     public-url: ${DATAMINE_PUBLIC_URL:http://localhost:4200}

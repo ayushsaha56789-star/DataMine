@@ -513,6 +513,13 @@
       </section>
     </div>
 
+    <dm-data-compare
+      [migrationId]="mig.id"
+      [latest]="mig.comparison ?? null"
+      [migrationActive]="active()"
+      (changed)="compareChanged()"
+    />
+
     <dm-run-history [migrationId]="mig.id" [version]="historyVersion()" [upsert]="upsert(mig)" />
 
     <section class="card">

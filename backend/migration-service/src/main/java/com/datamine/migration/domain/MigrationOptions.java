@@ -6,6 +6,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import org.hibernate.annotations.ColumnDefault;
 
 /** How a migration copies data. */
 @Embeddable
@@ -38,6 +39,10 @@ public class MigrationOptions {
     /** Rows per table that may fail (and are skipped and logged) before the table fails. */
     private long maxErrorRows;
 
+    /** After every run, compare the copied rows with the source (differences make the run "with warnings"). */
+    @ColumnDefault("false")
+    private boolean compareAfterRun;
+
     protected MigrationOptions() {}
 
     public MigrationOptions(
@@ -51,7 +56,8 @@ public class MigrationOptions {
             boolean applyForeignKeys,
             boolean resetIdentity,
             boolean validateRowCounts,
-            long maxErrorRows) {
+            long maxErrorRows,
+            boolean compareAfterRun) {
         this.chunkSize = chunkSize;
         this.fetchSize = fetchSize;
         this.parallelism = parallelism;
@@ -63,6 +69,7 @@ public class MigrationOptions {
         this.resetIdentity = resetIdentity;
         this.validateRowCounts = validateRowCounts;
         this.maxErrorRows = maxErrorRows;
+        this.compareAfterRun = compareAfterRun;
     }
 
     public int getChunkSize() {
@@ -107,5 +114,9 @@ public class MigrationOptions {
 
     public long getMaxErrorRows() {
         return maxErrorRows;
+    }
+
+    public boolean isCompareAfterRun() {
+        return compareAfterRun;
     }
 }

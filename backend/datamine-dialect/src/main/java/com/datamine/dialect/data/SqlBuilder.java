@@ -112,6 +112,22 @@ public final class SqlBuilder {
         return c + (inclusiveFrom ? " >= ?" : " > ?") + " AND " + c + " <= ?";
     }
 
+    /**
+     * Rows with one of {@code rows} keys, for the alias {@code t} of {@link #select}: {@code t.id IN (?, ?)} for a
+     * single key column, {@code (t.a = ? AND t.b = ?) OR (...)} for a composite key (SQL Server has no row-value
+     * IN). Parameters: the key values row by row, in key-column order.
+     */
+    public static String keyIn(Dialect dialect, List<String> keyColumns, int rows) {
+        if (keyColumns.isEmpty()) throw new IllegalArgumentException("No key columns");
+        if (rows < 1) throw new IllegalArgumentException("No rows");
+        if (keyColumns.size() == 1) {
+            return ALIAS + "." + dialect.quote(keyColumns.getFirst()) + " IN ("
+                    + String.join(", ", Collections.nCopies(rows, "?")) + ")";
+        }
+        String one = "(" + keyMatch(dialect, ALIAS, keyColumns) + ")";
+        return String.join(" OR ", Collections.nCopies(rows, one));
+    }
+
     /** Both conditions, each in parentheses; either may be null. */
     public static String and(String a, String b) {
         boolean hasA = a != null && !a.isBlank();

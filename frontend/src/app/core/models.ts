@@ -468,6 +468,8 @@ export interface MigrationOptions {
   resetIdentity: boolean;
   validateRowCounts: boolean;
   maxErrorRows: number;
+  /** After every run, compare the copied rows with the source (differences make the run "with warnings"). */
+  compareAfterRun?: boolean;
 }
 
 // Transformations (per table, optional) ────────────────────────
@@ -677,6 +679,80 @@ export interface MigrationDetail extends MigrationSummary {
   watching?: boolean;
   /** How many people watch it. */
   watchers?: number;
+  /** Its newest data compare, if it has one. */
+  comparison?: ComparisonSummary | null;
+}
+
+// ── Data compare ──────────────────────────────────────────────
+export type CompareStatus = 'PENDING' | 'RUNNING' | 'EQUAL' | 'DIFFERENT' | 'FAILED' | 'STOPPED';
+/** KEYS: row by row, matched on the primary key. COUNT: numbers of rows only (no primary key). */
+export type CompareMethod = 'KEYS' | 'COUNT';
+
+/** A data compare without its tables; while it runs, totals add up the tables compared so far. */
+export interface ComparisonSummary {
+  id: number;
+  migrationId: number;
+  /** The run the target was left by (0: never run). */
+  run: number;
+  /** Part of a run (compare after every run), not started by hand. */
+  afterRun: boolean;
+  status: CompareStatus;
+  startedBy: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  tableCount: number;
+  tablesDone: number;
+  tablesEqual: number;
+  tablesDifferent: number;
+  tablesFailed: number;
+  rowsCompared: number;
+  rowsMatching: number;
+  rowsMissing: number;
+  rowsDifferent: number;
+  rowsExtra: number;
+  rowsSkipped: number;
+  /** 0 to 100. */
+  progress: number;
+  message: string | null;
+}
+
+/** A row the compare found wrong. Without CONNECTION_USE, key and values are null. */
+export interface CompareSample {
+  kind: 'MISSING' | 'DIFFERENT' | 'EXTRA';
+  key: string | null;
+  columns: { column: string; source: string | null; target: string | null }[];
+}
+
+export interface ComparisonTable {
+  id: number;
+  sourceTable: string;
+  targetTable: string;
+  method: CompareMethod | null;
+  status: CompareStatus;
+  sourceRows: number;
+  targetRows: number;
+  rowsRead: number;
+  matching: number;
+  missing: number;
+  different: number;
+  extra: number;
+  skipped: number;
+  progress: number;
+  /** Differences per target column. */
+  columns: Record<string, number>;
+  samples: CompareSample[];
+  message: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface ComparisonDetail {
+  comparison: ComparisonSummary;
+  tables: ComparisonTable[];
+  /** Sample keys and values are left out (seeing them needs CONNECTION_USE). */
+  valuesHidden: boolean;
 }
 
 // ── Schedules and run history ─────────────────────────────────

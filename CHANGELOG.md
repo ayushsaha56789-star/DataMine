@@ -94,6 +94,34 @@ Release 1.1 makes everyday work faster and lets DataMine keep data in step witho
   messages of a failed run, the bell of the user who started it and of a watcher, the refused addresses and a
   delivery that is tried again. The browser test now also covers watching, the bell and adding a webhook.
 
+### Data compare (phase 12)
+
+* **Compare now** on a migration's page checks the copy row by row. DataMine reads the source rows the way the
+  copy reads them (the same filter, row limit and column settings), finds the target row with the same primary
+  key, and compares the values as values, not as text: `10.5` and `10.50` are equal, and so is a time that the
+  target engine keeps with fewer digits.
+  * Per table you see the rows that match, the rows missing on the target, the rows only on the target, and the
+    rows that differ, with the column and both values (the first 50 rows; the first 20 keys missing or extra),
+    and which columns differ most.
+  * Differences between engines that are not changes are not reported: Oracle's empty text is NULL, PostgreSQL
+    drops NUL characters, fixed-length text is padded, decimals are rounded to the target column's scale, `REAL`
+    numbers keep about seven digits, SQL Server `DATETIME` rounds to 1/300 of a second, and JSON and XML are
+    compared by content.
+  * Tables without a primary key compare their numbers of rows.
+  * The compare runs in the background; the page follows it live, and it can be stopped. The last 20 compares of
+    each migration are kept, and an earlier one can be opened again.
+* **Compare after each run**, a new option in the wizard: every run ends with a compare, and a run whose compare
+  finds differences ends "completed with warnings".
+* While a compare runs, the migration cannot be started, resumed or deleted, and a schedule that comes due skips
+  that time (recorded as skipped, without counting toward switching the schedule off).
+* The keys and values a compare found are shown to people who may use connections; others see the counts.
+* New setting `DATAMINE_COMPARE_THREADS`: how many compares may run at the same time (2).
+* **Tests**: the browser test changes three rows of the target behind DataMine's back and checks that the next
+  compare lists exactly those, with their keys and values. The cross-engine test now compares every copied row
+  in all 16 directions.
+* Fixed in the UI along the way: the accent colour of the running run in the run history (and of other "live"
+  marks) was missing.
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

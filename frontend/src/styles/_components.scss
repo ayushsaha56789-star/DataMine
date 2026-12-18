@@ -550,6 +550,10 @@ button.chip,
     background: var(--info);
     color: var(--info);
   }
+  &.accent {
+    background: var(--a1);
+    color: var(--a1);
+  }
   &.live::after {
     content: '';
     position: absolute;

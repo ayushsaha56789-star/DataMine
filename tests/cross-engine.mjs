@@ -1,6 +1,7 @@
 // Cross-engine check through the DataMine API: for every pair of reachable sample databases (PostgreSQL, Oracle,
-// SQL Server, Db2, same engine included) it syncs the schema shop → warehouse, copies the data, and checks the
-// row counts and that text with accents and Japanese survived. Needs only Node.js 22+ (no npm install).
+// SQL Server, Db2, same engine included) it syncs the schema shop → warehouse, copies the data, compares every
+// copied row with its source (the migration's data compare after the run, which must find them equal), and checks
+// the row counts and that text with accents and Japanese survived. Needs only Node.js 22+ (no npm install).
 //
 //   node tests/cross-engine.mjs                       every sample that answers (others are skipped)
 //   node tests/cross-engine.mjs --engines postgresql,oracle
@@ -66,7 +67,7 @@ async function direction(src, tgt) {
     ...base,
     name: `Cross-engine ${src.label} → ${tgt.label} (${run})`,
     description: 'tests/cross-engine.mjs',
-    options: { loadMode: 'TRUNCATE_INSERT', parallelism: 4 },
+    options: { loadMode: 'TRUNCATE_INSERT', parallelism: 4, compareAfterRun: true },
     startNow: true,
   });
   let m = created;
@@ -76,10 +77,11 @@ async function direction(src, tgt) {
     await sleep(1500);
     m = await api.get(`/migrations/${created.id}`);
   }
-  if (m.status !== 'COMPLETED') {
+  const compared = await compareFindings(m);
+  if (m.status !== 'COMPLETED' || compared.problem) {
     const failed = m.tables.filter((t) => t.errorMessage || t.validation === 'MISMATCH');
-    const why = failed.map((t) => `${t.sourceTable}: ${t.errorMessage ?? t.validation}`).join('; ');
-    throw new Error(`migration ${m.id} ${m.status}: ${m.errorMessage ?? why}`);
+    const why = [m.errorMessage, ...failed.map((t) => `${t.sourceTable}: ${t.errorMessage ?? t.validation}`)];
+    throw new Error(`migration ${m.id} ${m.status}: ${[...why, compared.problem].filter(Boolean).join('; ')}`);
   }
 
   await apply('FOREIGN_KEYS', 'schema apply (foreign keys)');
@@ -103,7 +105,31 @@ async function direction(src, tgt) {
     rows: m.rowsWritten,
     rate: m.rowsPerSecond,
     warnings: plan.summary.warnings,
+    compareSeconds: compared.seconds,
   };
+}
+
+/** What the data compare after the run found: a problem (a line) unless every row matches its source. */
+async function compareFindings(m) {
+  const c = m.comparison;
+  if (!c) return { problem: 'no data compare after the run' };
+  const seconds = (c.durationMs ?? 0) / 1000;
+  if (c.status === 'EQUAL') return { seconds };
+  const d = await api.get(`/migrations/${m.id}/comparisons/${c.id}`);
+  const tables = d.tables
+    .filter((t) => t.status !== 'EQUAL')
+    .map((t) => {
+      const counts = `${fmt(t.missing)} missing, ${fmt(t.different)} different, ${fmt(t.extra)} extra`;
+      const first = t.samples.find((x) => x.kind === 'DIFFERENT') ?? t.samples[0];
+      const example = !first
+        ? ''
+        : first.columns.length
+          ? `, e.g. ${first.key}: ${first.columns.map((x) => `${x.column} ${JSON.stringify(x.source)} → ${JSON.stringify(x.target)}`).join(', ')}`
+          : `, e.g. ${first.kind.toLowerCase()} ${first.key}`;
+      const columns = Object.keys(t.columns).length ? ` [columns: ${Object.keys(t.columns).join(', ')}]` : '';
+      return `${t.sourceTable} ${t.status}${t.message ? ` (${t.message})` : ''}: ${counts}${columns}${example}`;
+    });
+  return { seconds, problem: `data compare ${c.status}${c.message ? ` (${c.message})` : ''}: ${tables.join('; ')}` };
 }
 
 console.log(`\nDirections (${ready.length * ready.length})`);
@@ -116,7 +142,8 @@ for (const src of ready) {
       results.push({ src, tgt, ok: true, ...r });
       console.log(
         `  PASS  ${label.padEnd(26)} ${fmt(r.rows)} rows in ${r.seconds.toFixed(1)} s ` +
-          `(copy ${fmt(Math.round(r.rate))} rows/s), ${r.warnings} type-mapping note(s)`,
+          `(copy ${fmt(Math.round(r.rate))} rows/s, every row compared equal in ${r.compareSeconds.toFixed(1)} s), ` +
+          `${r.warnings} type-mapping note(s)`,
       );
     } catch (e) {
       results.push({ src, tgt, ok: false, error: e.message });

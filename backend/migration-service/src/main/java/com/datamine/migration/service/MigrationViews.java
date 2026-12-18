@@ -5,6 +5,7 @@ import com.datamine.migration.domain.MigrationRun;
 import com.datamine.migration.domain.RunOutcome;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
+import com.datamine.migration.dto.CompareDtos.ComparisonSummary;
 import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
 import com.datamine.migration.dto.MigrationDtos.MigrationOptionsDto;
 import com.datamine.migration.dto.MigrationDtos.MigrationSummary;
@@ -62,7 +63,8 @@ public class MigrationViews {
                 nextRunAt);
     }
 
-    public MigrationDetail detail(Migration m, ScheduleDto schedule, boolean watching, int watchers) {
+    public MigrationDetail detail(
+            Migration m, ScheduleDto schedule, boolean watching, int watchers, ComparisonSummary comparison) {
         Totals t = totals(m);
         Long duration = duration(m.getStartedAt(), m.getEndedAt());
         Double rate = duration == null || duration == 0 ? null : round(t.written() * 1000.0 / duration);
@@ -102,7 +104,8 @@ public class MigrationViews {
                 m.getTables().stream().map(this::table).toList(),
                 schedule,
                 watching,
-                watchers);
+                watchers,
+                comparison);
     }
 
     public RunDto run(MigrationRun r) {

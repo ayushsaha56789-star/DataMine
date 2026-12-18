@@ -20,6 +20,9 @@
 * **Notifications**: a bell with a message when your run ends or a schedule needs you, toasts, desktop alerts,
   and "Watch" on any migration. Webhooks to Slack, Microsoft Teams or any JSON tool, signed (HMAC-SHA256), with a
   test button, retries and a delivery log; only public addresses unless allowed.
+* **Data compare**: the source and the target checked row by row by primary key, after the same column settings,
+  value by value (numbers, times, text, bytes, JSON, XML): rows missing, extra and different, with the column and
+  both values. On demand with live progress, or after every run (differences then mean "with warnings").
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
@@ -144,6 +147,7 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_SCHEMA_SERVICE_URL` | migration-service: fixed address of schema-service (custom type rules) | empty (Eureka) |
 | `DATAMINE_AUTH_SERVICE_URL` | migration-service: fixed address of auth-service (tokens for scheduled runs) | empty (Eureka) |
 | `DATAMINE_MIGRATION_MAX_JOBS` | migration-service: migrations running at the same time (others wait as QUEUED) | `4` |
+| `DATAMINE_COMPARE_THREADS` | migration-service: data compares started by hand that run at the same time (others wait; a compare after a run runs in its run) | `2` |
 | `DATAMINE_SCHEDULE_POLL` | migration-service: how often due schedules are looked for; `0` switches schedules off for that instance | `15s` |
 | `DATAMINE_SCHEDULE_RETRY` | migration-service: how long a due run waits for auth-service or connection-service before that time is given up | `10m` |
 | `DATAMINE_PUBLIC_URL` | migration-service: the address people open DataMine at, for the links in Slack, Teams and JSON messages | `http://localhost:4200` |

@@ -15,6 +15,7 @@ import com.datamine.migration.domain.ScheduleKind;
 import com.datamine.migration.domain.ScheduleResult;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.Validation;
+import com.datamine.migration.dto.CompareDtos.ComparisonSummary;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -54,7 +55,10 @@ public final class MigrationDtos {
             Boolean validateRowCounts,
 
             @Min(value = 0, message = "Use 0 to 1000000") @Max(value = 1_000_000, message = "Use 0 to 1000000")
-            Long maxErrorRows) {
+            Long maxErrorRows,
+
+            /* After every run, compare the copied rows with the source (default off). */
+            Boolean compareAfterRun) {
 
         public MigrationOptions toOptions() {
             return new MigrationOptions(
@@ -68,7 +72,8 @@ public final class MigrationDtos {
                     !Boolean.FALSE.equals(applyForeignKeys),
                     !Boolean.FALSE.equals(resetIdentity),
                     !Boolean.FALSE.equals(validateRowCounts),
-                    maxErrorRows == null ? 0 : maxErrorRows);
+                    maxErrorRows == null ? 0 : maxErrorRows,
+                    Boolean.TRUE.equals(compareAfterRun));
         }
 
         public static MigrationOptionsDto from(MigrationOptions o) {
@@ -83,7 +88,8 @@ public final class MigrationDtos {
                     o.isApplyForeignKeys(),
                     o.isResetIdentity(),
                     o.isValidateRowCounts(),
-                    o.getMaxErrorRows());
+                    o.getMaxErrorRows(),
+                    o.isCompareAfterRun());
         }
     }
 
@@ -191,7 +197,7 @@ public final class MigrationDtos {
             Validation validation,
             Long targetRowCount) {}
 
-    /** {@link MigrationSummary} plus the settings and every table. */
+    /** {@link MigrationSummary} plus the settings, every table and the newest data compare (null: none). */
     public record MigrationDetail(
             Long id,
             String name,
@@ -228,7 +234,8 @@ public final class MigrationDtos {
             List<TableTaskDto> tables,
             ScheduleDto schedule,
             boolean watching,
-            int watchers) {}
+            int watchers,
+            ComparisonSummary comparison) {}
 
     /**
      * A schedule as the user writes it. {@code kind} decides which fields count: HOURLY ({@code everyHours} 1, 2, 3,

@@ -33,6 +33,7 @@ releases when the project started (December 2026).
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets; HMAC-SHA256 webhook signatures |
+| JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |
 
 ## Databases
@@ -101,7 +102,7 @@ uses an in-browser fake backend that is swapped in at build time and never ships
 | `auth-service` | 8081 | Login, users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
-| `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history, notifications and webhooks |
+| `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history, notifications and webhooks, data compare |
 | `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway); `npm start` for UI work |
 
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value

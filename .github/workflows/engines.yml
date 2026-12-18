@@ -1,6 +1,7 @@
 # All four engines for real: the Oracle, SQL Server, PostgreSQL and Db2 samples in Docker (compose.samples.yml),
 # DataMine started with scripts/start.sh, then tests/cross-engine.mjs in all 16 directions (schema sync, full copy,
-# row counts, Unicode) and tests/incremental.mjs through every engine (insert or update, only changed rows).
+# a data compare of every copied row with its source, row counts, Unicode) and tests/incremental.mjs through every
+# engine (insert or update, only changed rows).
 # Runs nightly, on demand, and when the engine, the samples or these tests change.
 name: Engines
 

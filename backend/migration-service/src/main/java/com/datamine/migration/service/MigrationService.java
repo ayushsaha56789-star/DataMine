@@ -11,7 +11,6 @@ import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.dialect.sync.KeyStatement;
 import com.datamine.migration.batch.MigrationJobFactory;
 import com.datamine.migration.batch.RunContext;
-import com.datamine.migration.batch.TaskSnapshot;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationRun;
 import com.datamine.migration.domain.MigrationStatus;
@@ -85,6 +84,7 @@ public class MigrationService {
     private final ScheduleRepository scheduleRows;
     private final WatchRepository watches;
     private final Notifier notifier;
+    private final CompareService compares;
     private final TransactionTemplate tx;
     private final TransactionTemplate readOnly;
     private final Clock clock;
@@ -108,6 +108,7 @@ public class MigrationService {
             ScheduleRepository scheduleRows,
             WatchRepository watches,
             Notifier notifier,
+            CompareService compares,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.migrations = migrations;
@@ -128,6 +129,7 @@ public class MigrationService {
         this.scheduleRows = scheduleRows;
         this.watches = watches;
         this.notifier = notifier;
+        this.compares = compares;
         this.tx = new TransactionTemplate(transactionManager);
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
@@ -177,6 +179,7 @@ public class MigrationService {
             throw ApiException.conflict(
                     "The migration is " + m.getStatus() + "; it can be started when it is not" + " queued or running");
         }
+        checkNoCompare(id);
         return launch(
                 id, false, credentials(m.getSourceConnectionId()), credentials(m.getTargetConnectionId()), trigger);
     }
@@ -187,6 +190,7 @@ public class MigrationService {
             throw ApiException.conflict("Only a failed or stopped run can be resumed (this one is " + m.getStatus()
                     + "); use start for a fresh run");
         }
+        checkNoCompare(id);
         return launch(
                 id,
                 true,
@@ -205,12 +209,13 @@ public class MigrationService {
                     ? MigrationStatus.RESUMABLE.contains(m.getStatus())
                     : MigrationStatus.STARTABLE.contains(m.getStatus());
             if (!allowed) throw ApiException.conflict("The migration is " + m.getStatus() + " now");
+            checkNoCompare(id);
             if (resume) m.beginResume(user);
             else m.beginRun(user);
             migrations.saveAndFlush(m);
             if (resume) history.resumed(m, clock.instant());
             else history.begun(m, trigger, clock.instant());
-            return context(m, source, target, rules, trigger);
+            return RunContexts.of(m, source, target, rules, trigger, m.getStartedBy(), json);
         });
         try {
             Job job = jobs.build(ctx);
@@ -270,6 +275,9 @@ public class MigrationService {
         if (current.getStatus().isActive()) {
             throw ApiException.conflict("Stop the migration before deleting it (it is " + current.getStatus() + ")");
         }
+        if (compares.running(id)) {
+            throw ApiException.conflict("A data compare of this migration is running; stop it before deleting");
+        }
         restorePendingKeys(current);
         String name = tx.execute(s -> {
             Migration m = find(id);
@@ -278,6 +286,7 @@ public class MigrationService {
             runs.deleteByMigration(id);
             scheduleRows.deleteByMigration(id);
             watches.deleteByMigration(id);
+            compares.deleteForMigration(id);
             migrations.delete(m);
             return m.getName();
         });
@@ -360,7 +369,8 @@ public class MigrationService {
                 find(id),
                 schedules.forMigration(id),
                 me != null && watches.existsByMigrationIdAndUsername(id, me),
-                (int) watches.countByMigrationId(id)));
+                (int) watches.countByMigrationId(id),
+                compares.latest(id)));
     }
 
     /** The run history, newest first. */
@@ -456,52 +466,15 @@ public class MigrationService {
 
     // ------------------------------------------------------------------ helpers
 
-    private ConnectionCredentials credentials(String connectionId) {
-        try {
-            return directory.get(connectionId);
-        } catch (ApiException e) {
-            if (e.status() == HttpStatus.NOT_FOUND) {
-                throw ApiException.conflict("Connection " + connectionId + " used by this migration no longer exists;"
-                        + " create a new migration");
-            }
-            throw e;
+    /** A run would change the target while a data compare reads it. */
+    private void checkNoCompare(Long id) {
+        if (compares.running(id)) {
+            throw ApiException.conflict("A data compare of this migration is running; wait for it or stop it");
         }
     }
 
-    private RunContext context(
-            Migration m,
-            ConnectionCredentials source,
-            ConnectionCredentials target,
-            RuleClient.Rules rules,
-            RunTrigger trigger) {
-        List<TaskSnapshot> tables = m.getTables().stream()
-                .map(t -> new TaskSnapshot(
-                        t.getId(),
-                        t.getSourceTable(),
-                        t.getTargetTable(),
-                        t.getWhereClause(),
-                        t.getRowLimit(),
-                        json.columns(t.getColumnsJson()),
-                        json.computed(t.getComputedJson()),
-                        t.isLargeColumns(),
-                        t.getIncrementalColumn(),
-                        t.getLastMark()))
-                .toList();
-        return new RunContext(
-                m.getId(),
-                m.getName(),
-                m.getRun(),
-                m.getAttempt(),
-                m.getStartedBy(),
-                trigger,
-                source,
-                target,
-                m.getSourceSchema(),
-                m.getTargetSchema(),
-                m.getOptions(),
-                rules.rules(),
-                rules.available(),
-                tables);
+    private ConnectionCredentials credentials(String connectionId) {
+        return RunContexts.credentials(directory, connectionId);
     }
 
     private Migration read(Long id) {

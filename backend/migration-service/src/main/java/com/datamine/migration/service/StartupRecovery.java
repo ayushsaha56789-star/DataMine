@@ -20,8 +20,9 @@ import java.time.Instant;
 
 /**
  * After the service was stopped (or crashed) while migrations were running, their jobs can no longer finish.
- * They are marked failed (or stopped, when a stop was requested) so they can be resumed with restart. Also starts the
- * run history of migrations from before it existed (their latest run).
+ * They are marked failed (or stopped, when a stop was requested) so they can be resumed with restart; data compares
+ * that were running are marked failed. Also starts the run history of migrations from before it existed (their latest
+ * run).
  */
 @Component
 public class StartupRecovery implements ApplicationRunner {
@@ -37,6 +38,7 @@ public class StartupRecovery implements ApplicationRunner {
     private final MigrationLogger logger;
     private final RunHistory history;
     private final Notifier notifier;
+    private final CompareService compares;
     private final Clock clock;
 
     public StartupRecovery(
@@ -47,6 +49,7 @@ public class StartupRecovery implements ApplicationRunner {
             MigrationLogger logger,
             RunHistory history,
             Notifier notifier,
+            CompareService compares,
             Clock clock) {
         this.migrations = migrations;
         this.tables = tables;
@@ -55,6 +58,7 @@ public class StartupRecovery implements ApplicationRunner {
         this.logger = logger;
         this.history = history;
         this.notifier = notifier;
+        this.compares = compares;
         this.clock = clock;
     }
 
@@ -91,6 +95,13 @@ public class StartupRecovery implements ApplicationRunner {
                     stopRequested ? null : MESSAGE,
                     m.getWarnings());
             notifier.runEnded(m.getId(), m.getRun(), stopRequested ? MigrationStatus.STOPPED : MigrationStatus.FAILED);
+        }
+        try {
+            int ended = compares.recover();
+            if (ended > 0)
+                log.info("{} data compare(s) that were running when the service stopped marked failed", ended);
+        } catch (RuntimeException e) {
+            log.warn("Data compares that were running were not marked failed: {}", e.toString());
         }
         try {
             int added = history.backfill(migrations.findAll());

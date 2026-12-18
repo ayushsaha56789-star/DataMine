@@ -125,6 +125,20 @@ class MigrationApiTest {
                 .isEqualTo(403);
         assertThat(api.call(HttpMethod.GET, "/api/migrations/stats", null, null).status())
                 .isEqualTo(401);
+        // a data compare opens both connections; stopping one only needs MIGRATION_RUN
+        assertThat(api.call(HttpMethod.POST, "/api/migrations/1/compare", null, reader)
+                        .status())
+                .isEqualTo(403);
+        assertThat(api.call(HttpMethod.POST, "/api/migrations/1/compare", null, runnerWithoutUse)
+                        .status())
+                .as("comparing also needs CONNECTION_USE")
+                .isEqualTo(403);
+        assertThat(api.call(HttpMethod.POST, "/api/migrations/1/comparisons/1/stop", null, reader)
+                        .status())
+                .isEqualTo(403);
+        assertThat(api.call(HttpMethod.GET, "/api/migrations/1/comparisons", null, null)
+                        .status())
+                .isEqualTo(401);
     }
 
     @Test
@@ -141,12 +155,22 @@ class MigrationApiTest {
         assertThat(stats.get("rowsPerDay").size()).isEqualTo(14);
         assertThat(stats.get("successRate").asDouble()).isZero();
 
-        for (String path : List.of("/api/migrations/999", "/api/migrations/999/logs")) {
+        for (String path : List.of(
+                "/api/migrations/999",
+                "/api/migrations/999/logs",
+                "/api/migrations/999/comparisons",
+                "/api/migrations/999/comparisons/1")) {
             assertThat(api.call(HttpMethod.GET, path, null, admin).status())
                     .as(path)
                     .isEqualTo(404);
         }
         assertThat(api.call(HttpMethod.POST, "/api/migrations/999/start", null, admin)
+                        .status())
+                .isEqualTo(404);
+        assertThat(api.call(HttpMethod.POST, "/api/migrations/999/compare", null, admin)
+                        .status())
+                .isEqualTo(404);
+        assertThat(api.call(HttpMethod.POST, "/api/migrations/999/comparisons/1/stop", null, admin)
                         .status())
                 .isEqualTo(404);
         assertThat(api.call(HttpMethod.DELETE, "/api/migrations/999", null, admin)

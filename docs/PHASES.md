@@ -771,3 +771,119 @@ where runs and schedules happen, so there is no new service and no new setup ste
     connection (DNS rebinding). Fixing that means connecting to the checked address; it is in the backlog.
   * One migration-service instance sends webhooks, as for runs and schedules (backlog 2.1).
   * The bell asks every 15 s instead of a push channel: simpler, and fine for a team-sized tool.
+
+## Phase 12 — Data compare (18 December 2026)
+The fourth phase of release 1.1 ([PLAN.md](PLAN.md), section 5): proof that a copy is right, row by row, not only
+by its number of rows. The user's side is in [CHANGELOG.md](../CHANGELOG.md), the API in [API.md](API.md) ("Data
+compare"). Everything is in migration-service, next to the runs; no new service and no new setup step.
+* **Engine** (`datamine-dialect`): `SqlBuilder.keyIn` builds the lookup of a batch of keys, `t."id" IN (?, ?)` for
+  one key column and `(t.[A] = ? AND t.[B] = ?) OR (...)` for several.
+* **One table** (`TableComparer`):
+  * Reads the source as the copy does (`TableSetup.load`: the same filter, row limit and primary-key order; an
+    incremental table in full) and passes each row through the same column settings. The source is streamed
+    (auto-commit off, rolled back at the end); the target connection has the query timeout as network timeout.
+  * Looks the rows up on the target in batches of at most 500 keys (2,000 bind values; 100 for tables with large
+    columns). A full batch reuses one prepared statement. Rows are matched by their normalized key; keys left over
+    get a second, looser match (text without case, times within the rounding) when that is at most 250,000 pairs.
+  * Counts matching, missing, different (per column) and skipped rows (the column settings reject them, as the
+    copy does); extra = target rows − (matching + different). Keeps the first 50 different rows (column, source
+    value after the settings, target value) and the first 20 missing keys.
+  * Lists the extra rows (target keys streamed in order, looked up on the source with the migration's filter) when
+    the table has no row limit and no key column is transformed or computed; otherwise only counts them and says
+    why.
+  * Tables without a primary key, or whose key is not copied in full, compare their numbers of rows (`COUNT`).
+    Computed `NOW` and `UUID` columns are not compared. A key value written to a fixed-length `CHAR` key column is
+    padded to its length, as the target stores it.
+* **Values** (`ValueComparator`): each source value is converted to the target column's type the way `ValueBinder`
+  writes it, then compared with the target's value:
+  * `''` and `NULL` are the same when Oracle is on either side (an Oracle `NOT NULL` column stores `' '`), and
+    PostgreSQL drops NUL characters;
+  * numbers by value, rounded half up or half even to the column's scale; `REAL` within 10⁻⁶ (relative) and
+    `DOUBLE` within 10⁻¹²; `CHAR` and `NCHAR` without their padding; fixed-length `BINARY` without trailing zero
+    bytes;
+  * `JSON` by content (numbers as numbers); `XML` without its declaration and the whitespace between tags, then
+    parsed (no DTDs, no external entities, secure processing, errors kept quiet) and compared node by node;
+  * times within one unit of the target column's precision: SQL Server `DATETIME` 4 ms, `SMALLDATETIME` 30 s, an
+    unknown precision 1 µs for timestamps and 1 ms for times; times with a time zone by instant.
+  * Values are shown as text: bytes in hex (the first 32 bytes), text cut at 200 characters, with the full length.
+* **A compare** (`DataCompare`, `Comparison` and `ComparisonTable` entities, tables `comparison` and
+  `comparison_table`):
+  * `begin` records it with a row per table; `run` compares the tables one by one and never throws: a table that
+    cannot be compared is `FAILED`, and so is the compare. The result is `EQUAL`, `DIFFERENT`, `FAILED` or
+    `STOPPED`.
+  * Every write, and its log lines, is a transaction of its own, so progress (at most every 500 ms) shows while a
+    run's compare step holds its own transaction. The last 20 compares of a migration are kept.
+  * Log lines: when it starts, one per table ("all 2000 rows match the source", "299 rows match, 1 different
+    (price), 1 extra on the target"), and the outcome ("Data compare finished in 1.4 s: 2 of 4 tables equal,
+    2 different (1 row missing, 1 different, 1 extra)").
+* **On demand** (`CompareService`, `CompareController`):
+  * `POST /api/migrations/{id}/compare` (`MIGRATION_RUN` + `CONNECTION_USE`) answers `202` and compares on a pool
+    of `DATAMINE_COMPARE_THREADS` threads (2). One compare per migration at a time (the start is synchronized),
+    none while the migration is queued, running or stopping.
+  * A list and a detail (`MIGRATION_READ`); keys and values only with `CONNECTION_USE` (`valuesHidden`).
+  * Stop: a flag the compare reads between batches; a compare that is part of a run is stopped by stopping the
+    run. Audited as `MIGRATION_COMPARE` and `MIGRATION_COMPARE_STOP`.
+  * At start-up, a compare left running by a stopped service is marked failed ("The migration service stopped
+    while this data compare was running").
+* **After every run** (`compareAfterRun`, `CompareTasklet`): the job gets a last step, after the finishing step. It
+  checks whether the migration is stopping (at most every 2 s) and stops with it. Differences, or a compare that
+  fails, add a warning, so the run ends `COMPLETED_WITH_WARNINGS`. The job is now built with a flow builder.
+* **Around it**: while a compare runs, start, resume and delete answer `409`; deleting a migration deletes its
+  compares; `MigrationDetail` has the newest compare (`comparison`). A schedule that comes due during a compare
+  skips that time, recorded as skipped: it does not count as a run that did not start (three of those switch a
+  schedule off). The run context (connections, settings) moved from `MigrationService` to `RunContexts`, shared
+  with the compare.
+* **UI**:
+  * Migration page: a "Data compare" card under the tables and the log.
+    * "Compare now" (or "Compare again"), off while the migration runs; Stop while a compare by hand runs.
+    * A verdict ("Source and target match", "2 tables of 4 differ", why it failed or who stopped it), the totals,
+      and the live progress with the table being compared.
+    * A row per table: status, "row count" for tables compared by count, matching, different, missing and extra
+      rows, and its own progress. Unfolded: the columns that differ (most first), the different rows with source
+      and target values, the missing and the extra keys, and notes; without "Use connections", a note that keys
+      and values are hidden.
+    * Who started it (or "after run N"), when, how long it took, and the last six compares to switch between.
+    * A toast when a compare followed on the page ends; the page and its log are read again.
+  * Wizard: "Compare the data after each run" in the options, and in the review. The settings list of the
+    migration page shows it.
+  * Fixed: the UI used `var(--accent)`, which no theme defines (the accent is `--a1`), so the live dot and the
+    running run's colour in the run history were missing; `.dot.accent` added.
+  * Demo mode: compares play out over a few seconds and can be stopped. The HR copy has rows changed by hand
+    (three different rows in two tables, one deleted, two added) and a compare that found them; the incremental
+    ledger sync compares after every run; the draft's compare fails (its target table does not exist yet). Runs,
+    starts, deletes and schedules wait for compares as on the server.
+* **Tests**:
+  * `ValueComparatorTest` (8 tests): numbers and scales, floats, text with padding, empty strings and NUL
+    characters, JSON, XML (a DTD with an external entity is refused, not read), bytes, UUIDs and dates, times and
+    precisions, keys, and how values are shown.
+  * `PostgresCompareTest` (3 tests, live PostgreSQL): equal after a copy with column settings, then every kind of
+    difference between two schemas (different, missing and extra rows with their keys, columns and values, a
+    composite key, a masked column, a table compared by count), what a viewer sees, the list, and deleting; a
+    compare after every run (an extra row makes the run "with warnings", then a clean run compares equal); and
+    200,000 rows compared in about 4 s while start, delete and a second compare answer `409`, stopped by an
+    operator before the end ("Stopped by op").
+  * `MigrationApiTest`: the compare's permissions (`403` without them, `401` without a token) and `404`s.
+    `ScheduleApiTest`: a schedule due during a compare skips the time without counting a failure. `SqlBuilderTest`:
+    the key lookups.
+  * `cross-engine.mjs` turns on the compare after the run and fails a direction unless it finds every row equal,
+    printing the first differences. In CI on Linux, in Docker and on macOS (PostgreSQL), and in the Engines
+    workflow (all 16 directions).
+  * `ui-e2e.mjs` grew to 56 checks: a compare after the copy must be equal (transforms included); then a price is
+    changed, an order line deleted and a product added on the target with SQL, and the next compare must list
+    exactly those three with their keys and values; a viewer sees the counts but not the keys and values.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 205 tests (13 new), none skipped. Spotless
+    passes.
+  * UI: production, development and demo builds; Prettier. The demo checked in a browser, dark and light.
+  * The six services started on the Phase 11 data (the new tables and column were added at start). On that stack:
+    * `ui-e2e.mjs`: 56 checks;
+    * `cross-engine.mjs --engines postgresql`: 142,300 rows copied, then compared equal in 1.3 s;
+    * `smoke.mjs`, `incremental.mjs --engines postgresql`, `schedules.mjs` and `notifications.mjs`.
+* **Decisions**:
+  * Row by row in DataMine rather than sums or hashes in each database: it shows which rows and values differ,
+    works the same on the four engines, and compares after the same column settings. The cost is reading every
+    row once more; a range checksum for very large tables is in the backlog (2.4).
+  * Values are compared as the target stores them, so the engines' known differences (empty text in Oracle,
+    padding, scale, time precision) are not reported as changes, while a real change is.
+  * One compare at a time per migration, and no run while it compares: a compare of a target that is being
+    written would report the run's own rows.

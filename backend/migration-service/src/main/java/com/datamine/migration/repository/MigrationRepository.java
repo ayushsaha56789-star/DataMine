@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Status changes made by the batch job are targeted updates, so they never overwrite what a request changed at
@@ -22,6 +23,9 @@ import java.util.List;
 public interface MigrationRepository extends JpaRepository<Migration, Long>, JpaSpecificationExecutor<Migration> {
 
     List<Migration> findByStatusIn(Collection<MigrationStatus> statuses);
+
+    @Query("select m.status from Migration m where m.id = :id")
+    Optional<MigrationStatus> statusOf(@Param("id") Long id);
 
     @Modifying(clearAutomatically = true)
     @Transactional

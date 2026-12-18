@@ -10,6 +10,11 @@ import {
   ApplyRequest,
   CellValue,
   ColumnMapping,
+  CompareSample,
+  CompareStatus,
+  ComparisonDetail,
+  ComparisonSummary,
+  ComparisonTable,
   ConnectionDto,
   ConnectionRequest,
   DATABASE_TYPES,
@@ -38,6 +43,7 @@ import {
 } from '../core/models';
 import {
   applyCase,
+  ColDef,
   lossyTarget,
   MATRIX,
   nativeName,
@@ -55,7 +61,10 @@ import {
   CreatedColumn,
   CreatedTable,
   loadState,
+  MockComparison,
+  MockCompareTable,
   MockConnection,
+  MockDrift,
   MockNotification,
   MockRun,
   MockSchedule,
@@ -796,6 +805,12 @@ function beginRun(m: SimMigration, user: MockUser, fresh: boolean, trigger: RunT
         ? `Run ${m.run} started by its schedule, as ${user.username}`
         : `Run ${m.run} started by ${user.username}`,
     );
+    for (const t of m.tables) {
+      if (!t.drift) continue;
+      if (m.options.loadMode === 'TRUNCATE_INSERT') t.drift = null;
+      else if (m.options.loadMode === 'UPSERT' && !t.incrementalColumn)
+        t.drift = { ...t.drift, changed: [], deleted: [] };
+    }
     log(m, 'INFO', `Prepare: checking ${m.tables.length} table(s) on ${m.targetConnectionName}.${m.targetSchema}`);
     for (const t of m.tables) planRun(m, t);
     prepare(m);
@@ -848,6 +863,7 @@ function setRows(m: SimMigration, t: SimTable): void {
 }
 /** Moves a running migration forward to "now". */
 function tick(m: SimMigration): void {
+  playCompares(m);
   if (!ACTIVE.includes(m.status)) return;
   const t0 = m.runStartedAt;
   const nowMs = now();
@@ -881,6 +897,7 @@ function tick(m: SimMigration): void {
         ? `PARSE_DATE on SIGNUP_DATE: '31/02/2024' does not match dd/MM/yyyy (row ${fmt(t.rowsWritten + 17)})`
         : 'SQLCODE=-30081, SQLSTATE=08001: a communication error was detected (connection reset by peer)';
       t.endedAt = iso(startMs + t.plannedMs * t.failAt);
+      setRows(m, t); // the chunks written before stay
       log(m, 'ERROR', `Failed: ${t.errorMessage}`, t.sourceTable, startMs + t.plannedMs * t.failAt);
       continue;
     }
@@ -954,6 +971,13 @@ function tick(m: SimMigration): void {
   }
   if (m.status === 'QUEUED' && el > 600) m.status = 'RUNNING';
   if (stopAt) {
+    // A stop during the compare after the run stops the compare too.
+    const c = comparesOf(m).find((x) => x.afterRun && x.run === m.run && x.startedAt >= m.runStartedAt);
+    if (c && m.stopRequestedAt !== null && !finishedCompare(playCompare(m, c, m.stopRequestedAt).status)) {
+      c.stopAt = Math.max(c.startedAt, m.stopRequestedAt + 1000);
+      c.stoppedBy = m.stoppedBy ?? null;
+      playCompare(m, c);
+    }
     for (const t of m.tables)
       if (t.status === 'RUNNING') {
         t.status = 'STOPPED';
@@ -985,27 +1009,42 @@ function tick(m: SimMigration): void {
   }
   const lastEnd = Math.max(...m.tables.map((t) => t.startOffset + t.plannedMs));
   if (m.tables.every((t) => t.status === 'COMPLETED' || t.status === 'SKIPPED') && el > lastEnd + 900) {
-    const created = m.tables.length;
-    if (m.options.includeIndexes || m.options.applyForeignKeys)
-      log(m, 'INFO', `Finish: indexes and foreign keys created on ${created} table(s)`);
-    if (m.options.resetIdentity) log(m, 'INFO', 'Finish: identity counters moved past the copied ids');
-    if (m.options.validateRowCounts) {
-      for (const t of m.tables) {
-        t.validation = 'MATCH';
-        t.targetRowCount = t.targetBefore + (t.rowsInserted ?? t.rowsWritten);
+    const finishAt = t0 + lastEnd + 900;
+    if (once(m, `finish:${m.attempt}`)) {
+      const created = m.tables.length;
+      if (m.options.includeIndexes || m.options.applyForeignKeys)
+        log(m, 'INFO', `Finish: indexes and foreign keys created on ${created} table(s)`, null, finishAt - 400);
+      if (m.options.resetIdentity)
+        log(m, 'INFO', 'Finish: identity counters moved past the copied ids', null, finishAt - 300);
+      if (m.options.validateRowCounts) {
+        for (const t of m.tables) {
+          t.validation = 'MATCH';
+          t.targetRowCount = t.targetBefore + (t.rowsInserted ?? t.rowsWritten);
+        }
+        log(m, 'INFO', `Finish: row counts match on ${m.tables.length} table(s)`, null, finishAt - 200);
       }
-      log(m, 'INFO', `Finish: row counts match on ${m.tables.length} table(s)`);
+    }
+    // The compare after the run is its last step: the run ends with it, differences are a warning.
+    let endAt = finishAt;
+    let compareWarning = false;
+    if (m.options.compareAfterRun) {
+      const p = playCompare(m, afterRunCompare(m, finishAt));
+      if (!finishedCompare(p.status)) return;
+      endAt = p.endedAt! + 150;
+      compareWarning = p.status === 'DIFFERENT' || p.status === 'FAILED';
     }
     const skipped = m.tables.reduce((n, t) => n + t.rowsSkipped, 0);
-    m.warnings = skipped ? 1 : 0;
-    m.status = skipped ? 'COMPLETED_WITH_WARNINGS' : 'COMPLETED';
-    m.endedAt = iso(t0 + lastEnd + 900);
+    m.warnings = (skipped ? 1 : 0) + (compareWarning ? 1 : 0);
+    m.status = m.warnings ? 'COMPLETED_WITH_WARNINGS' : 'COMPLETED';
+    m.endedAt = iso(endAt);
     log(
       m,
-      skipped ? 'WARN' : 'INFO',
-      `Finished run ${m.run}: ${fmt(m.tables.reduce((n, t) => n + t.rowsWritten, 0))} rows${skipped ? `, ${skipped} skipped` : ''}`,
+      m.warnings ? 'WARN' : 'INFO',
+      `Finished run ${m.run}: ${fmt(m.tables.reduce((n, t) => n + t.rowsWritten, 0))} rows${skipped ? `, ${skipped} skipped` : ''}${compareWarning ? ', the data compare found differences' : ''}`,
+      null,
+      endAt,
     );
-    audit(m.startedBy, 'migration-service', 'MIGRATION_FINISH', m.name, 'SUCCESS', m.status, t0 + lastEnd + 900);
+    audit(m.startedBy, 'migration-service', 'MIGRATION_FINISH', m.name, 'SUCCESS', m.status, endAt);
     runEnded(m);
   }
 }
@@ -1084,6 +1123,7 @@ function detail(m: SimMigration): MigrationDetail {
     schedule: scheduleOf(m) ? scheduleView(scheduleOf(m)!) : null,
     watching: watchesList().some((w) => w.migrationId === m.id && w.username === me),
     watchers: watchesList().filter((w) => w.migrationId === m.id).length,
+    comparison: latestComparison(m),
     tables: m.tables.map(
       ({
         startOffset: _a,
@@ -1094,6 +1134,7 @@ function detail(m: SimMigration): MigrationDetail {
         updateShare: _f,
         targetBefore: _g,
         markIsTime: _h,
+        drift: _i,
         ...task
       }) => ({ ...task }),
     ),
@@ -1248,8 +1289,14 @@ function runDueSchedules(): void {
       }
       const next = upcoming(rule, t, 1)[0] ?? null;
       tick(m);
-      if (ACTIVE.includes(m.status)) {
-        const message = `Run ${m.run} was still going at ${dueText(s.nextRunAt, s.timeZone)}, so this time was skipped`;
+      // A run would change the target underneath a running compare: that time is skipped too.
+      const busy = ACTIVE.includes(m.status)
+        ? `Run ${m.run} was still going`
+        : compareRunning(m)
+          ? 'A data compare was running'
+          : null;
+      if (busy) {
+        const message = `${busy} at ${dueText(s.nextRunAt, s.timeZone)}, so this time was skipped`;
         handled(s, 'SKIPPED', message, next);
         runsList().push({ ...newRun(m, 'SCHEDULE', s.owner, null), startedAt: iso(), outcome: 'SKIPPED', message });
         log(m, 'WARN', `Schedule: ${message}`);
@@ -1686,6 +1733,16 @@ function seedSampleMigrations(): void {
     list.push(m);
     return m;
   };
+  /** Rows of a copied table changed on the target by hand (the target's row count follows). */
+  const drift = (m: SimMigration, table: string, d: MockDrift) => {
+    const t = m.tables.find((x) => x.sourceTable === table)!;
+    t.drift = d;
+    const made = findTable(conn(m.targetConnectionId), m.targetSchema, t.targetTable)?.made;
+    if (made) made.rows += d.added.length - d.deleted.length;
+  };
+  const sample = (table: string, row: number, column: string) =>
+    TABLES[table].columns.find((c) => c.name === column)!.gen(row);
+  const raised = (row: number) => (Number(sample('EMPLOYEES', row, 'SALARY')) + 2500).toFixed(2);
   /** Moves a run that just began back in time, logs included. */
   const backdate = (m: SimMigration, agoMs: number) => {
     m.runStartedAt = now() - agoMs;
@@ -1714,6 +1771,19 @@ function seedSampleMigrations(): void {
     maya,
   );
   finishAll(hr, maya, 2 * 86400000, 'COMPLETED');
+  // Someone fixed a few rows of the copy by hand since: the compare a day later found them.
+  drift(hr, 'EMPLOYEES', {
+    changed: [
+      { row: 1041, column: 'SALARY', target: raised(1041) },
+      { row: 2209, column: 'STATUS', target: sample('EMPLOYEES', 2209, 'STATUS') === 'L' ? 'A' : 'L' },
+      { row: 2209, column: 'PHONE', target: '+49 30 5550100' },
+      { row: 7730, column: 'SALARY', target: raised(7730) },
+    ],
+    deleted: [7],
+    added: [10735, 10736],
+  });
+  drift(hr, 'DEPARTMENTS', { changed: [{ row: 4, column: 'BUDGET', target: '0.00' }], deleted: [], added: [] });
+  playCompare(hr, startCompare(hr, maya.username, false, now() - 20 * 3600000));
 
   const masking = make(
     {
@@ -1800,7 +1870,7 @@ function seedSampleMigrations(): void {
         { sourceTable: 'LEDGER_ENTRIES', incrementalColumn: 'BOOKED_AT' },
         { sourceTable: 'ACCOUNTS', incrementalColumn: 'ID' },
       ],
-      options: { ...defaults(), loadMode: 'UPSERT', parallelism: 2 },
+      options: { ...defaults(), loadMode: 'UPSERT', parallelism: 2, compareAfterRun: true },
     },
     admin,
   );
@@ -1873,6 +1943,428 @@ function defaults(): MigrationRequest['options'] {
     validateRowCounts: true,
     maxErrorRows: 0,
   };
+}
+
+// ── Data compare ──────────────────────────────────────────────
+const comparisonsList = () => (S.comparisons ??= []);
+/** Compares kept per migration (the oldest go first), as migration-service keeps them. */
+const COMPARES_KEPT = 20;
+/** Rows listed per table: rows with differences, and keys missing on or extra on the target. */
+const DIFFERENT_SAMPLES = 50;
+const KEY_SAMPLES = 20;
+
+const comparesOf = (m: SimMigration) => comparisonsList().filter((c) => c.migrationId === m.id);
+const finishedCompare = (s: CompareStatus) => s !== 'PENDING' && s !== 'RUNNING';
+
+/** A value as the compare shows it: decimals with the column's scale. */
+function shown(col: ColDef | undefined, v: CellValue | undefined): string | null {
+  if (v === null || v === undefined) return null;
+  if (col?.kind === 'decimal' && typeof v === 'number' && col.s !== undefined) return v.toFixed(col.s);
+  return String(v);
+}
+
+/** How a table compares now (the target as the runs and the hand-made changes left it); played out over time. */
+function planCompareTable(m: SimMigration, t: SimTable): Omit<MockCompareTable, 'id' | 'startOffset'> {
+  const empty = {
+    sourceTable: t.sourceTable,
+    targetTable: t.targetTable,
+    sourceRows: 0,
+    targetRows: 0,
+    matching: 0,
+    missing: 0,
+    different: 0,
+    extra: 0,
+    skipped: 0,
+    columns: {},
+    samples: [],
+    message: null,
+  };
+  const tgt = conn(m.targetConnectionId);
+  const target = findTable(tgt, m.targetSchema, t.targetTable);
+  const def = sourceDef(m, t.sourceTable);
+  if (!target || !def)
+    return {
+      ...empty,
+      method: null,
+      failure: def
+        ? `The target table ${m.targetSchema}.${t.targetTable} does not exist`
+        : `The source table ${m.sourceSchema}.${t.sourceTable} does not exist`,
+      plannedMs: 350,
+    };
+  const targetRows = rowsOf(target);
+  let sourceRows = rowsFor(m, t);
+  const specOf = (name: string) => (t.columns ?? []).find((c) => c.source.toLowerCase() === name.toLowerCase());
+  const keyCols = def.columns.filter((c) => c.pk);
+  if (!keyCols.length || keyCols.some((c) => specOf(c.name)?.include === false))
+    return {
+      ...empty,
+      method: 'COUNT',
+      failure: null,
+      sourceRows,
+      targetRows,
+      missing: Math.max(0, sourceRows - targetRows),
+      extra: Math.max(0, targetRows - sourceRows),
+      message: keyCols.length
+        ? 'The primary key is not copied in full: only the numbers of rows are compared'
+        : 'No primary key: only the numbers of rows are compared',
+      plannedMs: 500,
+    };
+
+  const drift = t.drift ?? { changed: [], deleted: [], added: [] };
+  const skipped = t.badRows;
+  let expected = Math.max(0, sourceRows - skipped);
+  // Rows the copies wrote (the hand-made changes aside).
+  const fromSource = targetRows - drift.added.length + drift.deleted.length;
+  // Incremental and UPSERT copies also brought rows added to the source since: they are on both sides.
+  if (m.options.loadMode === 'UPSERT' || t.incrementalColumn) {
+    expected = Math.max(expected, fromSource);
+    sourceRows = expected + skipped;
+  }
+  const copied = Math.min(expected, Math.max(0, fromSource));
+  const deleted = drift.deleted.filter((r) => r < copied);
+  const changedRows = [...new Set(drift.changed.map((c) => c.row))]
+    .filter((r) => r < copied && !deleted.includes(r))
+    .sort((a, b) => a - b);
+  const missing = expected - copied + deleted.length;
+  const different = changedRows.length;
+  const extra = drift.added.length + Math.max(0, fromSource - expected);
+
+  const targetName = (c: ColDef) =>
+    target.made?.columns.find((x) => x.sourceCol === c.name)?.name ?? nativeName(c.name, tgt.type);
+  const keyOf = (row: number) => keyCols.map((c) => `${targetName(c)}=${shown(c, c.gen(row))}`).join(', ');
+  const columns: Record<string, number> = {};
+  const samples: CompareSample[] = [];
+  for (const row of changedRows) {
+    const diffs = drift.changed
+      .filter((c) => c.row === row)
+      .map((c) => {
+        const col = def.columns.find((x) => x.name === c.column);
+        const column = col ? targetName(col) : c.column;
+        columns[column] = (columns[column] ?? 0) + 1;
+        return { column, source: shown(col, col?.gen(row)), target: c.target };
+      });
+    if (samples.length < DIFFERENT_SAMPLES) samples.push({ kind: 'DIFFERENT', key: keyOf(row), columns: diffs });
+  }
+  const notCopied = Array.from({ length: Math.min(KEY_SAMPLES, expected - copied) }, (_, k) => copied + k);
+  for (const row of [...deleted, ...notCopied].sort((a, b) => a - b).slice(0, KEY_SAMPLES))
+    samples.push({ kind: 'MISSING', key: keyOf(row), columns: [] });
+
+  const notes: string[] = [];
+  const keyTransformed = keyCols.some((c) => (specOf(c.name)?.transforms ?? []).length > 0);
+  if (extra > 0 && (t.rowLimit || keyTransformed))
+    notes.push(
+      t.rowLimit
+        ? 'Extra rows are counted, not listed, because the table has a row limit'
+        : 'Extra rows are counted, not listed, because a key column is transformed',
+    );
+  else
+    for (const key of drift.added.slice(0, KEY_SAMPLES))
+      samples.push({
+        kind: 'EXTRA',
+        key: keyCols.map((c, k) => `${targetName(c)}=${k === 0 ? key : 1}`).join(', '),
+        columns: [],
+      });
+  if (skipped > 0)
+    notes.push(
+      `${skipped} source ${skipped === 1 ? 'row is' : 'rows are'} rejected by the column settings; the copy skips them too`,
+    );
+  return {
+    ...empty,
+    method: 'KEYS',
+    failure: null,
+    sourceRows,
+    targetRows,
+    matching: expected - missing - different,
+    missing,
+    different,
+    extra,
+    skipped,
+    columns,
+    samples,
+    message: notes.length ? notes.join('. ') : null,
+    // about 90,000 rows a second, watchable in the demo
+    plannedMs: Math.round(Math.min(12000, Math.max(700, (sourceRows / 90000) * 1000))),
+  };
+}
+
+/** Starts a compare of the migration's tables; after a run (`afterRun`) it is part of that run. */
+function startCompare(m: SimMigration, by: string | null, afterRun: boolean, at = now()): MockComparison {
+  let offset = 300; // reading the tables' layout first
+  const tables = m.tables.map((t) => {
+    const p: MockCompareTable = { ...planCompareTable(m, t), id: nextId(), startOffset: offset };
+    offset += p.plannedMs + 120;
+    return p;
+  });
+  const c: MockComparison = {
+    id: nextId(),
+    migrationId: m.id,
+    run: m.run,
+    afterRun,
+    startedBy: by,
+    startedAt: at,
+    stopAt: null,
+    stoppedBy: null,
+    tables,
+    logged: [],
+  };
+  const older = comparesOf(m).sort((a, b) => a.id - b.id);
+  const drop = new Set(older.slice(0, Math.max(0, older.length + 1 - COMPARES_KEPT)).map((x) => x.id));
+  S.comparisons = [...comparisonsList().filter((x) => !drop.has(x.id)), c];
+  return c;
+}
+
+interface ComparePlay {
+  status: CompareStatus;
+  endedAt: number | null;
+  tables: ComparisonTable[];
+}
+
+/** The log line of a compared table, worded as migration-service words it. */
+function compareLine(t: ComparisonTable, p: MockCompareTable): string {
+  const note = t.message ? `. ${t.message}` : '';
+  const rows = (n: number) => `${fmt(n)} ${n === 1 ? 'row' : 'rows'}`;
+  if (t.status === 'FAILED') return `Data compare failed: ${t.message}`;
+  if (t.status === 'STOPPED') return `Data compare stopped after ${rows(t.rowsRead)}`;
+  if (t.method === 'COUNT')
+    return t.status === 'EQUAL'
+      ? `Data compare: ${rows(t.sourceRows)} on both sides${note}`
+      : `Data compare: the source has ${rows(t.sourceRows)}, the target ${fmt(t.targetRows)}${note}`;
+  if (t.status === 'EQUAL')
+    return t.matching === 0
+      ? `Data compare: no rows on either side${note}`
+      : t.matching === 1
+        ? `Data compare: the one row matches the source${note}`
+        : `Data compare: all ${fmt(t.matching)} rows match the source${note}`;
+  const cols = Object.keys(p.columns);
+  const parts = [
+    t.missing && `${fmt(t.missing)} missing on the target`,
+    t.different && `${fmt(t.different)} different (${cols.slice(0, 5).join(', ')}${cols.length > 5 ? ', …' : ''})`,
+    t.extra && `${fmt(t.extra)} extra on the target`,
+  ].filter(Boolean);
+  return `Data compare: ${rows(t.matching)} ${t.matching === 1 ? 'matches' : 'match'}, ${parts.join(', ')}${note}`;
+}
+
+/** Where a compare is at `at`; writes its log lines once they are due. */
+function playCompare(m: SimMigration, c: MockComparison, at = now()): ComparePlay {
+  const stop = c.stopAt !== null && c.stopAt <= at ? c.stopAt : null;
+  const clock = stop ?? at;
+  let stopped = false;
+  let lastEnd = c.startedAt;
+  const lines: { key: string; at: number; level: 'INFO' | 'WARN'; table: string | null; text: string }[] = [];
+  const tables = c.tables.map((p): ComparisonTable => {
+    const start = c.startedAt + p.startOffset;
+    const end = start + p.plannedMs;
+    const v: ComparisonTable = {
+      id: p.id,
+      sourceTable: p.sourceTable,
+      targetTable: p.targetTable,
+      method: null,
+      status: 'PENDING',
+      sourceRows: 0,
+      targetRows: 0,
+      rowsRead: 0,
+      matching: 0,
+      missing: 0,
+      different: 0,
+      extra: 0,
+      skipped: 0,
+      progress: 0,
+      columns: {},
+      samples: [],
+      message: null,
+      startedAt: null,
+      endedAt: null,
+      durationMs: null,
+    };
+    if (stopped || (stop !== null && start >= stop)) {
+      stopped = true;
+      return { ...v, status: 'STOPPED', message: 'Not compared: stopped', endedAt: iso(stop!) };
+    }
+    if (clock < start) return v;
+    Object.assign(v, { startedAt: iso(start), sourceRows: p.sourceRows, targetRows: p.targetRows });
+    const frac = Math.min(1, (clock - start) / p.plannedMs);
+    if (frac < 1) {
+      const read = p.failure ? 0 : Math.floor((p.sourceRows * frac) / 500) * 500;
+      const share = p.sourceRows ? read / p.sourceRows : 0;
+      Object.assign(v, {
+        method: p.failure ? null : p.method,
+        status: 'RUNNING',
+        rowsRead: read,
+        matching: Math.floor(p.matching * share),
+        missing: Math.floor(p.missing * share),
+        different: Math.floor(p.different * share),
+        skipped: Math.floor(p.skipped * share),
+        progress: Math.round(share * 1000) / 10,
+      });
+      if (stop === null) return v;
+      stopped = true;
+      Object.assign(v, {
+        status: 'STOPPED',
+        progress: 100,
+        message: `Stopped after ${fmt(read)} ${read === 1 ? 'row' : 'rows'}`,
+        endedAt: iso(stop),
+        durationMs: stop - start,
+      });
+      lines.push({ key: `t${p.id}`, at: stop, level: 'WARN', table: p.sourceTable, text: compareLine(v, p) });
+      return v;
+    }
+    lastEnd = end;
+    Object.assign(v, { endedAt: iso(end), durationMs: p.plannedMs, progress: 100 });
+    if (p.failure) Object.assign(v, { status: 'FAILED', message: p.failure });
+    else
+      Object.assign(v, {
+        method: p.method,
+        status: p.missing || p.different || p.extra ? 'DIFFERENT' : 'EQUAL',
+        rowsRead: p.sourceRows,
+        matching: p.matching,
+        missing: p.missing,
+        different: p.different,
+        extra: p.extra,
+        skipped: p.skipped,
+        columns: { ...p.columns },
+        samples: p.samples.map((s) => ({ ...s, columns: s.columns.map((d) => ({ ...d })) })),
+        message: p.message,
+      });
+    lines.push({
+      key: `t${p.id}`,
+      at: end,
+      level: v.status === 'EQUAL' ? 'INFO' : 'WARN',
+      table: p.sourceTable,
+      text: compareLine(v, p),
+    });
+    return v;
+  });
+  const done = tables.every((t) => finishedCompare(t.status));
+  const count = (s: CompareStatus) => tables.filter((t) => t.status === s).length;
+  const status: CompareStatus = !done
+    ? 'RUNNING'
+    : stopped
+      ? 'STOPPED'
+      : count('FAILED')
+        ? 'FAILED'
+        : count('DIFFERENT')
+          ? 'DIFFERENT'
+          : 'EQUAL';
+  const endedAt = !done ? null : stopped ? stop! : lastEnd + 100;
+
+  const n = c.tables.length;
+  const who = c.afterRun ? ' after the run' : c.startedBy ? ` by ${c.startedBy}` : '';
+  lines.unshift({
+    key: 'start',
+    at: c.startedAt,
+    level: 'INFO',
+    table: null,
+    text: `Data compare started${who}: ${n} ${n === 1 ? 'table' : 'tables'}, source rows (after the column settings) against the target rows with the same key`,
+  });
+  if (endedAt !== null) {
+    const took = ` ${((endedAt - c.startedAt) / 1000).toFixed(1)} s`;
+    const sum = (f: (t: ComparisonTable) => number) => tables.reduce((k, t) => k + f(t), 0);
+    const counts =
+      `${count('EQUAL')} of ${n} ${n === 1 ? 'table' : 'tables'} equal` +
+      (count('DIFFERENT') ? `, ${count('DIFFERENT')} different` : '') +
+      (count('FAILED') ? `, ${count('FAILED')} not compared (failed)` : '');
+    lines.push({
+      key: 'end',
+      at: endedAt,
+      level: status === 'EQUAL' ? 'INFO' : 'WARN',
+      table: null,
+      text:
+        status === 'EQUAL'
+          ? `Data compare finished in${took}: ${counts}`
+          : status === 'DIFFERENT'
+            ? `Data compare finished in${took}: ${counts} (${fmt(sum((t) => t.missing))} ${sum((t) => t.missing) === 1 ? 'row' : 'rows'} missing, ${fmt(sum((t) => t.different))} different, ${fmt(sum((t) => t.extra))} extra)`
+            : status === 'STOPPED'
+              ? `Data compare stopped${c.stoppedBy ? ` by ${c.stoppedBy}` : ''} after${took}`
+              : `Data compare failed in${took}: ${counts}`,
+    });
+  }
+  for (const l of lines)
+    if (l.at <= at && !c.logged.includes(l.key)) {
+      c.logged.push(l.key);
+      log(m, l.level, l.text, l.table, l.at);
+    }
+  return { status, endedAt, tables };
+}
+
+/** Moves the migration's unfinished compares to now (their log lines included). */
+function playCompares(m: SimMigration): void {
+  for (const c of comparesOf(m)) if (!c.logged.includes('end')) playCompare(m, c);
+}
+
+function compareRunning(m: SimMigration): MockComparison | null {
+  return comparesOf(m).find((c) => !finishedCompare(playCompare(m, c).status)) ?? null;
+}
+
+function comparisonSummary(m: SimMigration, c: MockComparison, p = playCompare(m, c)): ComparisonSummary {
+  const sum = (f: (t: ComparisonTable) => number) => p.tables.reduce((k, t) => k + f(t), 0);
+  const count = (s: CompareStatus) => p.tables.filter((t) => t.status === s).length;
+  const running = !finishedCompare(p.status);
+  return {
+    id: c.id,
+    migrationId: m.id,
+    run: c.run,
+    afterRun: c.afterRun,
+    status: p.status,
+    startedBy: c.startedBy,
+    startedAt: iso(c.startedAt),
+    endedAt: p.endedAt === null ? null : iso(p.endedAt),
+    durationMs: (p.endedAt ?? now()) - c.startedAt,
+    tableCount: c.tables.length,
+    tablesDone: p.tables.filter((t) => finishedCompare(t.status)).length,
+    tablesEqual: count('EQUAL'),
+    tablesDifferent: count('DIFFERENT'),
+    tablesFailed: count('FAILED'),
+    rowsCompared: sum((t) => t.rowsRead),
+    rowsMatching: sum((t) => t.matching),
+    rowsMissing: sum((t) => t.missing),
+    rowsDifferent: sum((t) => t.different),
+    rowsExtra: sum((t) => t.extra),
+    rowsSkipped: sum((t) => t.skipped),
+    progress: running ? Math.round((sum((t) => t.progress) / Math.max(1, p.tables.length)) * 10) / 10 : 100,
+    message: p.status === 'STOPPED' && c.stoppedBy ? `Stopped by ${c.stoppedBy}` : null,
+  };
+}
+
+function comparisonDetail(m: SimMigration, c: MockComparison, user: MockUser): ComparisonDetail {
+  const p = playCompare(m, c);
+  const hidden = !permissionsOf(user).includes('CONNECTION_USE');
+  return {
+    comparison: comparisonSummary(m, c, p),
+    tables: hidden
+      ? p.tables.map((t) => ({
+          ...t,
+          samples: t.samples.map((s) => ({
+            ...s,
+            key: null,
+            columns: s.columns.map((d) => ({ column: d.column, source: null, target: null })),
+          })),
+        }))
+      : p.tables,
+    valuesHidden: hidden,
+  };
+}
+
+function latestComparison(m: SimMigration): ComparisonSummary | null {
+  const c = comparesOf(m).sort((a, b) => b.id - a.id)[0];
+  return c ? comparisonSummary(m, c) : null;
+}
+
+function compareOf(m: SimMigration, id: string): MockComparison {
+  const c = comparesOf(m).find((x) => x.id === Number(id));
+  if (!c) throw new Problem(404, `Data compare ${id} was not found`);
+  return c;
+}
+
+/** The compare that is part of the migration's current run (made when its tables are copied). */
+function afterRunCompare(m: SimMigration, at: number): MockComparison {
+  return (
+    comparesOf(m).find((c) => c.afterRun && c.run === m.run && c.startedAt >= m.runStartedAt) ??
+    startCompare(m, m.startedBy, true, at)
+  );
+}
+
+function checkNoCompare(m: SimMigration, doing: string): void {
+  if (compareRunning(m)) throw new Problem(409, `A data compare of this migration is running; ${doing}`);
 }
 
 // ── Notifications, watching and webhooks ──────────────────────
@@ -3110,6 +3602,7 @@ on('POST', '/migrations/:id/start', ({ user, m }) => {
   const mig = migration(m[1]);
   tick(mig);
   if (ACTIVE.includes(mig.status)) throw new Problem(409, 'The migration is already running');
+  checkNoCompare(mig, 'wait for it or stop it');
   beginRun(mig, user, true);
   mig.status = 'QUEUED';
   audit(user.username, 'migration-service', 'MIGRATION_START', mig.name);
@@ -3133,6 +3626,7 @@ on('POST', '/migrations/:id/restart', ({ user, m }) => {
   tick(mig);
   if (mig.status !== 'FAILED' && mig.status !== 'STOPPED')
     throw new Problem(409, 'Only a failed or stopped migration can be resumed');
+  checkNoCompare(mig, 'wait for it or stop it');
   beginRun(mig, user, false);
   audit(user.username, 'migration-service', 'MIGRATION_RESTART', mig.name);
   return detail(mig);
@@ -3172,7 +3666,9 @@ on('DELETE', '/migrations/:id', ({ user, m }) => {
   const mig = migration(m[1]);
   tick(mig);
   if (ACTIVE.includes(mig.status)) throw new Problem(409, 'Stop the migration before deleting it');
+  checkNoCompare(mig, 'stop it before deleting');
   S.migrations = S.migrations.filter((x) => x.id !== mig.id);
+  S.comparisons = comparisonsList().filter((x) => x.migrationId !== mig.id);
   S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
   S.runs = runsList().filter((x) => x.migrationId !== mig.id);
   S.watches = watchesList().filter((x) => x.migrationId !== mig.id);
@@ -3233,6 +3729,49 @@ on('DELETE', '/migrations/:id/watch', ({ user, m }) => {
   const mig = migration(m[1]);
   S.watches = watchesList().filter((w) => !(w.migrationId === mig.id && w.username === user.username));
   return watchState(mig, user);
+});
+
+// Data compare
+on('POST', '/migrations/:id/compare', ({ user, m }) => {
+  need(user, 'MIGRATION_RUN', 'CONNECTION_USE');
+  const mig = migration(m[1]);
+  tick(mig);
+  if (ACTIVE.includes(mig.status))
+    throw new Problem(409, `Wait until the run has finished: the target changes while the migration is ${mig.status}`);
+  if (compareRunning(mig)) throw new Problem(409, 'A data compare of this migration is already running');
+  if (!mig.tables.length) throw new Problem(409, 'This migration has no tables to compare');
+  const c = startCompare(mig, user.username, false);
+  audit(user.username, 'migration-service', 'MIGRATION_COMPARE', mig.name, 'SUCCESS', `${mig.tables.length} tables`);
+  return ok(comparisonDetail(mig, c, user), jitter(), 202);
+});
+on('GET', '/migrations/:id/comparisons', ({ user, m, q }) => {
+  need(user, 'MIGRATION_READ');
+  const mig = migration(m[1]);
+  tick(mig);
+  const list = comparesOf(mig)
+    .sort((a, b) => b.id - a.id)
+    .map((c) => comparisonSummary(mig, c));
+  return page(list, q);
+});
+on('GET', '/migrations/:id/comparisons/:cid', ({ user, m }) => {
+  need(user, 'MIGRATION_READ');
+  const mig = migration(m[1]);
+  tick(mig);
+  return comparisonDetail(mig, compareOf(mig, m[2]), user);
+});
+on('POST', '/migrations/:id/comparisons/:cid/stop', ({ user, m }) => {
+  need(user, 'MIGRATION_RUN');
+  const mig = migration(m[1]);
+  tick(mig);
+  const c = compareOf(mig, m[2]);
+  const status = playCompare(mig, c).status;
+  if (finishedCompare(status)) throw new Problem(409, `This data compare is not running (it is ${status})`);
+  if (c.afterRun) throw new Problem(409, `This data compare is part of run ${c.run}; stop the migration to stop it`);
+  c.stopAt = now() + 400;
+  c.stoppedBy = user.username;
+  log(mig, 'WARN', `Data compare stop requested by ${user.username}`);
+  audit(user.username, 'migration-service', 'MIGRATION_COMPARE_STOP', mig.name, 'SUCCESS', `comparison ${c.id}`);
+  return comparisonDetail(mig, c, user);
 });
 
 // Webhooks (INTEGRATION_MANAGE)
