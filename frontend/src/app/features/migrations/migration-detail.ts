@@ -15,7 +15,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MigrationsApi } from '../../core/api.services';
 import { AuthService, silent } from '../../core/auth.service';
 import { DB_META, STATUS_META } from '../../core/db-meta';
-import { downloadText, mark, num, problemMessage, prettyEnum, timeUntil, zonedTime } from '../../core/format';
+import { downloadText, mark, num, problemMessage, timeUntil, zonedTime } from '../../core/format';
 import {
   ACTIVE_STATUSES,
   LogLevel,
@@ -26,6 +26,7 @@ import {
   Schedule,
   TableTask,
 } from '../../core/models';
+import { RecentService } from '../../core/recent.service';
 import { ConfettiService, ConfirmService, ToastService } from '../../core/ui.services';
 import { ProgressBar, ProgressRing } from '../../shared/charts';
 import { AgoPipe, CanDirective, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
@@ -33,6 +34,7 @@ import { DbBadge, EmptyState, Icon, StatusChip, TaskStatusChip } from '../../sha
 import { PageArt } from '../../shared/page-art';
 import { DataCompare } from './data-compare';
 import { RunHistory } from './run-history';
+import { optionRows, tableSettings } from './migration-text';
 import { ScheduleEditor } from './schedule-editor';
 
 const MAX_LOG_LINES = 3000;
@@ -74,6 +76,7 @@ export class MigrationDetailPage implements OnInit {
   private readonly confirm = inject(ConfirmService);
   private readonly confetti = inject(ConfettiService);
   private readonly router = inject(Router);
+  private readonly recent = inject(RecentService);
 
   protected readonly dbMeta = DB_META;
   protected readonly statusMeta = STATUS_META;
@@ -164,6 +167,14 @@ export class MigrationDetailPage implements OnInit {
       next: (m) => {
         const before = this.previousStatus;
         this.previousStatus = m.status;
+        if (!this.m())
+          this.recent.add({
+            kind: 'migration',
+            key: `migration:${m.id}`,
+            label: m.name,
+            hint: `Migration · ${m.sourceConnectionName} → ${m.targetConnectionName}`,
+            link: `/migrations/${m.id}`,
+          });
         this.m.set(m);
         this.error.set(null);
         if (before && ACTIVE_STATUSES.includes(before) && !ACTIVE_STATUSES.includes(m.status)) {
@@ -477,42 +488,10 @@ export class MigrationDetailPage implements OnInit {
     }
   }
 
-  protected settingsOf(t: TableTask): string[] {
-    const out: string[] = [];
-    const cols = t.columns ?? [];
-    if (t.whereClause) out.push('filter');
-    if (t.rowLimit) out.push(`first ${num(t.rowLimit)} rows`);
-    const dropped = cols.filter((c) => c.include === false).length;
-    const renamed = cols.filter((c) => c.target).length;
-    const transforms = cols.reduce((n, c) => n + (c.transforms?.length ?? 0), 0);
-    if (renamed) out.push(`${renamed} renamed`);
-    if (dropped) out.push(`${dropped} dropped`);
-    if (transforms) out.push(`${transforms} transforms`);
-    if (t.computedColumns?.length) out.push(`${t.computedColumns.length} computed`);
-    return out;
-  }
+  protected readonly settingsOf = tableSettings;
 
   protected optionRows(m: MigrationDetail): { label: string; value: string }[] {
-    const o = m.options;
-    const yes = (b: boolean) => (b ? 'yes' : 'no');
-    return [
-      {
-        label: 'Load mode',
-        value:
-          o.loadMode === 'APPEND' ? 'Append' : o.loadMode === 'UPSERT' ? 'Insert or update' : 'Replace (empty first)',
-      },
-      { label: 'Tables in parallel', value: String(o.parallelism) },
-      { label: 'Rows per commit', value: num(o.chunkSize) },
-      { label: 'Fetch size', value: num(o.fetchSize) },
-      { label: 'Create missing tables', value: yes(o.createMissingTables) },
-      { label: 'Name case', value: prettyEnum(o.nameCase) },
-      { label: 'Indexes', value: yes(o.includeIndexes) },
-      { label: 'Foreign keys', value: yes(o.applyForeignKeys) },
-      { label: 'Move identity', value: yes(o.resetIdentity) },
-      { label: 'Check row counts', value: yes(o.validateRowCounts) },
-      { label: 'Compare data after each run', value: yes(!!o.compareAfterRun) },
-      { label: 'Bad rows allowed', value: o.maxErrorRows ? `${num(o.maxErrorRows)} per table` : 'none (strict)' },
-    ];
+    return optionRows(m.options);
   }
 
   private scrollLogs(): void {

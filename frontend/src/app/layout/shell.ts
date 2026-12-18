@@ -9,6 +9,7 @@ import { PaletteService } from '../core/ui.services';
 import { CommandPalette } from '../shared/command-palette';
 import { Avatar, Icon, Logo, ThemeToggle } from '../shared/ui';
 import { NotificationBell } from './notification-bell';
+import { Shortcuts } from './shortcuts';
 
 interface NavItem {
   path: string;
@@ -67,6 +68,7 @@ const COLLAPSED_KEY = 'dm.sidebar.collapsed';
     ThemeToggle,
     CommandPalette,
     NotificationBell,
+    Shortcuts,
   ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',

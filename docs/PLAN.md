@@ -40,8 +40,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 10 | Schedules and run history | DONE | 37f83ff |
 | 11 | Notifications: in the app and webhooks | DONE | 8311948 |
 | 12 | Data compare: source and target row by row | DONE | 24fc10c |
-| 13 | SQL workspace (read-only queries) | DONE | see PHASES.md |
-| 14 | Faster everyday work: search, bulk actions, shortcuts, reports | PLANNED (1.1) | |
+| 13 | SQL workspace (read-only queries) | DONE | 22873dc |
+| 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | see PHASES.md |
 
 ## 3. Architecture
 
@@ -333,12 +333,20 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
   where a SELECT calling a function that writes passes the check and is stopped by the read-only transaction; and
   the browser test.
 
-**Phase 14 — Faster everyday work.**
-* The command palette searches connections, migrations, schedules and tables, and remembers recent items.
-* Migrations list: select several to start, stop or delete; filter by engine and connection.
-* Keyboard shortcuts: "?" lists them, "g" then a letter opens a page.
-* A migration report (summary, tables, validation, comparison, errors) to download as CSV or print as PDF.
-* Done when: the browser test covers search, bulk actions and the report.
+**Phase 14 — Faster everyday work (DONE, 18 December 2026; details in [PHASES.md](PHASES.md)).**
+* The command palette searches migrations, connections, saved queries, schedules and the tables of recently
+  browsed schemas as you type, and starts with the items opened lately.
+* Migrations list: select several, or a whole page, to start, resume, stop or delete together
+  (`POST /api/migrations/bulk`, with a result per migration); filter by engine and connection besides status and
+  name.
+* Keyboard shortcuts: "?" lists them, "g" then a letter opens a page, "n" then a letter starts something new, "/"
+  goes to the page's search box.
+* A migration report (the outcome, every table with its checks, the latest compare, the options, recent runs, the
+  warnings and errors) to print or save as PDF, with its tables as CSV.
+* Done when: the browser test covers search, bulk actions and the report. Checked by: `tests/ui-e2e.mjs` (78
+  checks, among them the report and its CSV, the palette's search and recent items, shortcuts, the connection
+  filter and a bulk delete) and `MigrationBulkApiTest` (filters, a result per migration, resume, permissions,
+  validation).
 
 Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
 

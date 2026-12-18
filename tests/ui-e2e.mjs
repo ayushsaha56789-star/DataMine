@@ -11,7 +11,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import puppeteer from 'puppeteer-core';
-import { ADMIN, BASE_URL, OUTPUT_DIR, SAMPLES, SAMPLE_PG_DIRECT, checker, findChrome, sleep } from './lib/common.mjs';
+import {
+  ADMIN,
+  Api,
+  BASE_URL,
+  OUTPUT_DIR,
+  SAMPLES,
+  SAMPLE_PG_DIRECT,
+  checker,
+  findChrome,
+  sleep,
+} from './lib/common.mjs';
 
 const out = path.join(OUTPUT_DIR, 'ui');
 fs.mkdirSync(out, { recursive: true });
@@ -363,6 +373,143 @@ check(
 check('the log has the compare', await waitText('Data compare finished', 10000));
 await shot('09c-compare-different');
 
+// 6c. The migration's report: a page to print or save as PDF, and its tables as CSV
+await click('Report', 'a.btn');
+check(
+  'the report shows the migration, its tables and the latest compare',
+  (await waitText('Latest data compare', 15000)) && (await text()).includes(MIGRATION),
+);
+check(
+  'the report is ready to print',
+  await becomes(() => document.querySelector('.report-bar .btn-primary')?.disabled === false, 15000),
+);
+const report = await text();
+check(
+  'it lists the four tables, every row count matching',
+  ['customers', 'products', 'orders', 'order_items'].every((t) => report.includes(t)) &&
+    (report.match(/\bmatch\b/g) ?? []).length >= 4 &&
+    report.includes('100,000'),
+);
+check('it says the compare found two tables different', report.includes('2 of 4 tables were different'));
+await settled();
+await shot('09d-report');
+const downloads = path.join(out, 'downloads');
+fs.rmSync(downloads, { recursive: true, force: true });
+fs.mkdirSync(downloads, { recursive: true });
+const cdp = await page.createCDPSession();
+await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+await click('Download CSV', '.report-bar button');
+let csvLines = [];
+for (let i = 0; i < 20 && !csvLines.length; i++) {
+  await sleep(250);
+  const file = fs.readdirSync(downloads).find((f) => f.endsWith('-report.csv'));
+  if (file) csvLines = fs.readFileSync(path.join(downloads, file), 'utf8').trim().split(/\r?\n/);
+}
+check(
+  'its tables download as CSV, one line each',
+  csvLines.length === 5 &&
+    csvLines[0].includes('Source table,Target table,Status') &&
+    csvLines.some((l) => l.startsWith('order_items,order_items,Done,100000,100000,100000')),
+  csvLines.slice(0, 2).join(' / '),
+);
+
+// 6d. The command palette finds things by name, and keeps what was opened among the recent items
+await page.goto(`${BASE_URL}/connections`, { waitUntil: 'networkidle2' });
+await sleep(800);
+await page.keyboard.down('Control');
+await page.keyboard.press('k');
+await page.keyboard.up('Control');
+await page.keyboard.type(`ui test ${run}`);
+check(
+  'the command palette finds the migration, the connection and the saved query',
+  await becomes((names) => names.every((n) => document.querySelector('.cp-list')?.innerText.includes(n)), 10000, [
+    MIGRATION,
+    CONN,
+    SAVED_QUERY,
+  ]),
+);
+await shot('09e-palette');
+await page.evaluate(
+  (name) => [...document.querySelectorAll('.cp-list [role=option]')].find((o) => o.innerText.includes(name))?.click(),
+  MIGRATION,
+);
+check('choosing the migration opens it', await becomes((url) => location.href === url, 10000, migrationUrl));
+await page.keyboard.down('Control');
+await page.keyboard.press('k');
+await page.keyboard.up('Control');
+check(
+  'the palette lists it among the recent items',
+  await becomes((name) => document.querySelector('.cp-list [role=option]')?.innerText.includes(name), 5000, MIGRATION),
+);
+await page.keyboard.press('Escape');
+await sleep(400);
+
+// 6e. Keyboard shortcuts: g then m goes to the migrations, ? lists every shortcut
+await page.keyboard.press('g');
+await page.keyboard.press('m');
+check('g then m opens the migrations', await becomes(() => location.pathname === '/migrations', 8000));
+await sleep(800);
+await page.keyboard.type('?');
+check('? lists the keyboard shortcuts', await becomes(() => !!document.querySelector('.dialog.keys'), 5000));
+await page.keyboard.press('Escape');
+await becomes(() => !document.querySelector('.dialog.keys'), 3000);
+
+// 6f. Bulk actions: two drafts (made through the API) are deleted together, from the list filtered by connection
+const api = new Api();
+await api.login(ADMIN);
+const copied = await api.get(`/migrations/${migrationUrl.split('/').pop()}`);
+const drafts = [];
+for (const n of [1, 2]) {
+  drafts.push(
+    await api.post('/migrations', {
+      name: `Bulk draft ${n} (ui test ${run})`,
+      description: 'tests/ui-e2e.mjs',
+      sourceConnectionId: copied.sourceConnectionId,
+      sourceSchema: copied.sourceSchema,
+      targetConnectionId: copied.targetConnectionId,
+      targetSchema: copied.targetSchema,
+      tables: [{ sourceTable: 'products', targetTable: 'products_bulk' }],
+    }),
+  );
+}
+await page.goto(`${BASE_URL}/migrations`, { waitUntil: 'networkidle2' });
+await sleep(800);
+await page.select('select.pick-conn', copied.sourceConnectionId);
+check(
+  'filtering by connection lists the three migrations of this test',
+  await becomes(
+    (n) => document.querySelectorAll('.mig-row').length === 3 && location.search.includes('connection='),
+    10000,
+  ),
+);
+const pick = (name) =>
+  page.evaluate((name) => {
+    const row = [...document.querySelectorAll('.mig-row')].find((r) => r.innerText.includes(name));
+    row?.querySelector('input[type=checkbox]')?.click();
+    return !!row;
+  }, name);
+await pick(drafts[0].name);
+await page.evaluate(() => document.activeElement?.blur());
+await page.keyboard.press('Escape');
+check('Esc clears the selection', await becomes(() => !document.querySelector('.bulk-bar'), 3000));
+await pick(drafts[0].name);
+await pick(drafts[1].name);
+await click('Delete', '.bulk-bar button');
+await click('Delete 2', '.dialog button', true);
+check(
+  'both drafts are deleted together',
+  (await waitText('2 deleted', 10000)) &&
+    (await becomes((name) => !document.body.innerText.includes(name), 10000, `Bulk draft 1 (ui test ${run})`)),
+);
+await settled();
+await shot('09f-bulk-deleted');
+const left = await Promise.all(drafts.map((d) => api.get(`/migrations/${d.id}`, { allow: [404] }).catch(() => null)));
+check(
+  'and are gone on the server',
+  left.every((m) => m?.status === 404 || m?.detail?.includes('was not found')),
+  JSON.stringify(left.map((m) => m?.status ?? m?.detail)),
+);
+
 // 7. Administration: create a viewer, look at roles, add and delete a webhook, audit and system health
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(800);
@@ -431,6 +578,10 @@ check('the viewer is sent away from the SQL workspace', !page.url().includes('/s
 await page.goto(`${BASE_URL}/migrations`, { waitUntil: 'networkidle2' });
 await sleep(1200);
 check('the viewer cannot create migrations', !(await text()).includes('New migration'));
+check(
+  'nor select migrations for bulk actions (they need MIGRATION_RUN)',
+  (await page.$$('.mig-row')).length > 0 && !(await page.$('.mig-row input[type=checkbox]')),
+);
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(1200);
 check('the viewer is sent away from an admin address', !page.url().includes('/admin/users'), page.url());

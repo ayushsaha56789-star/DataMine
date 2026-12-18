@@ -27,6 +27,9 @@ public interface MigrationRepository extends JpaRepository<Migration, Long>, Jpa
     @Query("select m.status from Migration m where m.id = :id")
     Optional<MigrationStatus> statusOf(@Param("id") Long id);
 
+    @Query("select m.name from Migration m where m.id = :id")
+    Optional<String> nameOf(@Param("id") Long id);
+
     @Modifying(clearAutomatically = true)
     @Transactional
     @Query("update Migration m set m.jobExecutionId = :execution where m.id = :id")

@@ -46,6 +46,13 @@
             <span class="watchers" [attr.aria-label]="mig.watchers + ' watching'">{{ mig.watchers }}</span>
           }
         </button>
+        <a
+          class="btn btn-ghost"
+          [routerLink]="['/migrations', mig.id, 'report']"
+          data-tip="A page to print or save as PDF, and the tables as CSV"
+        >
+          <dm-icon name="summarize" /> Report
+        </a>
         <ng-container *dmCan="'MIGRATION_RUN'">
           @if (active()) {
             <button class="btn btn-danger" (click)="stop()" [disabled]="busy() !== null || mig.status === 'STOPPING'">

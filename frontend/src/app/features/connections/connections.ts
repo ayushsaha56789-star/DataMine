@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ConnectionsApi } from '../../core/api.services';
 import { AuthService, silent } from '../../core/auth.service';
@@ -77,8 +78,12 @@ export class ConnectionsPage {
       .types({ context: silent() })
       .subscribe({ next: (t) => t.length && this.types.set(t), error: () => undefined });
     this.load();
-    const q = this.route.snapshot.queryParamMap;
-    if (q.get('new') && this.auth.can('CONNECTION_WRITE')) this.openNew();
+    // ?new=1 and ?edit=<id> open the form, also when the page is open already (the command palette, n then c)
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((q) => {
+      if (this.formOpen() || !this.auth.can('CONNECTION_WRITE')) return;
+      if (q.get('new')) this.openNew();
+      else this.editFromAddress(q.get('edit'));
+    });
   }
 
   load(): void {
@@ -86,9 +91,7 @@ export class ConnectionsPage {
     this.api.list({}, { context: silent() }).subscribe({
       next: (list) => {
         this.connections.set(list);
-        const editId = this.route.snapshot.queryParamMap.get('edit');
-        const target = editId && list.find((c) => c.id === editId);
-        if (target && this.auth.can('CONNECTION_WRITE')) this.openEdit(target);
+        this.editFromAddress(this.route.snapshot.queryParamMap.get('edit'));
       },
       error: (e) => {
         this.connections.set([]);
@@ -101,6 +104,11 @@ export class ConnectionsPage {
   openNew(): void {
     this.editing.set(null);
     this.formOpen.set(true);
+  }
+
+  private editFromAddress(id: string | null): void {
+    const target = id && this.connections()?.find((c) => c.id === id);
+    if (target && this.auth.can('CONNECTION_WRITE') && !this.formOpen()) this.openEdit(target);
   }
 
   openEdit(c: ConnectionDto): void {

@@ -1001,3 +1001,89 @@ new setup step.
   * The editor is a textarea with a highlighted copy behind it rather than an editor library: no new dependency,
     native undo, selection, scrolling and accessibility, and the highlighting needs only the tokenizer the page
     has anyway.
+
+## Phase 14 — Find, act on many, report (18 December 2026)
+The last phase of release 1.1 ([PLAN.md](PLAN.md), section 5): less clicking and searching in everyday work. The
+user's side is in [CHANGELOG.md](../CHANGELOG.md), the API in [API.md](API.md) ("Several migrations at once", and
+the new filters of `GET /api/migrations`). One new endpoint in migration-service; the rest is UI. No new setup step.
+* **Migrations API** (migration-service):
+  * `GET /api/migrations` takes `engine` (the source or the target type; an unknown name is a `400` that names the
+    four) and `connection` (the source or the target connection's id), beside `status` and `search`; `search` now
+    also matches both connections' names and both schemas.
+  * `POST /api/migrations/bulk` (`MigrationBulk`): `{action, ids}` with `START`, `RESUME`, `STOP` or `DELETE` and 1
+    to 100 ids. It calls the same service methods as the single endpoints, one migration after the other, in the
+    order given and each id once. A refusal (`ApiException`) becomes that migration's result (`ok: false`, its
+    status now, the message); anything unexpected is logged and reported as "It could not be done: …". So one
+    migration never holds up the others. Start and resume need `CONNECTION_USE`, as their single endpoints do
+    (`403` before anything is done). Each change is audited by the method it calls.
+* **UI**:
+  * Migrations page: an engine and a connection filter below the statuses, beside the search (all kept in the
+    address). With `MIGRATION_RUN`, a checkbox per migration and one for the page (half-ticked when part of it is
+    chosen), and a sticky bar with a button per action that counts the selected migrations it applies to, plus a
+    clear button; Esc clears too. Start, stop and delete ask first. Then a toast, and when some were not changed,
+    a callout that lists them with the reason. Changing pages clears the selection.
+  * The command palette (`shared/command-palette.ts`) searches as you type (debounced, one request per kind, shown
+    as each answers, older searches cancelled): migrations (server search, 5), connections (server search), saved
+    queries (with `QUERY_RUN` and `CONNECTION_USE`), schedules, and the tables of up to three schemas browsed lately
+    (table lists cached while the palette is open). Each kind only for those who may open it. With nothing typed,
+    "Recent" comes first.
+  * Recent items (`core/recent.service.ts`): migrations opened, connections and tables picked in the explorer,
+    saved queries opened; the 12 newest per user in `localStorage` (`dm.recent.<username>`), in-app links only.
+  * The SQL workspace opens `?saved=<id>` (the palette's link to a saved query): opened, not run. A deleted or no
+    longer shared one is dropped from Recent, with a note.
+  * Keyboard shortcuts (`layout/shortcuts.ts`): `?` lists them (the SQL workspace's too); `g` then a letter goes
+    to a page (14 pages, each only with its permission); `n` then `m` or `c` starts a migration or a connection;
+    `/` goes to the page's search box (or opens the palette when the page has none). After `g` or `n`, a hint shows
+    the choices for two seconds. Keys typed into a field, keys with Ctrl, Alt or ⌘, and keys while a dialog or the
+    palette is open are left alone.
+  * The migration report (`features/migrations/migration-report.*`, route `/migrations/:id/report`,
+    `MIGRATION_READ`, outside the shell): a verdict sentence (amber when the row counts or the data compare of the
+    latest run disagree), the source and target, the latest run's figures, the tables with their checks, the latest
+    compare, the options, the last 10 runs, and the warnings and errors of the latest run (its log read 500 lines
+    at a time, at most 20,000). The page is a sheet of paper with its own light colours in both themes. In print
+    (`@media print` in the component and `_base.scss`) the app's background, toasts and buttons are left out, small
+    sections stay on one page and table headings repeat. The page title becomes the migration's name, so a saved
+    PDF gets a sensible file name. "Download CSV" writes one line per table, with the SQL workspace's CSV writer.
+    The options and per-table settings are described by the same code as on the migration page
+    (`migration-text.ts`).
+  * Fixed: the Connections page opened its form from `?new=1` and `?edit=<id>` only when it was first opened, so
+    the palette's "New connection" did nothing on that page; it now follows the address. The palette lost keys
+    typed between Ctrl+K and its search box taking the focus, and when it closed before that focus came, the
+    closing box took the focus and the keys meant for the page (found by the browser test): early keys now go into
+    the search, and the box takes the focus only while the palette is open.
+* **Demo mode**: the same filters and the bulk endpoint, with the server's messages; the palette's search, Recent,
+  the shortcuts and the report work in the demo too.
+* **Docs tooling**: `scripts/docs/md2pdf.py` keeps a paragraph that is bold only (such as "**Phase 14 — …**") on
+  the page of what follows it.
+* **Tests**:
+  * `MigrationBulkApiTest` (5 tests): the engine and connection filters (and an unknown engine); a result per
+    migration (a draft that cannot be stopped, an unknown id, a draft that cannot be resumed, a delete with a
+    repeated id, in order); start, fail and resume as attempt 2 of run 1; permissions (a viewer gets `403`, an
+    operator without `CONNECTION_USE` may delete but not start, no token `401`); validation messages.
+  * `ui-e2e.mjs` grew to 78 checks: the report (tables, row counts, the compare's result), ready to print, and its
+    CSV; the palette finds this run's migration, connection and saved query, opens the migration and lists it in
+    Recent; `g m` and `?`; the connection filter shows this run's three migrations; Esc clears the selection; two
+    drafts made through the API are deleted together and are gone on the server; a viewer gets no checkboxes.
+  * Fixed: `queries.mjs` compared Db2's `CURRENT SCHEMA` without trimming it (Db2 pads it with blanks). It was the
+    only failure of phase 13's Engines run, fixed in 979150f.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 227 tests (5 new), none skipped. Spotless
+    passes.
+  * UI: production, development and demo builds; Prettier. The demo checked in a browser, dark and light, at
+    desktop and phone widths: the filters, selecting, Esc, the bulk bar, the palette's search (typed at once after
+    Ctrl+K) and Recent, `?`, `g` and `n` sequences, `/`, and the report on screen, printed (two A4 pages) and as
+    CSV, for a draft and for a migration that does not exist; no console errors.
+  * The six services rebuilt and started on the Phase 13 data. On that stack:
+    * `smoke.mjs`; `ui-e2e.mjs`: 78 checks, with only the three expected console errors;
+    * `queries.mjs --engines postgresql`: 19 checks; `cross-engine.mjs --engines postgresql`: 142,300 rows,
+      compared equal; `incremental.mjs`; `schedules.mjs`: 25 checks; `notifications.mjs`: 31 checks.
+* **Decisions**:
+  * Bulk actions run the single actions one by one in one request and answer per migration, rather than all or
+    nothing: each migration is independent (a run starts its own job), and a list of what was not done, and why,
+    is more useful than a batch refused whole.
+  * The report is a web page made for printing, not a generated PDF: no PDF library on the server or in the
+    browser, the same page serves the screen, and the browser's PDF keeps selectable, searchable text.
+  * Recent items stay in the browser, per user, and hold only names and links: nothing on the server for something
+    this personal, and every page still checks permissions when it is opened.
+  * Shortcuts are single keys and two-key sequences, never Ctrl or Alt combinations, so they cannot clash with the
+    browser, the operating system or the SQL editor.

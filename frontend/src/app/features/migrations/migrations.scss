@@ -1,5 +1,111 @@
+// statuses on top, then engine, connection and the search box
 .filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px;
+
+  .seg {
+    align-self: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pick-engine {
+    flex: none;
+    width: 190px;
+  }
+  .pick-conn {
+    flex: none;
+    width: 230px;
+  }
+  .search-box {
+    flex: 1 1 240px;
+  }
+}
+
+.outcome {
+  ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+  li {
+    font-size: 0.85rem;
+    line-height: 1.6;
+  }
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 4px;
+
+  label {
+    cursor: pointer;
+  }
+}
+
+.mig-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  > .mig {
+    flex: 1;
+    min-width: 0;
+  }
+  &.picked > .mig {
+    border-color: rgba(var(--a-rgb), 0.5);
+    box-shadow: 0 0 0 1px rgba(var(--a-rgb), 0.25);
+  }
+}
+
+// The selected migrations' actions, at the bottom of the screen while the list scrolls.
+.bulk-bar {
+  position: sticky;
+  bottom: 18px;
+  z-index: 30;
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 8px 10px 8px 16px;
+  border-radius: 18px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px rgba(var(--a-rgb), 0.18);
+
+  .count {
+    margin-right: 6px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+  .n {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 99px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--surface-active);
+  }
 }
 
 .list {
@@ -101,6 +207,11 @@
   .mig {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+  }
+  .filters .pick-engine,
+  .filters .pick-conn {
+    flex: 1 1 160px;
+    width: auto;
   }
   .nums {
     justify-content: space-between;

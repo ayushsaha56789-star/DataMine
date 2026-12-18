@@ -2,6 +2,8 @@ package com.datamine.migration.web;
 
 import com.datamine.common.web.PageResponse;
 import com.datamine.dialect.transform.TransformType;
+import com.datamine.migration.dto.MigrationDtos.BulkRequest;
+import com.datamine.migration.dto.MigrationDtos.BulkResult;
 import com.datamine.migration.dto.MigrationDtos.LogDto;
 import com.datamine.migration.dto.MigrationDtos.MigrationDetail;
 import com.datamine.migration.dto.MigrationDtos.MigrationRequest;
@@ -16,6 +18,7 @@ import com.datamine.migration.dto.MigrationDtos.ScheduleRequest;
 import com.datamine.migration.dto.MigrationDtos.StatsDto;
 import com.datamine.migration.dto.MigrationDtos.TransformTypeDto;
 import com.datamine.migration.dto.NotifyDtos.WatchDto;
+import com.datamine.migration.service.MigrationBulk;
 import com.datamine.migration.service.MigrationService;
 import com.datamine.migration.service.NotificationService;
 import com.datamine.migration.service.PreviewService;
@@ -54,16 +57,19 @@ public class MigrationController {
     private final PreviewService previews;
     private final ScheduleService schedules;
     private final NotificationService notifications;
+    private final MigrationBulk bulk;
 
     public MigrationController(
             MigrationService migrations,
             PreviewService previews,
             ScheduleService schedules,
-            NotificationService notifications) {
+            NotificationService notifications,
+            MigrationBulk bulk) {
         this.migrations = migrations;
         this.previews = previews;
         this.schedules = schedules;
         this.notifications = notifications;
+        this.bulk = bulk;
     }
 
     @GetMapping
@@ -71,9 +77,11 @@ public class MigrationController {
     public PageResponse<MigrationSummary> list(
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) String engine,
+            @RequestParam(required = false) String connection,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        return migrations.list(status, search, page, size);
+        return migrations.list(status, search, engine, connection, page, size);
     }
 
     @GetMapping("/stats")
@@ -109,6 +117,13 @@ public class MigrationController {
     @ResponseStatus(HttpStatus.CREATED)
     public MigrationDetail create(@Valid @RequestBody MigrationRequest request) {
         return migrations.create(request);
+    }
+
+    /** One action on several migrations, each as through its own endpoint, with a result per migration. */
+    @PostMapping("/bulk")
+    @PreAuthorize(CAN_RUN)
+    public BulkResult bulk(@Valid @RequestBody BulkRequest request) {
+        return bulk.apply(request);
     }
 
     @PostMapping("/{id}/start")

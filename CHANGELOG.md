@@ -165,6 +165,37 @@ Release 1.1 makes everyday work faster and lets DataMine keep data in step witho
   * a change of the address's query alone (the explorer's place, the status filter on Migrations) faded the whole
     page out and in again, and clicks went nowhere while it did. Only a new page fades in now.
 
+### Find, act on many, report (phase 14)
+
+* **The command palette searches your data** (Ctrl+K, or "Jump to anything" at the top). Besides pages and
+  commands, it finds as you type: migrations (by name, connection or schema), connections, tables of the schemas
+  you browsed lately, saved queries and schedules. Enter opens what you chose: a migration's page, a connection or
+  a table in the explorer, a saved query in the SQL workspace.
+* **Recent items**: with nothing typed, the palette starts with what you opened lately (migrations, connections
+  and tables in the explorer, saved queries). The 12 newest are kept, per user, in this browser.
+* **Keyboard shortcuts**, listed with `?`: `g` then a letter goes to a page (`g m` Migrations, `g c` Connections,
+  `g q` SQL workspace, and so on; only the pages your role opens), `n` then `m` or `c` starts a new migration or
+  connection, and `/` goes to the page's search box. Keys typed into a field are left alone.
+* **Several migrations at once**: tick migrations, or all of a page, then start, resume, stop or delete them
+  together. Each button counts the selected migrations it applies to; starting, stopping and deleting ask first.
+  When some cannot be changed, the others still are, and the page lists the ones that were not and why. Esc clears
+  the selection. New endpoint `POST /api/migrations/bulk` (`MIGRATION_RUN`; starting and resuming also need "Use
+  connections").
+* **More filters on Migrations**: the engine and the connection (source or target), besides the status and the
+  search, which now also matches connection and schema names. They stay in the address, to bookmark or share a
+  filtered list.
+* **Migration report**: the new Report button on a migration's page opens a page made for printing or saving as
+  PDF. It has the outcome in one sentence, the source and target, the latest run's figures, every table with its
+  rows and checks (row count, latest data compare), that compare, the options, the last 10 runs and the warnings
+  and errors of the latest run. The tables also download as CSV for a spreadsheet. The page is the same in the
+  light and dark themes, and prints without the app around it.
+* Demo mode does all of the above.
+* **Tests**: a new API test for the bulk endpoint and the new filters. The browser test grew to 78 checks: the
+  report and its CSV, the palette's search and recent items, shortcuts, the connection filter, Esc, and a bulk
+  delete.
+* Fixed along the way: "New connection" in the command palette did nothing when the Connections page was already
+  open (the same for opening a connection's settings from the palette).
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

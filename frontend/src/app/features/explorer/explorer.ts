@@ -5,6 +5,7 @@ import { AuthService, silent } from '../../core/auth.service';
 import { DB_META } from '../../core/db-meta';
 import { cellText, problemMessage } from '../../core/format';
 import { CellValue, ConnectionDto, PreviewData, TableDetail, TableSummary } from '../../core/models';
+import { RecentService } from '../../core/recent.service';
 import { CanDirective, NumPipe } from '../../shared/directives';
 import { DbBadge, EmptyState, Icon } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
@@ -24,6 +25,7 @@ export class ExplorerPage {
   private readonly api = inject(ConnectionsApi);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  private readonly recent = inject(RecentService);
 
   protected readonly dbMeta = DB_META;
   protected readonly limits = [25, 50, 100, 200, 500];
@@ -116,6 +118,7 @@ export class ExplorerPage {
       next: (list) => {
         if (this.schema() !== schema) return;
         this.tables.set(list);
+        this.remember(null);
         const match = table && list.find((t) => t.name.toLowerCase() === table.toLowerCase());
         if (match) this.pickTable(match.name);
         else this.syncUrl();
@@ -132,6 +135,7 @@ export class ExplorerPage {
     const schema = this.schema();
     if (!id || !schema) return;
     this.table.set(name);
+    this.remember(name);
     this.detail.set(null);
     this.preview.set(null);
     this.rowCount.set(null);
@@ -224,6 +228,35 @@ export class ExplorerPage {
     this.preview.set(null);
     this.rowCount.set(null);
     this.tableSearch.set('');
+  }
+
+  /** The connection and schema (or the table) in the command palette's recent items, to find them again. */
+  private remember(table: string | null): void {
+    const c = this.connection();
+    const schema = this.schema();
+    if (!c || !schema) return;
+    const place = { connectionId: c.id, connectionName: c.name, schema };
+    if (table) {
+      this.recent.add({
+        kind: 'table',
+        key: `table:${c.id}:${schema}:${table}`,
+        label: table,
+        hint: `Table · ${c.name} · ${schema}`,
+        link: '/explorer',
+        query: { connection: c.id, schema, table },
+        place,
+      });
+    } else {
+      this.recent.add({
+        kind: 'connection',
+        key: `connection:${c.id}`,
+        label: c.name,
+        hint: `${DB_META[c.type].label} · ${schema}`,
+        link: '/explorer',
+        query: { connection: c.id, schema },
+        place,
+      });
+    }
   }
 
   private syncUrl(): void {

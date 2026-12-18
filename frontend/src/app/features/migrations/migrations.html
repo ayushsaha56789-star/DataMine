@@ -45,7 +45,7 @@
     />
   </section>
 
-  <div class="card toolbar filters">
+  <div class="card filters">
     <div class="seg">
       @for (f of filters; track $index) {
         <button [class.active]="status() === f" (click)="setStatus(f)">
@@ -56,16 +56,67 @@
         </button>
       }
     </div>
-    <div class="search-box grow">
-      <dm-icon name="search" />
-      <input
-        class="input sm"
-        placeholder="Search by name…"
-        [value]="search()"
-        (input)="onSearch($any($event.target).value)"
-      />
+    <div class="filter-row">
+      <select class="select sm pick-engine" aria-label="Engine" (change)="setEngine($any($event.target).value)">
+        <option value="" [selected]="!engine()">All engines</option>
+        @for (e of engines; track e) {
+          <option [value]="e" [selected]="engine() === e">{{ dbMeta[e].label }}</option>
+        }
+      </select>
+      @if (connections(); as list) {
+        @if (list.length) {
+          <select
+            class="select sm pick-conn"
+            aria-label="Connection"
+            (change)="setConnection($any($event.target).value)"
+          >
+            <option value="" [selected]="!connection()">All connections</option>
+            @for (c of list; track c.id) {
+              <option [value]="c.id" [selected]="connection() === c.id">{{ c.name }}</option>
+            }
+          </select>
+        }
+      }
+      <div class="search-box">
+        <dm-icon name="search" />
+        <input
+          class="input sm"
+          type="search"
+          placeholder="Search by name…"
+          aria-label="Search migrations"
+          [value]="search()"
+          (input)="onSearch($any($event.target).value)"
+        />
+      </div>
     </div>
   </div>
+
+  @if (outcome(); as o) {
+    <div class="callout warning outcome">
+      <dm-icon name="rule" />
+      <div class="callout-body">
+        <strong>
+          {{ bulkMeta[o.action].label }}: {{ o.succeeded }} {{ bulkMeta[o.action].done }}, {{ o.failed }}
+          {{ o.failed === 1 ? 'was' : 'were' }} not
+        </strong>
+        <ul>
+          @for (r of o.results; track r.id) {
+            @if (!r.ok) {
+              <li>
+                @if (r.name && r.status) {
+                  <a [routerLink]="['/migrations', r.id]">{{ r.name }}</a>
+                } @else {
+                  <span>{{ r.name ?? 'Migration ' + r.id }}</span>
+                }
+                <span class="text-3">: {{ r.message }}</span>
+              </li>
+            }
+          }
+        </ul>
+      </div>
+      <button class="icon-btn" (click)="outcome.set(null)" aria-label="Close"><dm-icon name="close" /></button>
+    </div>
+  }
 
   @if (error()) {
     <div class="callout danger">
@@ -79,8 +130,12 @@
     }
   } @else if (page()!.content.length === 0) {
     <div class="card">
-      @if (status() || search()) {
-        <dm-empty icon="search_off" title="Nothing here" text="No migration matches this filter." />
+      @if (filtered()) {
+        <dm-empty icon="search_off" title="Nothing here" text="No migration matches this filter.">
+          <button class="btn btn-sm btn-outline" (click)="clearFilters()">
+            <dm-icon name="filter_alt_off" /> Clear the filters
+          </button>
+        </dm-empty>
       } @else {
         <dm-empty
           icon="rocket_launch"
@@ -94,65 +149,89 @@
       }
     </div>
   } @else {
-    <div class="list stagger">
+    @if (canRun) {
+      <div class="list-head">
+        <label class="row gap-8 small">
+          <input
+            type="checkbox"
+            class="check"
+            [checked]="allPicked()"
+            [indeterminate]="!allPicked() && selected().size > 0"
+            (change)="toggleAll()"
+          />
+          @if (selected().size) {
+            <strong>{{ selected().size }} selected</strong>
+          } @else {
+            <span class="text-3">Select all {{ page()!.content.length }} on this page</span>
+          }
+        </label>
+      </div>
+    }
+    <div class="list stagger" [class.picking]="canRun">
       @for (m of page()!.content; track m.id; let i = $index) {
-        <a
-          class="mig card card-hover"
-          [routerLink]="['/migrations', m.id]"
-          [style.--i]="i"
-          [class.active]="m.status === 'RUNNING'"
-        >
-          <div class="route">
-            <dm-db-badge [type]="m.sourceType" size="md" />
-            <span class="arrow" [class.moving]="m.status === 'RUNNING'"><i></i><i></i><i></i></span>
-            <dm-db-badge [type]="m.targetType" size="md" />
-          </div>
-
-          <div class="main">
-            <div class="row gap-8 wrap">
-              <strong class="name ellipsis">{{ m.name }}</strong>
-              <dm-status [status]="m.status" />
-              @if (m.attempt > 1) {
-                <span class="chip outline" data-tip="Resumed after a stop or failure">attempt {{ m.attempt }}</span>
-              }
-              @if (m.nextRunAt) {
-                <span class="chip accent" [attr.data-tip]="'Next scheduled run: ' + (m.nextRunAt | dt)"
-                  ><dm-icon name="event_repeat" /> {{ until(m.nextRunAt) }}</span
-                >
-              }
-            </div>
-            <span class="small text-3 ellipsis">
-              {{ m.sourceConnectionName }}.<span class="mono">{{ m.sourceSchema }}</span> →
-              {{ m.targetConnectionName }}.<span class="mono">{{ m.targetSchema }}</span>
-            </span>
-            <dm-progress
-              [value]="m.progress"
-              [tone]="tone(m.status)"
-              [striped]="m.status === 'RUNNING'"
-              height="thin"
+        <div class="mig-row" [style.--i]="i" [class.picked]="selected().has(m.id)">
+          @if (canRun) {
+            <input
+              type="checkbox"
+              class="check"
+              [checked]="selected().has(m.id)"
+              (change)="toggle(m.id)"
+              [attr.aria-label]="'Select ' + m.name"
             />
-          </div>
+          }
+          <a class="mig card card-hover" [routerLink]="['/migrations', m.id]" [class.active]="m.status === 'RUNNING'">
+            <div class="route">
+              <dm-db-badge [type]="m.sourceType" size="md" />
+              <span class="arrow" [class.moving]="m.status === 'RUNNING'"><i></i><i></i><i></i></span>
+              <dm-db-badge [type]="m.targetType" size="md" />
+            </div>
 
-          <div class="nums">
-            <div>
-              <span class="stat-label">Rows</span>
-              <strong>{{ m.rowsWritten | num }}</strong>
-              <small class="text-3">of {{ m.rowsTotal | num }}</small>
+            <div class="main">
+              <div class="row gap-8 wrap">
+                <strong class="name ellipsis">{{ m.name }}</strong>
+                <dm-status [status]="m.status" />
+                @if (m.attempt > 1) {
+                  <span class="chip outline" data-tip="Resumed after a stop or failure">attempt {{ m.attempt }}</span>
+                }
+                @if (m.nextRunAt) {
+                  <span class="chip accent" [attr.data-tip]="'Next scheduled run: ' + (m.nextRunAt | dt)"
+                    ><dm-icon name="event_repeat" /> {{ until(m.nextRunAt) }}</span
+                  >
+                }
+              </div>
+              <span class="small text-3 ellipsis">
+                {{ m.sourceConnectionName }}.<span class="mono">{{ m.sourceSchema }}</span> →
+                {{ m.targetConnectionName }}.<span class="mono">{{ m.targetSchema }}</span>
+              </span>
+              <dm-progress
+                [value]="m.progress"
+                [tone]="tone(m.status)"
+                [striped]="m.status === 'RUNNING'"
+                height="thin"
+              />
             </div>
-            <div>
-              <span class="stat-label">Tables</span>
-              <strong>{{ m.tablesCompleted }}/{{ m.tableCount }}</strong>
+
+            <div class="nums">
+              <div>
+                <span class="stat-label">Rows</span>
+                <strong>{{ m.rowsWritten | num }}</strong>
+                <small class="text-3">of {{ m.rowsTotal | num }}</small>
+              </div>
+              <div>
+                <span class="stat-label">Tables</span>
+                <strong>{{ m.tablesCompleted }}/{{ m.tableCount }}</strong>
+              </div>
+              <div class="hide-sm">
+                <span class="stat-label">{{ m.startedAt ? 'Started' : 'Created' }}</span>
+                <strong class="small">{{ m.startedAt ?? m.createdAt | ago }}</strong>
+                @if (m.durationMs) {
+                  <small class="text-3">{{ m.durationMs | duration }}</small>
+                }
+              </div>
+              <div class="pct">{{ m.progress.toFixed(0) }}%</div>
             </div>
-            <div class="hide-sm">
-              <span class="stat-label">{{ m.startedAt ? 'Started' : 'Created' }}</span>
-              <strong class="small">{{ m.startedAt ?? m.createdAt | ago }}</strong>
-              @if (m.durationMs) {
-                <small class="text-3">{{ m.durationMs | duration }}</small>
-              }
-            </div>
-            <div class="pct">{{ m.progress.toFixed(0) }}%</div>
-          </div>
-        </a>
+          </a>
+        </div>
       }
     </div>
     <dm-pager
@@ -160,7 +239,42 @@
       [size]="page()!.size"
       [totalPages]="page()!.totalPages"
       [totalElements]="page()!.totalElements"
-      (pageChange)="load($event)"
+      (pageChange)="goTo($event)"
     />
+  }
+
+  @if (selected().size) {
+    <div class="bulk-bar" role="toolbar" aria-label="Change the selected migrations" animate.enter="a-pop-in">
+      <span class="count"
+        ><strong>{{ selected().size }}</strong> selected</span
+      >
+      @for (a of actions; track a) {
+        @if (allowed(a)) {
+          <button
+            class="btn btn-sm"
+            [class.btn-danger]="a === 'DELETE'"
+            [class.btn-ghost]="a !== 'DELETE'"
+            [disabled]="!targets()[a].length || busy()"
+            (click)="apply(a)"
+            [attr.data-tip]="
+              targets()[a].length === selected().size
+                ? null
+                : targets()[a].length + ' of the ' + selected().size + ' can be ' + bulkMeta[a].done
+            "
+          >
+            @if (busy() === a) {
+              <span class="spinner"></span>
+            } @else {
+              <dm-icon [name]="bulkMeta[a].icon" />
+            }
+            {{ bulkMeta[a].label }}
+            <span class="n">{{ targets()[a].length }}</span>
+          </button>
+        }
+      }
+      <button class="icon-btn" (click)="clearSelection()" aria-label="Clear the selection" data-tip="Clear (Esc)">
+        <dm-icon name="close" />
+      </button>
+    </div>
   }
 </div>

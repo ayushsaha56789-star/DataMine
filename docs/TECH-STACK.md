@@ -61,7 +61,9 @@ releases when the project started (December 2026).
 
 Charts, animations and the design system are written in-house (SVG + CSS), so no heavy UI kit is needed. The SQL
 workspace's editor is in-house too: a `<textarea>` over a highlighted copy of its text, with completion, so no
-editor library is needed and the browser's own undo, selection and accessibility stay.
+editor library is needed and the browser's own undo, selection and accessibility stay. The migration report is a
+page styled for print (`@media print`): the browser's own "Save as PDF" makes the PDF, so no PDF library is needed
+either. Keyboard shortcuts and the command palette's search use only Angular and RxJS.
 Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
 uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle; its
 SQL workspace answers with a small SQL engine written for the demo (one table per query, each engine's dialect and

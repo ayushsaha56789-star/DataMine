@@ -95,6 +95,12 @@ export class PaletteService {
   }
 }
 
+/** The list of keyboard shortcuts ("?"). */
+@Injectable({ providedIn: 'root' })
+export class ShortcutsService {
+  readonly open = signal(false);
+}
+
 // ── Confetti (canvas burst, respects reduced motion) ──────────
 @Injectable({ providedIn: 'root' })
 export class ConfettiService {

@@ -31,15 +31,20 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
   and completion, a results grid to sort, filter and copy, CSV and JSON, history and saved queries (private or
   shared). One statement that reads at a time, checked before it runs and run in a transaction that is rolled
   back, with time and row limits; every query is audited.
+* **Work faster**: the command palette (Ctrl+K) finds migrations, connections, tables, saved queries and
+  schedules as you type, and keeps what you opened lately; keyboard shortcuts (`?` lists them); several
+  migrations started, resumed, stopped or deleted at once; migrations filtered by engine and connection; and a
+  migration report to print or save as PDF, with its tables as CSV.
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
   a demo mode that runs entirely in the browser.
 
 > Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
-> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity) is being built: keeping targets in sync, schedules,
-> notifications, data compare and the SQL workspace are done; search, bulk actions, shortcuts and reports come
-> next: see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
+> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity) is built: keeping targets in sync, schedules,
+> notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports; its release
+> notes are being finished: see [docs/PLAN.md](docs/PLAN.md). Later work is in the
+> [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 

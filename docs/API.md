@@ -436,7 +436,10 @@ Newest first. Connection names are copied when the run happens, so history still
 
 ## Data migration — `migration-service` (Spring Batch)
 
-* `GET /api/migrations?status=&search=&page=&size=` → page of `MigrationSummary` (`MIGRATION_READ`)
+* `GET /api/migrations?status=&search=&engine=&connection=&page=&size=` → page of `MigrationSummary`, newest first
+  (`MIGRATION_READ`). `search` matches the name, the two connections' names and the two schemas, in any case;
+  `engine` (`ORACLE`, `SQLSERVER`, `POSTGRESQL` or `DB2`, else `400`) and `connection` (a connection's id) match the
+  source or the target
 * `GET /api/migrations/{id}` → `MigrationDetail` (`MIGRATION_READ`)
 * `POST /api/migrations` → `201 MigrationDetail` (`MIGRATION_RUN` + `CONNECTION_USE`)
 * `POST /api/migrations/{id}/start` → `MigrationDetail` — first run of a draft, or a fresh run (from zero) of a
@@ -450,6 +453,8 @@ Newest first. Connection names are copied when the run happens, so history still
   or running (`409`); `404` for a `tableId` that is not an incremental table of the migration (`MIGRATION_RUN`)
 * `DELETE /api/migrations/{id}` → `204` (not while queued or running; `MIGRATION_RUN`); its schedule and run history
   go with it
+* `POST /api/migrations/bulk` → `BulkResult`: start, resume, stop or delete several migrations at once, below
+  (`MIGRATION_RUN`; `START` and `RESUME` also need `CONNECTION_USE`)
 * `GET /api/migrations/{id}/runs?page=&size=` → page of `Run`, newest first (20 a page; `MIGRATION_READ`), below
 * `GET /api/migrations/schedules` → `[ScheduleItem]`, every schedule (`MIGRATION_READ`), below
 * `POST /api/migrations/schedules/preview` → `SchedulePreview`: a `ScheduleRequest` checked and put in words, with
@@ -615,6 +620,39 @@ or `SKIPPED` and `NOT_STARTED` (then `run` is null and `message` says why). A re
 `tables` empty = all tables of the source schema. `targetTable` null = derived with `nameCase`.
 `loadMode`: `APPEND | TRUNCATE_INSERT | UPSERT`. `maxErrorRows`: rows per table that may be skipped (logged) before
 the table fails. A table entry may also name an `incrementalColumn` (above).
+
+### Several migrations at once
+
+`POST /api/migrations/bulk` with `{ "action": "STOP", "ids": [12, 15, 99] }` does what each migration's own endpoint
+does, one migration after the other, and says how each went:
+
+| `action` | Same as | For a migration that is |
+|---|---|---|
+| `START` | `POST /{id}/start` (a fresh run) | not queued, running or stopping |
+| `RESUME` | `POST /{id}/restart` | `FAILED` or `STOPPED` |
+| `STOP` | `POST /{id}/stop` | `QUEUED` or `RUNNING` |
+| `DELETE` | `DELETE /{id}` | not queued, running or stopping |
+
+```json
+{
+  "action": "STOP",
+  "succeeded": 1,
+  "failed": 2,
+  "results": [
+    { "id": 12, "name": "Orders nightly", "ok": true, "status": "STOPPING", "message": null },
+    { "id": 15, "name": "Products to Db2", "ok": false, "status": "DRAFT",
+      "message": "Only a queued or running migration can be stopped (this one is DRAFT)" },
+    { "id": 99, "name": null, "ok": false, "status": null, "message": "Migration 99 was not found" }
+  ]
+}
+```
+
+* 1 to 100 ids (else `400` "Choose 1 to 100 migrations"); an id given twice counts once, and the order is kept.
+* A migration that cannot be changed does not hold up the others: it comes back with `ok: false`, its status now
+  and the reason (the message its own endpoint gives). The answer is `200` even when some were not changed.
+* `START` or `RESUME` without `CONNECTION_USE`: `403` "Starting or resuming migrations also needs the permission to
+  use connections", and nothing is done.
+* Each change is audited as its own endpoint audits it.
 
 ### Transforming data while migrating (optional, per table)
 

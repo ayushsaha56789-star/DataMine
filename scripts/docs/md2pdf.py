@@ -311,7 +311,11 @@ def parse(md_text):
         while i < len(lines) and lines[i].strip() and not re.match(r"^\s*(#|\||```|[*-]\s|\d+\.\s|<!--)", lines[i]):
             para.append(lines[i].strip())
             i += 1
-        story.append(Paragraph(inline(" ".join(para)), S["body"]))
+        text = " ".join(para)
+        # a paragraph in bold only ("**Phase 14 - ...**") introduces what follows: never left alone at a page end
+        lead = re.fullmatch(r"\*\*[^*]+\*\*", text)
+        style = ParagraphStyle("body-lead", parent=S["body"], keepWithNext=1) if lead else S["body"]
+        story.append(Paragraph(inline(text), style))
     return story
 
 

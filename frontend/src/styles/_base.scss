@@ -199,6 +199,23 @@ dm-icon {
   mix-blend-mode: normal;
 }
 
+// Printing (the migration report): white paper, no backdrop, no floating parts.
+@media print {
+  @page {
+    margin: 14mm 12mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  dm-bg,
+  dm-toasts,
+  dm-confirm-host,
+  .no-print {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

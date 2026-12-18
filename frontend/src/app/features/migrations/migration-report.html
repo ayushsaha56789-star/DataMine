@@ -1,0 +1,353 @@
+<div class="report-page">
+  <nav class="report-bar no-print" aria-label="Report">
+    <a class="btn btn-ghost" [routerLink]="['/migrations', id]"
+      ><dm-icon name="arrow_back" /> Back<span class="long"> to the migration</span></a
+    >
+    <span class="grow"></span>
+    @if (m()) {
+      <button class="btn btn-ghost" (click)="downloadCsv()" data-tip="The tables, one row each, for a spreadsheet">
+        <dm-icon name="download" /> Download CSV
+      </button>
+      <button class="btn btn-primary" (click)="print()" [disabled]="!ready()">
+        @if (ready()) {
+          <dm-icon name="print" />
+        } @else {
+          <span class="spinner"></span>
+        }
+        Print or save as PDF
+      </button>
+    }
+  </nav>
+
+  @if (missing()) {
+    <div class="paper notice">
+      <h1>Migration {{ id }} was not found</h1>
+      <p>It may have been deleted.</p>
+      <a class="btn btn-primary no-print" routerLink="/migrations">All migrations</a>
+    </div>
+  } @else if (error(); as err) {
+    <div class="paper notice">
+      <h1>The report could not be made</h1>
+      <p>{{ err }}</p>
+      <button class="btn btn-primary no-print" (click)="load()"><dm-icon name="refresh" /> Try again</button>
+    </div>
+  } @else if (m(); as mig) {
+    <article class="paper" aria-labelledby="report-title">
+      <header class="doc-head">
+        <span class="brand"><dm-logo [size]="26" /> DataMine</span>
+        <span class="stamp">Migration report · {{ generated() }}</span>
+      </header>
+
+      <h1 id="report-title">{{ mig.name }}</h1>
+      @if (mig.description) {
+        <p class="lead">{{ mig.description }}</p>
+      }
+
+      <div class="verdict" [attr.data-tone]="verdictTone()">
+        <span class="pill">{{ statusMeta[mig.status].label }}</span>
+        <p>{{ verdict() }}</p>
+      </div>
+
+      <section class="ends" aria-label="Source and target">
+        <div class="end">
+          <span class="cap">From</span>
+          <strong>{{ mig.sourceConnectionName }}</strong>
+          <span>{{ db[mig.sourceType].label }} · schema {{ mig.sourceSchema }}</span>
+        </div>
+        <span class="arrow" aria-hidden="true">→</span>
+        <div class="end">
+          <span class="cap">To</span>
+          <strong>{{ mig.targetConnectionName }}</strong>
+          <span>{{ db[mig.targetType].label }} · schema {{ mig.targetSchema }}</span>
+        </div>
+      </section>
+
+      <dl class="facts">
+        <div>
+          <dt>Run</dt>
+          <dd>{{ mig.run || '—' }}{{ mig.attempt > 1 ? ' (attempt ' + mig.attempt + ')' : '' }}</dd>
+        </div>
+        <div>
+          <dt>Started</dt>
+          <dd>{{ date(mig.startedAt) }}</dd>
+        </div>
+        <div>
+          <dt>Ended</dt>
+          <dd>{{ date(mig.endedAt) }}</dd>
+        </div>
+        <div>
+          <dt>Took</dt>
+          <dd>{{ duration(mig.durationMs) }}</dd>
+        </div>
+        <div>
+          <dt>Started by</dt>
+          <dd>{{ mig.startedBy || '—' }}</dd>
+        </div>
+        <div>
+          <dt>Tables done</dt>
+          <dd>{{ mig.tablesCompleted }} of {{ mig.tableCount }}</dd>
+        </div>
+        <div>
+          <dt>Rows read</dt>
+          <dd>{{ num(mig.rowsRead) }}</dd>
+        </div>
+        <div>
+          <dt>Rows written</dt>
+          <dd>
+            {{ num(mig.rowsWritten) }}
+            @if (mig.options.loadMode === 'UPSERT' && mig.rowsUpdated) {
+              <small>({{ num(mig.rowsUpdated) }} updated)</small>
+            }
+          </dd>
+        </div>
+        <div>
+          <dt>Rows skipped</dt>
+          <dd>{{ num(mig.rowsSkipped) }}</dd>
+        </div>
+        <div>
+          <dt>Speed</dt>
+          <dd>{{ mig.rowsPerSecond ? num(mig.rowsPerSecond) + ' rows/s' : '—' }}</dd>
+        </div>
+        <div>
+          <dt>Warnings</dt>
+          <dd>{{ num(mig.warnings) }}</dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>{{ date(mig.createdAt) }} by {{ mig.createdBy }}</dd>
+        </div>
+      </dl>
+
+      <h2>Tables</h2>
+      @if (mig.tables.length) {
+        <table class="data">
+          <thead>
+            <tr>
+              <th scope="col">Table</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="n">Read</th>
+              <th scope="col" class="n">Written</th>
+              <th scope="col" class="n">Skipped</th>
+              <th scope="col" class="n">In target</th>
+              <th scope="col">Row count</th>
+              @if (compare()) {
+                <th scope="col">Data</th>
+              }
+              <th scope="col" class="n">Took</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (t of mig.tables; track t.id) {
+              @let c = compareOf(t);
+              <tr [class.has-note]="!!t.errorMessage">
+                <td class="tname">
+                  <span class="mono">{{ t.sourceTable }}</span>
+                  @if (t.targetTable !== t.sourceTable) {
+                    <span class="to mono">→ {{ t.targetTable }}</span>
+                  }
+                  @if (settingsOf(t).length || t.incrementalColumn) {
+                    <small class="settings">
+                      {{ settingsOf(t).join(' · ')
+                      }}{{
+                        t.incrementalColumn
+                          ? (settingsOf(t).length ? ' · ' : '') + 'new rows by ' + t.incrementalColumn
+                          : ''
+                      }}
+                    </small>
+                  }
+                </td>
+                <td>
+                  <span class="pill" [attr.data-tone]="tone(taskMeta[t.status].cls)">{{
+                    taskMeta[t.status].label
+                  }}</span>
+                </td>
+                <td class="n">{{ num(t.rowsRead) }}</td>
+                <td class="n">{{ num(t.rowsWritten) }}</td>
+                <td class="n">{{ t.rowsSkipped ? num(t.rowsSkipped) : '' }}</td>
+                <td class="n">{{ t.targetRowCount == null ? '' : num(t.targetRowCount) }}</td>
+                <td>
+                  @if (t.validation === 'MATCH') {
+                    <span class="pill" data-tone="ok">match</span>
+                  } @else if (t.validation === 'MISMATCH') {
+                    <span class="pill" data-tone="bad">differ</span>
+                  } @else {
+                    <span class="faint">—</span>
+                  }
+                </td>
+                @if (compare()) {
+                  <td>
+                    @if (c) {
+                      <span class="pill" [attr.data-tone]="tone(compareMeta[c.status].cls)">{{
+                        compareMeta[c.status].label
+                      }}</span>
+                    } @else {
+                      <span class="faint">—</span>
+                    }
+                  </td>
+                }
+                <td class="n">{{ t.durationMs == null ? '' : duration(t.durationMs) }}</td>
+              </tr>
+              @if (t.errorMessage) {
+                <tr class="note bad">
+                  <td [attr.colspan]="compare() ? 9 : 8">{{ t.errorMessage }}</td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      } @else {
+        <p class="faint">No tables.</p>
+      }
+
+      @if (compare(); as cmp) {
+        <h2>Latest data compare</h2>
+        <p class="para">
+          {{ compareSentence() }} Started {{ date(cmp.comparison.startedAt) }}
+          {{ cmp.comparison.afterRun ? 'after the run' : 'by ' + (cmp.comparison.startedBy || 'a user') }}; it took
+          {{ duration(cmp.comparison.durationMs) }}.
+        </p>
+        @if (cmp.tables.length) {
+          <table class="data">
+            <thead>
+              <tr>
+                <th scope="col">Table</th>
+                <th scope="col">Compared by</th>
+                <th scope="col">Result</th>
+                <th scope="col" class="n">Matching</th>
+                <th scope="col" class="n">Missing</th>
+                <th scope="col" class="n">Different</th>
+                <th scope="col" class="n">Extra</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (t of cmp.tables; track t.id) {
+                <tr [class.has-note]="!!t.message">
+                  <td class="tname">
+                    <span class="mono">{{ t.targetTable }}</span>
+                  </td>
+                  <td>{{ t.method === 'KEYS' ? 'primary key' : t.method === 'COUNT' ? 'row count' : '—' }}</td>
+                  <td>
+                    <span class="pill" [attr.data-tone]="tone(compareMeta[t.status].cls)">{{
+                      compareMeta[t.status].label
+                    }}</span>
+                  </td>
+                  <td class="n">{{ num(t.matching) }}</td>
+                  <td class="n">{{ t.missing ? num(t.missing) : '' }}</td>
+                  <td class="n">{{ t.different ? num(t.different) : '' }}</td>
+                  <td class="n">{{ t.extra ? num(t.extra) : '' }}</td>
+                </tr>
+                @if (t.message) {
+                  <tr class="note" [class.bad]="t.status === 'FAILED'">
+                    <td colspan="7">{{ t.message }}</td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        }
+      }
+
+      <section class="keep">
+        <h2>Options</h2>
+        <dl class="facts opts">
+          @for (o of options(); track o.label) {
+            <div>
+              <dt>{{ o.label }}</dt>
+              <dd>{{ o.value }}</dd>
+            </div>
+          }
+        </dl>
+      </section>
+
+      <section class="keep">
+        <h2>Recent runs</h2>
+        @if (runs(); as list) {
+          @if (list.length) {
+            <table class="data">
+              <thead>
+                <tr>
+                  <th scope="col">Run</th>
+                  <th scope="col">Started</th>
+                  <th scope="col">By</th>
+                  <th scope="col">Result</th>
+                  <th scope="col" class="n">Rows written</th>
+                  <th scope="col" class="n">Warnings</th>
+                  <th scope="col" class="n">Took</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (r of list; track r.id) {
+                  <tr [class.has-note]="!!r.message">
+                    <td>{{ r.run ?? '—' }}{{ r.attempts > 1 ? ' (' + r.attempts + ' attempts)' : '' }}</td>
+                    <td>{{ date(r.startedAt) }}</td>
+                    <td>{{ r.trigger === 'SCHEDULE' ? 'schedule' : r.startedBy || '—' }}</td>
+                    <td>
+                      <span class="pill" [attr.data-tone]="tone(outcomeMeta[r.outcome].cls)">{{
+                        outcomeMeta[r.outcome].label
+                      }}</span>
+                    </td>
+                    <td class="n">
+                      {{ r.outcome === 'SKIPPED' || r.outcome === 'NOT_STARTED' ? '' : num(r.rowsWritten) }}
+                    </td>
+                    <td class="n">{{ r.warnings ? num(r.warnings) : '' }}</td>
+                    <td class="n">{{ r.durationMs == null ? '' : duration(r.durationMs) }}</td>
+                  </tr>
+                  @if (r.message) {
+                    <tr class="note" [class.bad]="r.outcome === 'FAILED' || r.outcome === 'NOT_STARTED'">
+                      <td colspan="7">{{ r.message }}</td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          } @else {
+            <p class="faint">No runs yet.</p>
+          }
+        } @else {
+          <p class="faint"><span class="spinner"></span> Reading the runs…</p>
+        }
+      </section>
+
+      <h2>Warnings and errors of the latest run</h2>
+      @if (ready()) {
+        @if (problems().length) {
+          @if (problemsHidden()) {
+            <p class="faint">
+              The newest {{ problems().length }} are shown; {{ num(problemsHidden()) }} earlier ones are left out.
+            </p>
+          }
+          <ul class="problems">
+            @for (l of problems(); track l.id) {
+              <li>
+                <span class="pill" [attr.data-tone]="l.level === 'ERROR' ? 'bad' : 'warn'">{{
+                  l.level === 'ERROR' ? 'error' : 'warning'
+                }}</span>
+                <span class="when">{{ date(l.timestamp) }}</span>
+                @if (l.table) {
+                  <span class="mono tbl">{{ l.table }}</span>
+                }
+                <span class="msg">{{ l.message }}</span>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p class="faint">None.</p>
+        }
+        @if (logsPartial()) {
+          <p class="faint">The log is too long to read whole here; open the migration for all of it.</p>
+        }
+      } @else {
+        <p class="faint"><span class="spinner"></span> Reading the log…</p>
+      }
+
+      <footer class="doc-foot">
+        Made {{ generated() }}{{ preparedBy() ? ' by ' + preparedBy() : '' }} from DataMine. Figures are as of that
+        time.
+      </footer>
+    </article>
+  } @else {
+    <div class="paper notice" aria-busy="true">
+      <p class="faint"><span class="spinner"></span> Making the report…</p>
+    </div>
+  }
+</div>

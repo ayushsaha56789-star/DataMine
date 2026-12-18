@@ -130,7 +130,7 @@ jobs:
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
       - name: SQL workspace through the API
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (63 checks)
+      - name: Browser test (78 checks)
         working-directory: tests
         run: |
           npm ci
@@ -195,7 +195,7 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (63 checks)
+      - name: Browser test (78 checks)
         working-directory: tests
         env:
           SAMPLE_HOST: host.docker.internal

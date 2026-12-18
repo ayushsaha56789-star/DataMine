@@ -697,6 +697,27 @@ export interface MigrationSummary {
   nextRunAt?: string | null;
 }
 
+/** One action on several migrations: START a fresh run, RESUME a failed or stopped one, STOP, DELETE. */
+export type BulkAction = 'START' | 'RESUME' | 'STOP' | 'DELETE';
+
+export interface BulkItem {
+  id: number;
+  /** Null when there is no migration with this id. */
+  name: string | null;
+  ok: boolean;
+  /** Its status afterwards; null once deleted. */
+  status: MigrationStatus | null;
+  /** Why it was not changed. */
+  message: string | null;
+}
+
+export interface BulkResult {
+  action: BulkAction;
+  succeeded: number;
+  failed: number;
+  results: BulkItem[];
+}
+
 export interface TableTask {
   id: number;
   sourceTable: string;

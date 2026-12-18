@@ -10,6 +10,13 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.LoginPage),
   },
   {
+    // a page to print: outside the shell (no sidebar or top bar)
+    path: 'migrations/:id/report',
+    canActivate: [authGuard, permissionGuard('MIGRATION_READ')],
+    title: 'Migration report · DataMine',
+    loadComponent: () => import('./features/migrations/migration-report').then((m) => m.MigrationReportPage),
+  },
+  {
     path: '',
     canActivate: [authGuard],
     loadComponent: () => import('./layout/shell').then((m) => m.Shell),

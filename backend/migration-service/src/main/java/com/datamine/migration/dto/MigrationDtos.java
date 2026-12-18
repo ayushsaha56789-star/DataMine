@@ -356,4 +356,32 @@ public final class MigrationDtos {
 
     public record PreviewResponse(
             String sourceTable, String targetTable, List<PreviewColumn> columns, List<PreviewRow> rows) {}
+
+    /** What one request does to several migrations. */
+    public enum BulkAction {
+        /** A fresh run of each, as {@code POST /{id}/start} (a draft's first run). */
+        START,
+        /** A failed or stopped run continues where it left off, as {@code POST /{id}/restart}. */
+        RESUME,
+        STOP,
+        DELETE
+    }
+
+    public record BulkRequest(
+            @NotNull(message = "Choose start, resume, stop or delete")
+            BulkAction action,
+
+            @NotNull(message = "Choose the migrations")
+            @Size(min = 1, max = 100, message = "Choose 1 to 100 migrations")
+            List<@NotNull(message = "Choose the migrations") Long> ids) {}
+
+    /**
+     * @param name null when there is no migration with this id
+     * @param status its status afterwards; null once deleted, or when there is no such migration
+     * @param message why it was not changed: what its own endpoint would have answered
+     */
+    public record BulkItem(Long id, String name, boolean ok, MigrationStatus status, String message) {}
+
+    /** One result per migration, in the order asked (each id once). */
+    public record BulkResult(BulkAction action, int succeeded, int failed, List<BulkItem> results) {}
 }

@@ -9,6 +9,8 @@ import {
   AppNotification,
   AuditEventDto,
   AuditQuery,
+  BulkAction,
+  BulkResult,
   ComparisonDetail,
   ComparisonSummary,
   ConnectionDto,
@@ -201,11 +203,23 @@ export class MigrationsApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.apiBase}/migrations`;
 
+  /** `engine` and `connection` match either side of a migration. */
   list(
-    p: { status?: string; search?: string; page?: number; size?: number } = {},
+    p: {
+      status?: string;
+      search?: string;
+      engine?: DatabaseType;
+      connection?: string;
+      page?: number;
+      size?: number;
+    } = {},
     o: Opts = {},
   ): Observable<Page<MigrationSummary>> {
     return this.http.get<Page<MigrationSummary>>(this.base, { params: toParams(p), ...o });
+  }
+  /** One action on several migrations, each as through its own button, with a result per migration. */
+  bulk(action: BulkAction, ids: number[]): Observable<BulkResult> {
+    return this.http.post<BulkResult>(`${this.base}/bulk`, { action, ids });
   }
   get(id: number | string, o: Opts = {}): Observable<MigrationDetail> {
     return this.http.get<MigrationDetail>(`${this.base}/${id}`, o);

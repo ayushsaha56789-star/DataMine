@@ -8,6 +8,9 @@ import { DEFAULT_CONNECTION_TYPES } from '../core/db-meta';
 import {
   AppNotification,
   ApplyRequest,
+  BulkAction,
+  BulkItem,
+  BulkResult,
   CellValue,
   ColumnMapping,
   CompareSample,
@@ -4009,10 +4012,26 @@ on('GET', '/migrations/stats', ({ user }) => {
 on('GET', '/migrations', ({ user, q }) => {
   need(user, 'MIGRATION_READ');
   const s = (q('search') ?? '').toLowerCase();
+  const engine = q('engine')?.toUpperCase() || null;
+  if (engine && !['ORACLE', 'SQLSERVER', 'POSTGRESQL', 'DB2'].includes(engine))
+    throw new Problem(400, `Unknown engine '${q('engine')}': use ORACLE, SQLSERVER, POSTGRESQL or DB2`);
+  const conn = q('connection') || null;
   return page(
     S.migrations
+      .filter(
+        (m) =>
+          (!engine || m.sourceType === engine || m.targetType === engine) &&
+          (!conn || m.sourceConnectionId === conn || m.targetConnectionId === conn),
+      )
       .map(summary)
-      .filter((m) => (!q('status') || m.status === q('status')) && (!s || m.name.toLowerCase().includes(s))),
+      .filter(
+        (m) =>
+          (!q('status') || m.status === q('status')) &&
+          (!s ||
+            [m.name, m.sourceConnectionName, m.targetConnectionName, m.sourceSchema, m.targetSchema].some((v) =>
+              v.toLowerCase().includes(s),
+            )),
+      ),
     q,
   );
 });
@@ -4040,38 +4059,92 @@ on('GET', '/migrations/:id/logs', ({ user, m, q }) => {
   const after = Number(q('afterId') ?? 0);
   return mig.logs.filter((l) => l.id > after).slice(0, 500);
 });
-on('POST', '/migrations/:id/start', ({ user, m }) => {
-  need(user, 'MIGRATION_RUN', 'CONNECTION_USE');
-  const mig = migration(m[1]);
+// Start, stop, resume and delete: one migration each, shared by their own routes and the bulk action.
+function startOne(mig: SimMigration, user: MockUser): void {
   tick(mig);
   if (ACTIVE.includes(mig.status)) throw new Problem(409, 'The migration is already running');
   checkNoCompare(mig, 'wait for it or stop it');
   beginRun(mig, user, true);
   mig.status = 'QUEUED';
   audit(user.username, 'migration-service', 'MIGRATION_START', mig.name);
-  return detail(mig);
-});
-on('POST', '/migrations/:id/stop', ({ user, m }) => {
-  need(user, 'MIGRATION_RUN');
-  const mig = migration(m[1]);
+}
+function stopOne(mig: SimMigration, user: MockUser): void {
   tick(mig);
-  if (!ACTIVE.includes(mig.status)) throw new Problem(409, 'The migration is not running');
+  if (mig.status !== 'QUEUED' && mig.status !== 'RUNNING')
+    throw new Problem(409, `Only a queued or running migration can be stopped (this one is ${mig.status})`);
   mig.status = 'STOPPING';
   mig.stopRequestedAt = now();
   mig.stoppedBy = user.username;
   log(mig, 'WARN', `Stop requested by ${user.username}`);
   audit(user.username, 'migration-service', 'MIGRATION_STOP', mig.name);
+}
+function resumeOne(mig: SimMigration, user: MockUser): void {
+  tick(mig);
+  if (mig.status !== 'FAILED' && mig.status !== 'STOPPED')
+    throw new Problem(
+      409,
+      `Only a failed or stopped run can be resumed (this one is ${mig.status}); use start for a fresh run`,
+    );
+  checkNoCompare(mig, 'wait for it or stop it');
+  beginRun(mig, user, false);
+  audit(user.username, 'migration-service', 'MIGRATION_RESTART', mig.name);
+}
+function deleteOne(mig: SimMigration, user: MockUser): void {
+  tick(mig);
+  if (ACTIVE.includes(mig.status))
+    throw new Problem(409, `Stop the migration before deleting it (it is ${mig.status})`);
+  checkNoCompare(mig, 'stop it before deleting');
+  S.migrations = S.migrations.filter((x) => x.id !== mig.id);
+  S.comparisons = comparisonsList().filter((x) => x.migrationId !== mig.id);
+  S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
+  S.runs = runsList().filter((x) => x.migrationId !== mig.id);
+  S.watches = watchesList().filter((x) => x.migrationId !== mig.id);
+  audit(user.username, 'migration-service', 'MIGRATION_DELETE', mig.name);
+}
+
+on('POST', '/migrations/bulk', ({ user, body }) => {
+  need(user, 'MIGRATION_RUN');
+  const action = String(body['action'] ?? '') as BulkAction;
+  const ids = body['ids'];
+  const errors: Record<string, string> = {};
+  if (!['START', 'RESUME', 'STOP', 'DELETE'].includes(action))
+    errors['action'] = 'Choose start, resume, stop or delete';
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100) errors['ids'] = 'Choose 1 to 100 migrations';
+  if (Object.keys(errors).length) throw invalid(errors);
+  if ((action === 'START' || action === 'RESUME') && !permissionsOf(user).includes('CONNECTION_USE'))
+    throw new Problem(403, 'Starting or resuming migrations also needs the permission to use connections');
+  const run = { START: startOne, RESUME: resumeOne, STOP: stopOne, DELETE: deleteOne }[action];
+  const results: BulkItem[] = [...new Set((ids as unknown[]).map(Number))].map((id) => {
+    const mig = S.migrations.find((x) => x.id === id);
+    if (!mig) return { id, name: null, ok: false, status: null, message: `Migration ${id} was not found` };
+    try {
+      run(mig, user);
+      return { id, name: mig.name, ok: true, status: action === 'DELETE' ? null : mig.status, message: null };
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      return { id, name: mig.name, ok: false, status: mig.status, message: e.message };
+    }
+  });
+  const succeeded = results.filter((r) => r.ok).length;
+  const result: BulkResult = { action, succeeded, failed: results.length - succeeded, results };
+  return ok(result, 500);
+});
+on('POST', '/migrations/:id/start', ({ user, m }) => {
+  need(user, 'MIGRATION_RUN', 'CONNECTION_USE');
+  const mig = migration(m[1]);
+  startOne(mig, user);
+  return detail(mig);
+});
+on('POST', '/migrations/:id/stop', ({ user, m }) => {
+  need(user, 'MIGRATION_RUN');
+  const mig = migration(m[1]);
+  stopOne(mig, user);
   return detail(mig);
 });
 on('POST', '/migrations/:id/restart', ({ user, m }) => {
   need(user, 'MIGRATION_RUN', 'CONNECTION_USE');
   const mig = migration(m[1]);
-  tick(mig);
-  if (mig.status !== 'FAILED' && mig.status !== 'STOPPED')
-    throw new Problem(409, 'Only a failed or stopped migration can be resumed');
-  checkNoCompare(mig, 'wait for it or stop it');
-  beginRun(mig, user, false);
-  audit(user.username, 'migration-service', 'MIGRATION_RESTART', mig.name);
+  resumeOne(mig, user);
   return detail(mig);
 });
 on('POST', '/migrations/:id/reset-incremental', ({ user, m, q }) => {
@@ -4107,15 +4180,7 @@ on('POST', '/migrations/:id/reset-incremental', ({ user, m, q }) => {
 on('DELETE', '/migrations/:id', ({ user, m }) => {
   need(user, 'MIGRATION_RUN');
   const mig = migration(m[1]);
-  tick(mig);
-  if (ACTIVE.includes(mig.status)) throw new Problem(409, 'Stop the migration before deleting it');
-  checkNoCompare(mig, 'stop it before deleting');
-  S.migrations = S.migrations.filter((x) => x.id !== mig.id);
-  S.comparisons = comparisonsList().filter((x) => x.migrationId !== mig.id);
-  S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
-  S.runs = runsList().filter((x) => x.migrationId !== mig.id);
-  S.watches = watchesList().filter((x) => x.migrationId !== mig.id);
-  audit(user.username, 'migration-service', 'MIGRATION_DELETE', mig.name);
+  deleteOne(mig, user);
   return noContent();
 });
 

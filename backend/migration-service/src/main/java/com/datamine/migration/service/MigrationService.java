@@ -383,13 +383,29 @@ public class MigrationService {
         });
     }
 
-    public PageResponse<MigrationSummary> list(String status, String search, Integer page, Integer size) {
+    /**
+     * @param engine migrations from or to this engine
+     * @param connection migrations from or to this connection (its id)
+     */
+    public PageResponse<MigrationSummary> list(
+            String status, String search, String engine, String connection, Integer page, Integer size) {
         MigrationStatus wanted = parseStatus(status);
+        DatabaseType onEngine = parseEngine(engine);
+        String onConnection = connection == null || connection.isBlank() ? null : connection.trim();
         String q =
                 search == null || search.isBlank() ? null : "%" + search.trim().toLowerCase(Locale.ROOT) + "%";
         Specification<Migration> spec = (root, query, cb) -> {
             List<Predicate> where = new ArrayList<>();
             if (wanted != null) where.add(cb.equal(root.get("status"), wanted));
+            if (onEngine != null) {
+                where.add(
+                        cb.or(cb.equal(root.get("sourceType"), onEngine), cb.equal(root.get("targetType"), onEngine)));
+            }
+            if (onConnection != null) {
+                where.add(cb.or(
+                        cb.equal(root.get("sourceConnectionId"), onConnection),
+                        cb.equal(root.get("targetConnectionId"), onConnection)));
+            }
             if (q != null) {
                 where.add(cb.or(
                         cb.like(cb.lower(root.get("name")), q),
@@ -491,6 +507,16 @@ public class MigrationService {
             return MigrationStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest("Unknown status '" + value.trim() + "'");
+        }
+    }
+
+    private static DatabaseType parseEngine(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return DatabaseType.valueOf(value.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest(
+                    "Unknown engine '" + value.trim() + "': use ORACLE, SQLSERVER, POSTGRESQL or DB2");
         }
     }
 }

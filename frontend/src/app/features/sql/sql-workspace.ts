@@ -25,6 +25,7 @@ import {
   TableSummary,
 } from '../../core/models';
 import { cellString, quoteIdent, toCsv, toTsv } from '../../core/sql-text';
+import { RecentService } from '../../core/recent.service';
 import { ConfirmService, ToastService } from '../../core/ui.services';
 import { AgoPipe, AutofocusDirective, NumPipe } from '../../shared/directives';
 import { Drawer } from '../../shared/overlays';
@@ -118,6 +119,7 @@ export class SqlWorkspacePage {
   private readonly confirm = inject(ConfirmService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly recent = inject(RecentService);
 
   protected readonly editor = viewChild.required(SqlEditor);
   protected readonly outcomeMeta = OUTCOME_META;
@@ -231,17 +233,22 @@ export class SqlWorkspacePage {
   constructor() {
     const q = this.route.snapshot.queryParamMap;
     const place = this.readPlace();
+    const savedId = Number(q.get('saved')) || null;
     this.connectionsApi.list({}, { context: silent() }).subscribe({
       next: (list) => {
         this.connections.set(list);
-        const wanted = q.get('connection') ?? place.connection;
-        const pick = list.find((c) => c.id === wanted) ?? (list.length === 1 ? list[0] : null);
-        if (pick)
-          this.pickConnection(
-            pick.id,
-            q.get('schema') ?? (wanted === place.connection ? place.schema : null),
-            q.get('table'),
-          );
+        const start = () => {
+          const wanted = q.get('connection') ?? place.connection;
+          const pick = list.find((c) => c.id === wanted) ?? (list.length === 1 ? list[0] : null);
+          if (pick)
+            this.pickConnection(
+              pick.id,
+              q.get('schema') ?? (wanted === place.connection ? place.schema : null),
+              q.get('table'),
+            );
+        };
+        if (savedId) this.openSavedById(savedId, start);
+        else start();
       },
       error: (e) => {
         this.connections.set([]);
@@ -577,7 +584,35 @@ export class SqlWorkspacePage {
 
   protected openSaved(s: SavedQuery, run = false): void {
     this.openedSaved.set(s);
+    this.recent.add({
+      kind: 'query',
+      key: `query:${s.id}`,
+      label: s.name,
+      hint: `Saved query${s.connectionName ? ' · ' + s.connectionName : ''}`,
+      link: '/sql',
+      query: { saved: String(s.id) },
+    });
     this.openEntry({ sql: s.sql, connectionId: s.connectionId, schema: s.schema }, run);
+  }
+
+  /** A saved query named in the address (the command palette links to it): opened, not run. */
+  private openSavedById(id: number, otherwise: () => void): void {
+    this.router.navigate([], { queryParams: { saved: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    this.api.saved({ context: silent() }).subscribe({
+      next: (list) => {
+        this.saved.set(list);
+        const s = list.find((x) => x.id === id);
+        if (!s) {
+          this.recent.remove(`query:${id}`);
+          this.toast.warn('That saved query is gone', 'It was deleted, or it is no longer shared.');
+          otherwise();
+          return;
+        }
+        if (!s.connectionId || !this.connections()?.some((c) => c.id === s.connectionId)) otherwise();
+        this.openSaved(s);
+      },
+      error: () => otherwise(),
+    });
   }
 
   /** Ctrl/Cmd+S: updates the saved query that is open (when it is yours), or asks for a name. */
