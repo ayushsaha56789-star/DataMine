@@ -70,6 +70,10 @@ public class MigrationRun {
     @Column(length = 2000)
     private String message;
 
+    /** Who asked the run to stop; null unless someone did. */
+    @Column(length = 100)
+    private String stoppedBy;
+
     protected MigrationRun() {}
 
     private MigrationRun(Long migrationId, Integer run, RunTrigger trigger, String startedBy, Instant startedAt) {
@@ -117,6 +121,11 @@ public class MigrationRun {
         outcome = RunOutcome.RUNNING;
         endedAt = null;
         message = null;
+        stoppedBy = null;
+    }
+
+    public void stopRequested(String by) {
+        this.stoppedBy = by;
     }
 
     /** An attempt ended; its running time adds up. */
@@ -124,7 +133,10 @@ public class MigrationRun {
         this.outcome = outcome;
         this.endedAt = at;
         this.activeMs += Math.max(0, attemptMs);
-        this.message = cut(message);
+        this.message = cut(
+                message == null && outcome == RunOutcome.STOPPED && stoppedBy != null
+                        ? "Stopped by " + stoppedBy
+                        : message);
     }
 
     public void totals(long read, long written, long updated, long skipped, int tables, int completed, int warnings) {
@@ -207,6 +219,10 @@ public class MigrationRun {
 
     public int getWarnings() {
         return warnings;
+    }
+
+    public String getStoppedBy() {
+        return stoppedBy;
     }
 
     public String getMessage() {

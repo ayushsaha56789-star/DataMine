@@ -23,7 +23,11 @@ public enum Permission {
     USER_MANAGE("Administration", "Manage users", "Create, edit, disable and delete users"),
     ROLE_MANAGE("Administration", "Manage roles", "Create, edit and delete roles and their permissions"),
     AUDIT_READ("Administration", "Read audit trail", "Read the audit trail of every service"),
-    SYSTEM_MONITOR("Administration", "Monitor system", "See the health of every microservice");
+    SYSTEM_MONITOR("Administration", "Monitor system", "See the health of every microservice"),
+    INTEGRATION_MANAGE(
+            "Administration",
+            "Manage integrations",
+            "Create, edit, test and delete webhooks, and read their delivery log");
 
     private final String group;
     private final String label;

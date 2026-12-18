@@ -6,6 +6,7 @@ import { catchError, delay, from, mergeMap, Observable, of, throwError, timer } 
 import { environment } from '../../environments/environment';
 import { DEFAULT_CONNECTION_TYPES } from '../core/db-meta';
 import {
+  AppNotification,
   ApplyRequest,
   CellValue,
   ColumnMapping,
@@ -13,6 +14,9 @@ import {
   ConnectionRequest,
   DATABASE_TYPES,
   DatabaseType,
+  DeliveryStatus,
+  EventType,
+  EventTypeInfo,
   MigrationDetail,
   MigrationRequest,
   MigrationSummary,
@@ -28,6 +32,9 @@ import {
   TablePlan,
   TableSpec,
   UserProfile,
+  Webhook,
+  WebhookDelivery,
+  WebhookKind,
 } from '../core/models';
 import {
   applyCase,
@@ -49,10 +56,12 @@ import {
   CreatedTable,
   loadState,
   MockConnection,
+  MockNotification,
   MockRun,
   MockSchedule,
   MockState,
   MockUser,
+  MockWebhook,
   PERMISSION_INFO,
   saveState,
   SimMigration,
@@ -755,6 +764,7 @@ function prepare(m: SimMigration): void {
   }
 }
 function beginRun(m: SimMigration, user: MockUser, fresh: boolean, trigger: RunTrigger = 'MANUAL'): void {
+  m.stoppedBy = null;
   if (fresh) {
     // The run before keeps how it ended.
     syncRun(m);
@@ -959,6 +969,7 @@ function tick(m: SimMigration): void {
       null,
       stopAt,
     );
+    runEnded(m);
     return;
   }
   const failed = m.tables.filter((t) => t.status === 'FAILED');
@@ -969,6 +980,7 @@ function tick(m: SimMigration): void {
     m.errorMessage = `${failed.length} table(s) failed. ${failed[0].sourceTable}: ${failed[0].errorMessage}`;
     m.endedAt = iso();
     log(m, 'ERROR', `Run ${m.run} failed: ${failed.map((t) => t.sourceTable).join(', ')}`);
+    runEnded(m);
     return;
   }
   const lastEnd = Math.max(...m.tables.map((t) => t.startOffset + t.plannedMs));
@@ -994,6 +1006,7 @@ function tick(m: SimMigration): void {
       `Finished run ${m.run}: ${fmt(m.tables.reduce((n, t) => n + t.rowsWritten, 0))} rows${skipped ? `, ${skipped} skipped` : ''}`,
     );
     audit(m.startedBy, 'migration-service', 'MIGRATION_FINISH', m.name, 'SUCCESS', m.status, t0 + lastEnd + 900);
+    runEnded(m);
   }
 }
 function totals(m: SimMigration) {
@@ -1069,6 +1082,8 @@ function detail(m: SimMigration): MigrationDetail {
     warnings: m.warnings,
     errorMessage: m.errorMessage,
     schedule: scheduleOf(m) ? scheduleView(scheduleOf(m)!) : null,
+    watching: watchesList().some((w) => w.migrationId === m.id && w.username === me),
+    watchers: watchesList().filter((w) => w.migrationId === m.id).length,
     tables: m.tables.map(
       ({
         startOffset: _a,
@@ -1213,6 +1228,7 @@ function pauseSchedule(s: MockSchedule, m: SimMigration, reason: string): void {
   runsList().push({ ...newRun(m, 'SCHEDULE', s.owner, null), startedAt: iso(), outcome: 'NOT_STARTED', message });
   log(m, 'ERROR', `Schedule: ${message}`);
   audit(s.owner, 'migration-service', 'SCHEDULE_PAUSE', m.name, 'FAILURE', message);
+  scheduleEvent('SCHEDULE_PAUSED', s, m, message);
 }
 let checkingSchedules = false;
 /** What migration-service's scheduler does every 15 s, done here at each request of the demo. */
@@ -1238,6 +1254,7 @@ function runDueSchedules(): void {
         runsList().push({ ...newRun(m, 'SCHEDULE', s.owner, null), startedAt: iso(), outcome: 'SKIPPED', message });
         log(m, 'WARN', `Schedule: ${message}`);
         audit(s.owner, 'migration-service', 'SCHEDULE_SKIP', m.name, 'SUCCESS', message);
+        scheduleEvent('SCHEDULE_SKIPPED', s, m, message);
         continue;
       }
       const owner = S.users.find((u) => u.username === s.owner);
@@ -1278,6 +1295,14 @@ function runDueSchedules(): void {
 /** Schedules for a few sample migrations, and a history that shows each kind of entry. */
 function seedSchedules(): void {
   if (S.schedules) return;
+  quiet = true;
+  try {
+    seedSampleSchedules();
+  } finally {
+    quiet = false;
+  }
+}
+function seedSampleSchedules(): void {
   S.schedules = [];
   for (const m of S.migrations) syncRun(m);
   const t = now();
@@ -1636,6 +1661,14 @@ async function preview(r: PreviewRequest) {
 // ── Seeded migrations (first visit only) ──────────────────────
 function seedMigrations(): void {
   if (S.seeded) return;
+  quiet = true;
+  try {
+    seedSampleMigrations();
+  } finally {
+    quiet = false;
+  }
+}
+function seedSampleMigrations(): void {
   S.seeded = true;
   const list: SimMigration[] = [];
   const admin = S.users[0];
@@ -1840,6 +1873,546 @@ function defaults(): MigrationRequest['options'] {
     validateRowCounts: true,
     maxErrorRows: 0,
   };
+}
+
+// ── Notifications, watching and webhooks ──────────────────────
+const DAY_MS = 86_400_000;
+const notificationsList = () => (S.notifications ??= []);
+const watchesList = () => (S.watches ??= []);
+const webhooksList = () => (S.webhooks ??= []);
+const deliveriesList = () => (S.deliveries ??= []);
+/** Who is asking in the request being answered (the detail page shows whether they watch). */
+let me: string | null = null;
+/** Seeding replays old runs: they are not news. */
+let quiet = false;
+
+const EVENTS: Record<EventType, Omit<EventTypeInfo, 'type'>> = {
+  RUN_COMPLETED: {
+    code: 'run.completed',
+    level: 'SUCCESS',
+    label: 'Run completed',
+    description: 'A run finished without warnings.',
+  },
+  RUN_COMPLETED_WITH_WARNINGS: {
+    code: 'run.completed_with_warnings',
+    level: 'WARNING',
+    label: 'Run completed with warnings',
+    description: 'A run finished, but skipped rows or found counts that do not match.',
+  },
+  RUN_FAILED: {
+    code: 'run.failed',
+    level: 'ERROR',
+    label: 'Run failed',
+    description: 'A run stopped because of an error.',
+  },
+  RUN_STOPPED: { code: 'run.stopped', level: 'WARNING', label: 'Run stopped', description: 'Someone stopped a run.' },
+  SCHEDULE_SKIPPED: {
+    code: 'schedule.skipped',
+    level: 'WARNING',
+    label: 'Scheduled run skipped',
+    description: 'A scheduled time came while the migration was still running.',
+  },
+  SCHEDULE_NOT_STARTED: {
+    code: 'schedule.not_started',
+    level: 'ERROR',
+    label: 'Scheduled run did not start',
+    description: 'A scheduled time came, but the run could not start.',
+  },
+  SCHEDULE_PAUSED: {
+    code: 'schedule.paused',
+    level: 'ERROR',
+    label: 'Schedule switched off',
+    description: 'DataMine switched a schedule off: its owner can no longer run it, or it kept failing to start.',
+  },
+  WEBHOOK_TEST: {
+    code: 'webhook.test',
+    level: 'INFO',
+    label: 'Test message',
+    description: "Sent by a webhook's test button.",
+  },
+  WEBHOOK_PAUSED: {
+    code: 'webhook.paused',
+    level: 'ERROR',
+    label: 'Webhook switched off',
+    description: 'DataMine switched a webhook off because its deliveries kept failing.',
+  },
+};
+const SUBSCRIBABLE: EventType[] = (Object.keys(EVENTS) as EventType[]).filter(
+  (t) => t !== 'WEBHOOK_TEST' && t !== 'WEBHOOK_PAUSED',
+);
+const RETRIES_MS = [15_000, 60_000, 300_000, 1_800_000, 7_200_000];
+const FAILURES_BEFORE_PAUSE = 10;
+
+interface NotifyEvent {
+  type: EventType;
+  title: string;
+  message: string | null;
+  m: SimMigration | null;
+  run: number | null;
+  facts?: { run?: Record<string, unknown>; schedule?: Record<string, unknown> };
+  at: number;
+}
+
+function tookText(ms: number): string {
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.floor(ms / 1000);
+  if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
+  return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')} min`;
+}
+
+/** DataMine's JSON for an event (what a JSON webhook receives). */
+function eventJson(e: NotifyEvent, id: string): string {
+  const info = EVENTS[e.type];
+  const base = location.origin;
+  return JSON.stringify({
+    id,
+    type: info.code,
+    occurredAt: iso(e.at),
+    level: info.level,
+    title: e.title,
+    message: e.message,
+    link: base + (e.m ? `/migrations/${e.m.id}` : '/admin/integrations'),
+    migration: e.m
+      ? {
+          id: e.m.id,
+          name: e.m.name,
+          source: `${e.m.sourceConnectionName} · ${e.m.sourceSchema}`,
+          target: `${e.m.targetConnectionName} · ${e.m.targetSchema}`,
+        }
+      : null,
+    run: e.facts?.run ?? null,
+    schedule: e.facts?.schedule ?? null,
+  });
+}
+
+function newDelivery(w: MockWebhook, e: NotifyEvent, eventId: string): WebhookDelivery {
+  const info = EVENTS[e.type];
+  return {
+    id: nextId(),
+    webhookId: w.id,
+    eventId,
+    eventType: e.type,
+    eventCode: info.code,
+    title: e.title,
+    status: 'PENDING',
+    attempts: 0,
+    createdAt: iso(e.at),
+    nextAttemptAt: iso(e.at + 1200),
+    lastAttemptAt: null,
+    deliveredAt: null,
+    responseStatus: null,
+    error: null,
+    durationMs: null,
+    payload: eventJson(e, eventId),
+  };
+}
+
+function message(recipient: string, e: NotifyEvent, readAt: string | null = null): MockNotification {
+  return {
+    id: nextId(),
+    recipient,
+    type: e.type,
+    level: EVENTS[e.type].level,
+    title: e.title,
+    message: e.message,
+    migrationId: e.m?.id ?? null,
+    run: e.run,
+    createdAt: iso(e.at),
+    readAt,
+  };
+}
+
+/** Messages for the people concerned and a delivery for every webhook that wants the event. */
+function publish(e: NotifyEvent, recipients: Iterable<string>): void {
+  if (quiet) return;
+  for (const r of new Set(recipients)) notificationsList().unshift(message(r, e));
+  if (notificationsList().length > 400) notificationsList().length = 400;
+  const eventId = uuidFrom(nextId());
+  for (const w of webhooksList()) {
+    if (w.enabled && w.events.includes(e.type)) deliveriesList().unshift(newDelivery(w, e, eventId));
+  }
+  if (deliveriesList().length > 400) deliveriesList().length = 400;
+}
+
+/** The event for the end of a migration's current run, and who hears about it. */
+function runEvent(m: SimMigration): { event: NotifyEvent; to: Set<string> } {
+  const type: EventType =
+    m.status === 'COMPLETED'
+      ? 'RUN_COMPLETED'
+      : m.status === 'COMPLETED_WITH_WARNINGS'
+        ? 'RUN_COMPLETED_WITH_WARNINGS'
+        : m.status === 'FAILED'
+          ? 'RUN_FAILED'
+          : 'RUN_STOPPED';
+  const t = totals(m);
+  const rows = `${fmt(t.rowsWritten)} rows`;
+  const took = t.durationMs ? ` in ${tookText(t.durationMs)}` : '';
+  const title = {
+    RUN_COMPLETED: `${m.name} completed`,
+    RUN_COMPLETED_WITH_WARNINGS: `${m.name} completed with warnings`,
+    RUN_FAILED: `${m.name} failed`,
+    RUN_STOPPED: `${m.name} was stopped`,
+  }[type as 'RUN_COMPLETED'];
+  const text =
+    type === 'RUN_COMPLETED'
+      ? `Run ${m.run} wrote ${rows}${took}.`
+      : type === 'RUN_COMPLETED_WITH_WARNINGS'
+        ? `Run ${m.run} wrote ${rows}${took}${t.rowsSkipped ? `; ${fmt(t.rowsSkipped)} rows skipped` : ''}. The log has the details.`
+        : type === 'RUN_FAILED'
+          ? `Run ${m.run}: ${m.errorMessage ?? 'it did not finish'}`
+          : `Run ${m.run} was stopped${m.stoppedBy ? ` by ${m.stoppedBy}` : ''} after ${t.tablesCompleted} of ${m.tables.length} tables; ${rows} are on the target.`;
+  const to = new Set<string>();
+  if (m.startedBy) to.add(m.startedBy);
+  for (const w of watchesList()) if (w.migrationId === m.id) to.add(w.username);
+  if (type === 'RUN_STOPPED' && m.stoppedBy) to.delete(m.stoppedBy);
+  const record = runsList().find((x) => x.migrationId === m.id && x.run === m.run);
+  const event: NotifyEvent = {
+    type,
+    title,
+    message: text,
+    m,
+    run: m.run,
+    at: m.endedAt ? Date.parse(m.endedAt) : now(),
+    facts: {
+      run: {
+        number: m.run,
+        trigger: record?.trigger ?? 'MANUAL',
+        startedBy: m.startedBy,
+        status: m.status,
+        startedAt: m.startedAt,
+        endedAt: m.endedAt,
+        durationMs: t.durationMs,
+        rowsRead: t.rowsRead,
+        rowsWritten: t.rowsWritten,
+        rowsInserted: t.rowsWritten - t.rowsUpdated,
+        rowsUpdated: t.rowsUpdated,
+        rowsSkipped: t.rowsSkipped,
+        tables: m.tables.length,
+        tablesCompleted: t.tablesCompleted,
+        warnings: m.warnings,
+      },
+    },
+  };
+  return { event, to };
+}
+
+function runEnded(m: SimMigration): void {
+  if (quiet) return;
+  const { event, to } = runEvent(m);
+  publish({ ...event, at: now() }, to);
+}
+
+function scheduleEvent(type: EventType, s: MockSchedule, m: SimMigration, text: string): void {
+  const title = {
+    SCHEDULE_SKIPPED: `${m.name}: scheduled run skipped`,
+    SCHEDULE_NOT_STARTED: `${m.name}: scheduled run did not start`,
+    SCHEDULE_PAUSED: `${m.name}: schedule switched off`,
+  }[type as 'SCHEDULE_SKIPPED'];
+  const to = new Set<string>([s.owner]);
+  for (const w of watchesList()) if (w.migrationId === m.id) to.add(w.username);
+  const rule = ruleOf(s);
+  publish(
+    {
+      type,
+      title,
+      message: text,
+      m,
+      run: null,
+      at: now(),
+      facts: {
+        schedule: {
+          description: rule ? rule.description : `${s.cron}, ${s.timeZone} time`,
+          owner: s.owner,
+          dueAt: s.nextRunAt ? iso(s.nextRunAt) : null,
+        },
+      },
+    },
+    to,
+  );
+}
+
+/** The demo's receivers: an address with "down" in it answers 503, every other one 200. */
+function receive(w: MockWebhook): { ok: boolean; status: number; error: string | null; ms: number } {
+  const ms = 60 + Math.floor(Math.random() * 340);
+  return /down/i.test(w.url)
+    ? { ok: false, status: 503, error: 'HTTP 503: Service Unavailable', ms }
+    : { ok: true, status: 200, error: null, ms };
+}
+
+/** One attempt's result; a finished delivery (not a test) updates the webhook and may switch it off. */
+function recordAttempt(d: WebhookDelivery, w: MockWebhook, r: ReturnType<typeof receive>, mayRetry: boolean): void {
+  const t = now();
+  d.attempts += 1;
+  d.lastAttemptAt = iso(t);
+  d.durationMs = r.ms;
+  d.responseStatus = r.status;
+  d.error = r.error;
+  if (r.ok) {
+    Object.assign(d, { status: 'DELIVERED', deliveredAt: iso(t), nextAttemptAt: null });
+  } else if (mayRetry && d.attempts <= RETRIES_MS.length) {
+    Object.assign(d, { status: 'RETRYING', nextAttemptAt: iso(t + RETRIES_MS[d.attempts - 1]) });
+  } else {
+    Object.assign(d, { status: 'FAILED', nextAttemptAt: null });
+  }
+  if (!mayRetry || d.eventType === 'WEBHOOK_TEST' || d.status === 'RETRYING') return;
+  w.lastDeliveryAt = iso(t);
+  w.lastDeliveryStatus = d.status;
+  if (d.status === 'DELIVERED') {
+    w.failuresInRow = 0;
+    return;
+  }
+  w.failuresInRow += 1;
+  if (w.enabled && w.failuresInRow >= FAILURES_BEFORE_PAUSE) {
+    w.enabled = false;
+    w.pausedReason = `${w.failuresInRow} deliveries in a row failed, so DataMine switched this webhook off. The last: ${d.error}`;
+    audit('datamine', 'migration-service', 'WEBHOOK_PAUSE', w.name, 'FAILURE', w.pausedReason);
+    notificationsList().unshift(
+      message(w.updatedBy, {
+        type: 'WEBHOOK_PAUSED',
+        title: `Webhook ${w.name} switched off`,
+        message: w.pausedReason,
+        m: null,
+        run: null,
+        at: t,
+      }),
+    );
+  }
+}
+
+/** What migration-service's webhook sender does every 3 s, done here at each request of the demo. */
+function sendDueDeliveries(): void {
+  const t = now();
+  for (const d of deliveriesList()) {
+    if ((d.status !== 'PENDING' && d.status !== 'RETRYING') || !d.nextAttemptAt) continue;
+    if (Date.parse(d.nextAttemptAt) > t) continue;
+    const w = webhooksList().find((x) => x.id === d.webhookId);
+    if (!w || !w.enabled) {
+      Object.assign(d, {
+        status: 'FAILED',
+        error: w ? 'The webhook is switched off' : 'The webhook was removed',
+        lastAttemptAt: iso(t),
+        nextAttemptAt: null,
+      });
+      continue;
+    }
+    recordAttempt(d, w, receive(w), true);
+  }
+}
+
+function webhookView(w: MockWebhook): Webhook {
+  const { url: _url, secret: _secret, ...view } = w;
+  return {
+    ...view,
+    openDeliveries: deliveriesList().filter(
+      (d) => d.webhookId === w.id && (d.status === 'PENDING' || d.status === 'RETRYING'),
+    ).length,
+  };
+}
+
+function hookOf(id: string): MockWebhook {
+  const w = webhooksList().find((x) => x.id === Number(id));
+  if (!w) throw new Problem(404, `Webhook ${id} not found`);
+  return w;
+}
+
+function urlHint(url: string): string {
+  const u = new URL(url);
+  const start = `${u.protocol}//${u.host}`;
+  const rest = url.slice(start.length);
+  if (rest.length <= 1) return start + rest;
+  return `${start}/…${rest.length > 8 ? rest.slice(-4) : ''}`;
+}
+
+/** The checks of migration-service's UrlGuard that a browser can make. */
+function checkUrl(raw: string): string | null {
+  const text = raw.trim();
+  if (!/^https?:\/\//i.test(text)) return 'Use an address that starts with https:// (or http://)';
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return 'This is not a valid address';
+  }
+  if (u.username || u.password) return 'Leave the user name and password out of the address';
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const blocked =
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    /^(0|10|127)\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host === '::1' ||
+    /^f[cd]/.test(host) ||
+    /^fe80:/.test(host);
+  return blocked
+    ? `The address ${host} is on a private or local network, which webhooks may not reach. An administrator can allow it with DATAMINE_WEBHOOK_ALLOWED_HOSTS`
+    : null;
+}
+
+function webhookRequest(body: Record<string, unknown>, editing: MockWebhook | null) {
+  const errors: Record<string, string> = {};
+  const name = String(body['name'] ?? '').trim();
+  const kind = body['kind'] as WebhookKind | undefined;
+  const url = String(body['url'] ?? '').trim();
+  const events = ((body['events'] as EventType[] | undefined) ?? []).filter(Boolean);
+  if (!name) errors['name'] = 'Enter a name';
+  else if (name.length > 100) errors['name'] = 'Use at most 100 characters';
+  else if (webhooksList().some((w) => w.name.toLowerCase() === name.toLowerCase() && w.id !== editing?.id))
+    errors['name'] = 'Another webhook has this name';
+  if (!kind || !['SLACK', 'TEAMS', 'JSON'].includes(kind)) errors['kind'] = 'Choose Slack, Microsoft Teams or JSON';
+  if (!url && !editing) errors['url'] = 'Enter the address to send to';
+  else if (url) {
+    const problem = checkUrl(url);
+    if (problem) errors['url'] = problem;
+  }
+  const wrong = events.find((t) => !SUBSCRIBABLE.includes(t));
+  if (wrong) errors['events'] = `${wrong} cannot be chosen`;
+  else if (!events.length) errors['events'] = 'Choose at least one event';
+  if (Object.keys(errors).length) throw invalid(errors);
+  return { name, kind: kind!, url, events: [...new Set(events)], enabled: body['enabled'] !== false };
+}
+
+function newSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return (
+    'whsec_' +
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+  );
+}
+
+/** A few webhooks, deliveries and messages, as if DataMine had been running for a while. */
+function seedNotify(): void {
+  if (S.webhooks) return;
+  quiet = true;
+  try {
+    for (const m of S.migrations) tick(m); // settle the seeded runs first: their ends are not news
+  } finally {
+    quiet = false;
+  }
+  S.webhooks = [];
+  const t = now();
+  const find = (name: string) => S.migrations.find((m) => m.name === name);
+  const hr = find('HR nightly to analytics');
+  const fin = find('Finance ledger to SQL Server');
+  const masking = find('Customer masking test');
+  const ledger = find('Ledger sync (incremental)');
+  const live = find('Sales orders to Postgres');
+  for (const [m, who, agoMs] of [
+    [hr, 'admin', 6 * DAY_MS],
+    [live, 'admin', 40 * 60_000],
+    [fin, 'maya', 3 * DAY_MS],
+  ] as [SimMigration | undefined, string, number][]) {
+    if (m) watchesList().push({ migrationId: m.id, username: who, since: iso(t - agoMs) });
+  }
+
+  const hook = (
+    name: string,
+    kind: WebhookKind,
+    url: string,
+    events: EventType[],
+    agoMs: number,
+    extra: Partial<MockWebhook> = {},
+  ): MockWebhook => {
+    const w: MockWebhook = {
+      id: nextId(),
+      name,
+      kind,
+      url,
+      urlHint: urlHint(url),
+      secret: newSecret(),
+      events,
+      enabled: true,
+      pausedReason: null,
+      failuresInRow: 0,
+      lastDeliveryAt: null,
+      lastDeliveryStatus: null,
+      openDeliveries: 0,
+      createdBy: 'admin',
+      createdAt: iso(t - agoMs),
+      updatedBy: 'admin',
+      updatedAt: iso(t - agoMs),
+      ...extra,
+    };
+    webhooksList().push(w);
+    return w;
+  };
+  const slack = hook(
+    '#data-alerts',
+    'SLACK',
+    'https://hooks.slack.com/services/T0DEMO000/B0DEMO0000/demo-only-o9fA',
+    ['RUN_FAILED', 'RUN_COMPLETED_WITH_WARNINGS', 'SCHEDULE_NOT_STARTED', 'SCHEDULE_PAUSED'],
+    9 * DAY_MS,
+  );
+  const teams = hook(
+    'Ops on-call',
+    'TEAMS',
+    'https://prod-42.westeurope.logic.azure.com/workflows/3f9a1c/triggers/manual/paths/invoke?sig=demo7f3e',
+    ['RUN_FAILED', 'SCHEDULE_PAUSED'],
+    7 * DAY_MS,
+  );
+  const loader = hook(
+    'Warehouse loader',
+    'JSON',
+    'https://etl.example.com/hooks/datamine-down',
+    ['RUN_COMPLETED'],
+    5 * DAY_MS,
+    {
+      enabled: false,
+      failuresInRow: 10,
+      pausedReason:
+        '10 deliveries in a row failed, so DataMine switched this webhook off. The last: HTTP 503: Service Unavailable',
+    },
+  );
+
+  /** A run that ended before the demo: its messages, read or not, and its deliveries. */
+  const past = (m: SimMigration | undefined, unread: string[], sent: [MockWebhook, DeliveryStatus][]) => {
+    if (!m || ACTIVE.includes(m.status) || m.status === 'DRAFT') return;
+    const { event, to } = runEvent(m);
+    for (const r of to)
+      notificationsList().push(message(r, event, unread.includes(r) ? null : iso(event.at + 25 * 60_000)));
+    const eventId = uuidFrom(nextId());
+    for (const [w, status] of sent) {
+      const d = newDelivery(w, event, eventId);
+      const ok = status === 'DELIVERED';
+      const last = event.at + (ok ? 900 : RETRIES_MS.reduce((a, b) => a + b, 0) + 900);
+      Object.assign(d, {
+        status,
+        attempts: ok ? 1 : RETRIES_MS.length + 1,
+        lastAttemptAt: iso(last),
+        deliveredAt: ok ? iso(last) : null,
+        nextAttemptAt: null,
+        responseStatus: ok ? 200 : 503,
+        error: ok ? null : 'HTTP 503: Service Unavailable',
+        durationMs: 90 + Math.floor(Math.random() * 300),
+      });
+      deliveriesList().push(d);
+      if (!w.lastDeliveryAt || w.lastDeliveryAt < d.lastAttemptAt!) {
+        w.lastDeliveryAt = d.lastAttemptAt;
+        w.lastDeliveryStatus = status;
+      }
+    }
+  };
+  // The loader failed long ago and was switched off, so later runs send it nothing.
+  past(hr, [], [[loader, 'FAILED']]);
+  past(masking, [], [[slack, 'DELIVERED']]);
+  past(ledger, [], []);
+  past(
+    fin,
+    ['admin', 'maya'],
+    [
+      [slack, 'DELIVERED'],
+      [teams, 'DELIVERED'],
+    ],
+  );
+  S.notifications = notificationsList().sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
+  S.deliveries = deliveriesList().sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
+  saveState(S);
 }
 
 // ── Routes ────────────────────────────────────────────────────
@@ -2549,6 +3122,7 @@ on('POST', '/migrations/:id/stop', ({ user, m }) => {
   if (!ACTIVE.includes(mig.status)) throw new Problem(409, 'The migration is not running');
   mig.status = 'STOPPING';
   mig.stopRequestedAt = now();
+  mig.stoppedBy = user.username;
   log(mig, 'WARN', `Stop requested by ${user.username}`);
   audit(user.username, 'migration-service', 'MIGRATION_STOP', mig.name);
   return detail(mig);
@@ -2601,8 +3175,188 @@ on('DELETE', '/migrations/:id', ({ user, m }) => {
   S.migrations = S.migrations.filter((x) => x.id !== mig.id);
   S.schedules = schedulesList().filter((x) => x.migrationId !== mig.id);
   S.runs = runsList().filter((x) => x.migrationId !== mig.id);
+  S.watches = watchesList().filter((x) => x.migrationId !== mig.id);
   audit(user.username, 'migration-service', 'MIGRATION_DELETE', mig.name);
   return noContent();
+});
+
+// Notifications (every signed-in user has their own) and watching
+const mine = (user: MockUser) => notificationsList().filter((n) => n.recipient === user.username);
+const notificationView = ({ recipient: _r, readAt, ...n }: MockNotification): AppNotification => ({
+  ...n,
+  read: readAt !== null,
+});
+function myMessage(user: MockUser, id: string): MockNotification {
+  const n = notificationsList().find((x) => x.id === Number(id) && x.recipient === user.username);
+  if (!n) throw new Problem(404, `Message ${id} not found`);
+  return n;
+}
+on('GET', '/notifications', ({ user, q }) => {
+  const list = mine(user).filter((n) => q('unread') !== 'true' || n.readAt === null);
+  return page(list.map(notificationView), q);
+});
+on('GET', '/notifications/summary', ({ user }) => {
+  const list = mine(user);
+  return {
+    unread: list.filter((n) => n.readAt === null).length,
+    latestId: list.reduce<number | null>((max, n) => (max === null || n.id > max ? n.id : max), null),
+  };
+});
+on('POST', '/notifications/:id/read', ({ user, m }) => {
+  const n = myMessage(user, m[1]);
+  n.readAt ??= iso();
+  return notificationView(n);
+});
+on('POST', '/notifications/read-all', ({ user }) => {
+  const unread = mine(user).filter((n) => n.readAt === null);
+  for (const n of unread) n.readAt = iso();
+  return { read: unread.length };
+});
+on('DELETE', '/notifications/:id', ({ user, m }) => {
+  const n = myMessage(user, m[1]);
+  S.notifications = notificationsList().filter((x) => x !== n);
+  return noContent();
+});
+function watchState(mig: SimMigration, user: MockUser) {
+  const list = watchesList().filter((w) => w.migrationId === mig.id);
+  return { watching: list.some((w) => w.username === user.username), watchers: list.length };
+}
+on('PUT', '/migrations/:id/watch', ({ user, m }) => {
+  need(user, 'MIGRATION_READ');
+  const mig = migration(m[1]);
+  if (!watchState(mig, user).watching)
+    watchesList().push({ migrationId: mig.id, username: user.username, since: iso() });
+  return watchState(mig, user);
+});
+on('DELETE', '/migrations/:id/watch', ({ user, m }) => {
+  need(user, 'MIGRATION_READ');
+  const mig = migration(m[1]);
+  S.watches = watchesList().filter((w) => !(w.migrationId === mig.id && w.username === user.username));
+  return watchState(mig, user);
+});
+
+// Webhooks (INTEGRATION_MANAGE)
+on('GET', '/integrations/events', ({ user }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  return SUBSCRIBABLE.map((type) => ({ type, ...EVENTS[type] }));
+});
+on('GET', '/integrations/webhooks', ({ user }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  return [...webhooksList()].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id).map(webhookView);
+});
+on('POST', '/integrations/webhooks', ({ user, body }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const r = webhookRequest(body, null);
+  const at = iso();
+  const w: MockWebhook = {
+    id: nextId(),
+    ...r,
+    urlHint: urlHint(r.url),
+    secret: newSecret(),
+    pausedReason: null,
+    failuresInRow: 0,
+    lastDeliveryAt: null,
+    lastDeliveryStatus: null,
+    openDeliveries: 0,
+    createdBy: user.username,
+    createdAt: at,
+    updatedBy: user.username,
+    updatedAt: at,
+  };
+  webhooksList().push(w);
+  audit(user.username, 'migration-service', 'WEBHOOK_CREATE', w.name, 'SUCCESS', `${w.kind} ${w.urlHint}`);
+  return created({ webhook: webhookView(w), secret: w.secret });
+});
+on('GET', '/integrations/webhooks/:id', ({ user, m }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  return webhookView(hookOf(m[1]));
+});
+on('PUT', '/integrations/webhooks/:id', ({ user, m, body }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  const r = webhookRequest(body, w);
+  if (r.enabled && !w.enabled) {
+    w.pausedReason = null;
+    w.failuresInRow = 0;
+  }
+  Object.assign(w, { name: r.name, kind: r.kind, events: r.events, enabled: r.enabled });
+  if (r.url) Object.assign(w, { url: r.url, urlHint: urlHint(r.url) });
+  Object.assign(w, { updatedBy: user.username, updatedAt: iso() });
+  audit(user.username, 'migration-service', 'WEBHOOK_UPDATE', w.name, 'SUCCESS', w.enabled ? 'on' : 'off');
+  return webhookView(w);
+});
+on('DELETE', '/integrations/webhooks/:id', ({ user, m }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  S.webhooks = webhooksList().filter((x) => x !== w);
+  S.deliveries = deliveriesList().filter((d) => d.webhookId !== w.id);
+  audit(user.username, 'migration-service', 'WEBHOOK_DELETE', w.name);
+  return noContent();
+});
+on('POST', '/integrations/webhooks/:id/test', ({ user, m }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  const event: NotifyEvent = {
+    type: 'WEBHOOK_TEST',
+    title: 'Test message from DataMine',
+    message: `Sent by ${user.username} with the test button of the webhook "${w.name}". If you can read this, the webhook works.`,
+    m: null,
+    run: null,
+    at: now(),
+  };
+  const d = newDelivery(w, event, uuidFrom(nextId()));
+  deliveriesList().unshift(d);
+  recordAttempt(d, w, receive(w), false);
+  audit(user.username, 'migration-service', 'WEBHOOK_TEST', w.name, d.status === 'DELIVERED' ? 'SUCCESS' : 'FAILURE');
+  return {
+    ok: d.status === 'DELIVERED',
+    responseStatus: d.responseStatus,
+    error: d.error,
+    durationMs: d.durationMs,
+    delivery: d,
+  };
+});
+on('POST', '/integrations/webhooks/:id/secret', ({ user, m }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  w.secret = newSecret();
+  audit(user.username, 'migration-service', 'WEBHOOK_SECRET', w.name, 'SUCCESS', 'New signing secret');
+  return { secret: w.secret };
+});
+on('GET', '/integrations/webhooks/:id/deliveries', ({ user, m, q }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  const status = q('status');
+  return page(
+    deliveriesList().filter((d) => d.webhookId === w.id && (!status || d.status === status)),
+    q,
+  );
+});
+on('POST', '/integrations/webhooks/:id/deliveries/:did/resend', ({ user, m }) => {
+  need(user, 'INTEGRATION_MANAGE');
+  const w = hookOf(m[1]);
+  const d = deliveriesList().find((x) => x.id === Number(m[2]) && x.webhookId === w.id);
+  if (!d) throw new Problem(404, `Delivery ${m[2]} not found`);
+  if (!w.enabled) throw new Problem(409, 'Switch the webhook on first: it is off');
+  if (d.status === 'PENDING' || d.status === 'RETRYING') throw new Problem(409, 'This delivery is still being sent');
+  if (d.eventType === 'WEBHOOK_TEST') throw new Problem(409, 'Use the test button to send a new test message');
+  const at = now();
+  const copy: WebhookDelivery = {
+    ...d,
+    id: nextId(),
+    status: 'PENDING',
+    attempts: 0,
+    createdAt: iso(at),
+    nextAttemptAt: iso(at + 1200),
+    lastAttemptAt: null,
+    deliveredAt: null,
+    responseStatus: null,
+    error: null,
+    durationMs: null,
+  };
+  deliveriesList().unshift(copy);
+  audit(user.username, 'migration-service', 'WEBHOOK_RESEND', d.title, 'SUCCESS', `Delivery ${d.id} sent again`);
+  return ok(copy, jitter(), 202);
 });
 
 // ── Login & dispatch ──────────────────────────────────────────
@@ -2659,13 +3413,16 @@ export const mockBackend: HttpInterceptorFn = (req, next) => {
   if (!req.url.startsWith(API)) return next(req);
   seedMigrations();
   seedSchedules();
+  seedNotify();
   runDueSchedules();
+  sendDueDeliveries();
   const path = req.url.slice(API.length).split('?')[0];
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {
     if (req.method === 'POST' && path === '/auth/login') return login(body);
     const user = currentUser(req);
     if (!user) return fail(401, 'Sign in first');
+    me = user.username;
     for (const [method, re, handler] of routes) {
       const m = re.exec(path);
       if (m && method === req.method) {

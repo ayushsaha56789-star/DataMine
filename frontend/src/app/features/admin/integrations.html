@@ -1,0 +1,436 @@
+<div class="page">
+  <header class="page-head">
+    <dm-page-art icon="webhook" />
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="webhook" /> Administration</span>
+      <h1>Integrations</h1>
+      <p class="subtitle">
+        Tell your team when a run fails or a schedule needs attention: in a Slack channel, a Microsoft Teams channel, or
+        any tool that takes JSON. Every message is signed, so the receiver can check it came from DataMine.
+      </p>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" (click)="openNew()"><dm-icon name="add_link" /> New webhook</button>
+    </div>
+  </header>
+
+  @if (error()) {
+    <div class="callout danger">
+      <dm-icon name="cloud_off" />
+      <div class="callout-body">{{ error() }}</div>
+    </div>
+  } @else if (hooks() === null) {
+    <div class="hook-grid">
+      <div class="skeleton" style="height: 230px; border-radius: var(--radius-lg)"></div>
+      <div class="skeleton" style="height: 230px; border-radius: var(--radius-lg)"></div>
+    </div>
+  } @else if (hooks()!.length === 0) {
+    <section class="card start">
+      <div class="start-head">
+        <h2>Where should DataMine report?</h2>
+        <p class="text-2">Pick one to add your first webhook. You can add as many as you like and test each one.</p>
+      </div>
+      <div class="kind-cards stagger">
+        @for (k of kinds; track k.kind; let i = $index) {
+          <button class="kind-card card-hover" [style.--c]="k.color" [style.--i]="i" (click)="openNew(k.kind)">
+            <span class="glyph lg">{{ k.glyph }}</span>
+            <strong>{{ k.label }}</strong>
+            <small>{{ k.hint }}</small>
+            <span class="go"><dm-icon name="arrow_forward" /></span>
+          </button>
+        }
+      </div>
+      <ul class="facts">
+        <li><dm-icon name="verified_user" /> Only public addresses: private networks need an allow-list entry.</li>
+        <li><dm-icon name="replay" /> Failed messages are tried again for about 2.5 hours.</li>
+        <li><dm-icon name="lock" /> Addresses and secrets are stored encrypted.</li>
+      </ul>
+    </section>
+  } @else {
+    <section class="summary row gap-8 wrap">
+      <span class="chip lg">{{ counts().total }} webhook{{ counts().total === 1 ? '' : 's' }}</span>
+      <span class="chip success lg">{{ counts().on }} on</span>
+      @if (counts().paused) {
+        <span class="chip danger lg"
+          ><dm-icon name="pause_circle" /> {{ counts().paused }} switched off by DataMine</span
+        >
+      }
+      @if (counts().waiting) {
+        <span class="chip warning lg"><dm-icon name="schedule_send" /> {{ counts().waiting }} waiting to send</span>
+      }
+    </section>
+
+    <section class="hook-grid stagger">
+      @for (h of hooks(); track h.id; let i = $index) {
+        @let k = kindOf(h.kind);
+        <article class="hook card" [class.off]="!h.enabled" [style.--c]="k.color" [style.--i]="i">
+          <div class="hook-head">
+            <span class="glyph">{{ k.glyph }}</span>
+            <div class="grow min0">
+              <h3 class="ellipsis">{{ h.name }}</h3>
+              <span class="hint mono ellipsis" [attr.title]="h.urlHint">{{ h.urlHint }}</span>
+            </div>
+            <label class="switch-wrap" [attr.data-tip]="h.enabled ? 'Switch off' : 'Switch on'">
+              <input
+                type="checkbox"
+                class="switch"
+                [checked]="h.enabled"
+                (change)="toggle(h)"
+                [attr.aria-label]="(h.enabled ? 'Switch off ' : 'Switch on ') + h.name"
+              />
+            </label>
+          </div>
+
+          @if (h.pausedReason) {
+            <div class="callout danger compact">
+              <dm-icon name="pause_circle" />
+              <div class="callout-body">{{ h.pausedReason }}</div>
+            </div>
+          }
+
+          <div class="events">
+            @for (t of h.events.slice(0, 4); track t) {
+              <span class="chip outline">{{ label(t) }}</span>
+            }
+            @if (h.events.length > 4) {
+              <span class="chip">+{{ h.events.length - 4 }}</span>
+            }
+          </div>
+
+          <div class="last">
+            @if (h.lastDeliveryStatus; as s) {
+              <span class="chip" [class]="statusMeta[s].tone">
+                <dm-icon [name]="statusMeta[s].icon" /> {{ statusMeta[s].label }}
+              </span>
+              <span class="text-3 small" [attr.title]="when(h.lastDeliveryAt)">{{ ago(h.lastDeliveryAt) }}</span>
+            } @else {
+              <span class="text-3 small">Nothing sent yet</span>
+            }
+            @if (h.openDeliveries) {
+              <span class="chip warning"><dm-icon name="schedule_send" /> {{ h.openDeliveries }} waiting</span>
+            }
+            @if (h.failuresInRow > 0 && h.enabled) {
+              <span class="chip danger" data-tip="Failed deliveries in a row; at 10 DataMine switches it off">
+                {{ h.failuresInRow }} failed in a row
+              </span>
+            }
+          </div>
+
+          <div class="hook-actions">
+            <button class="btn btn-sm btn-outline" (click)="test(h)" [disabled]="testing() !== null">
+              @if (testing() === h.id) {
+                <span class="spinner"></span> Sending…
+              } @else {
+                <dm-icon name="send" /> Send test
+              }
+            </button>
+            <button class="btn btn-sm btn-ghost" (click)="openLog(h)"><dm-icon name="history" /> Delivery log</button>
+            <span class="grow"></span>
+            <button class="icon-btn" (click)="openEdit(h)" aria-label="Edit webhook" data-tip="Edit">
+              <dm-icon name="edit" />
+            </button>
+            <button class="icon-btn danger" (click)="remove(h)" aria-label="Delete webhook" data-tip="Delete">
+              <dm-icon name="delete" />
+            </button>
+          </div>
+        </article>
+      }
+    </section>
+  }
+</div>
+
+@if (formOpen()) {
+  <dm-drawer
+    [title]="editing() ? 'Edit ' + editing()!.name : 'New webhook'"
+    [subtitle]="
+      editing() ? 'Change where it goes and what it hears about' : 'Choose where messages go and which events'
+    "
+    [icon]="editing() ? 'edit' : 'add_link'"
+    width="620px"
+    (closed)="formOpen.set(false)"
+  >
+    <form id="hook-form" class="form-stack" (ngSubmit)="save()" novalidate>
+      <div class="field">
+        <span class="label">Send to</span>
+        <div class="kind-picks">
+          @for (k of kinds; track k.kind) {
+            <button
+              type="button"
+              class="kind-pick"
+              [class.on]="draft.kind === k.kind"
+              [style.--c]="k.color"
+              (click)="draft.kind = k.kind"
+              [attr.aria-pressed]="draft.kind === k.kind"
+            >
+              <span class="glyph sm">{{ k.glyph }}</span>
+              <span class="min0">
+                <strong>{{ k.label }}</strong>
+                <small>{{ k.hint }}</small>
+              </span>
+            </button>
+          }
+        </div>
+        @if (errors()['kind']) {
+          <span class="error-text">{{ errors()['kind'] }}</span>
+        }
+      </div>
+
+      <div class="field">
+        <label for="h-name">Name <span class="req">*</span></label>
+        <input
+          id="h-name"
+          class="input"
+          name="name"
+          [(ngModel)]="draft.name"
+          maxlength="100"
+          placeholder="#data-alerts"
+          autocomplete="off"
+        />
+        @if (errors()['name']) {
+          <span class="error-text">{{ errors()['name'] }}</span>
+        }
+      </div>
+
+      <div class="field">
+        <label for="h-url">
+          Webhook address
+          @if (!editing()) {
+            <span class="req">*</span>
+          }
+        </label>
+        <div class="input-icon">
+          <dm-icon name="link" />
+          <input
+            id="h-url"
+            class="input mono"
+            name="url"
+            [(ngModel)]="draft.url"
+            [placeholder]="editing() ? 'Leave empty to keep ' + editing()!.urlHint : kindOf(draft.kind).placeholder"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        @if (errors()['url']) {
+          <span class="error-text">{{ errors()['url'] }}</span>
+        } @else {
+          <span class="help">{{ kindOf(draft.kind).help }} It is stored encrypted and never shown again in full.</span>
+        }
+      </div>
+
+      <div class="field">
+        <span class="label">
+          Events
+          <span class="presets">
+            <button type="button" class="btn btn-sm btn-ghost" (click)="preset('problems')">Problems only</button>
+            <button type="button" class="btn btn-sm btn-ghost" (click)="preset('all')">Everything</button>
+          </span>
+        </span>
+        @for (g of eventGroups(); track g.label) {
+          <span class="group-label">{{ g.label }}</span>
+          <div class="event-picks">
+            @for (e of g.items; track e.type) {
+              <button
+                type="button"
+                class="event-pick"
+                [class]="'lvl-' + e.level.toLowerCase()"
+                [class.on]="hasEvent(e.type)"
+                (click)="toggleEvent(e.type)"
+                [attr.aria-pressed]="hasEvent(e.type)"
+              >
+                <dm-icon
+                  [name]="hasEvent(e.type) ? 'check_box' : 'check_box_outline_blank'"
+                  [fill]="hasEvent(e.type)"
+                />
+                <span class="min0">
+                  <strong
+                    >{{ e.label }} <code>{{ e.code }}</code></strong
+                  >
+                  <small>{{ e.description }}</small>
+                </span>
+              </button>
+            }
+          </div>
+        }
+        @if (errors()['events']) {
+          <span class="error-text">{{ errors()['events'] }}</span>
+        }
+      </div>
+
+      <label class="switch-row">
+        <span class="sr-text"
+          ><strong>Switched on</strong><span>Off: nothing is sent, the test button still works</span></span
+        >
+        <input type="checkbox" class="switch" name="enabled" [(ngModel)]="draft.enabled" />
+      </label>
+
+      @if (editing(); as h) {
+        <div class="secret-row">
+          <span class="sr-text">
+            <strong>Signing secret</strong>
+            <span>Shown once when it is made. A new one replaces it at once.</span>
+          </span>
+          <button type="button" class="btn btn-sm btn-outline" (click)="regenerate(h)">
+            <dm-icon name="key" /> New secret
+          </button>
+        </div>
+      }
+
+      @if (errors()['form']) {
+        <div class="callout danger">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ errors()['form'] }}</div>
+        </div>
+      }
+    </form>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost" (click)="formOpen.set(false)">Cancel</button>
+      <button type="submit" form="hook-form" class="btn btn-primary" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="save" />
+        }
+        {{ editing() ? 'Save changes' : 'Add webhook' }}
+      </button>
+    </div>
+  </dm-drawer>
+}
+
+@if (secret(); as s) {
+  <dm-drawer
+    [title]="s.isNew ? s.name + ' is ready' : 'New secret for ' + s.name"
+    subtitle="Copy the signing secret now: it is not shown again"
+    icon="key"
+    width="640px"
+    (closed)="secret.set(null)"
+  >
+    <div class="form-stack">
+      <div class="secret-box">
+        <code class="mono">{{ s.value }}</code>
+        <button class="btn btn-sm btn-primary" (click)="copy(s.value, 'secret')">
+          <dm-icon [name]="copied() === 'secret' ? 'check' : 'content_copy'" />
+          {{ copied() === 'secret' ? 'Copied' : 'Copy' }}
+        </button>
+      </div>
+      <p class="small text-2">
+        Every message carries <code>X-DataMine-Timestamp</code> and <code>X-DataMine-Signature</code>: the hex
+        HMAC-SHA256 of the timestamp, a dot and the body, keyed with this secret. Slack and Teams do not check it; your
+        own receiver should.
+      </p>
+      <div class="row between gap-8">
+        <div class="seg">
+          <button [class.active]="snippetLang() === 'python'" (click)="snippetLang.set('python')">Python</button>
+          <button [class.active]="snippetLang() === 'node'" (click)="snippetLang.set('node')">Node.js</button>
+        </div>
+        <button class="btn btn-sm btn-ghost" (click)="copy(snippet(), 'snippet')">
+          <dm-icon [name]="copied() === 'snippet' ? 'check' : 'content_copy'" />
+          {{ copied() === 'snippet' ? 'Copied' : 'Copy code' }}
+        </button>
+      </div>
+      <pre class="code">{{ snippet() }}</pre>
+    </div>
+    <div drawer-foot>
+      <span class="spacer"></span>
+      <button class="btn btn-outline" (click)="testFromSecret()" [disabled]="testing() !== null">
+        <dm-icon name="send" /> Send a test message
+      </button>
+      <button class="btn btn-primary" (click)="secret.set(null)"><dm-icon name="check" /> Done</button>
+    </div>
+  </dm-drawer>
+}
+
+@if (logFor(); as h) {
+  <dm-drawer
+    [title]="'Delivery log · ' + h.name"
+    [subtitle]="h.urlHint"
+    icon="history"
+    width="760px"
+    (closed)="logFor.set(null)"
+  >
+    <div class="row between gap-8 wrap">
+      <div class="seg">
+        <button [class.active]="logStatus() === null" (click)="filterLog(null)">All</button>
+        <button [class.active]="logStatus() === 'FAILED'" (click)="filterLog('FAILED')">Failed</button>
+        <button [class.active]="logStatus() === 'RETRYING'" (click)="filterLog('RETRYING')">Retrying</button>
+        <button [class.active]="logStatus() === 'DELIVERED'" (click)="filterLog('DELIVERED')">Delivered</button>
+      </div>
+      <button class="btn btn-sm btn-ghost" (click)="loadLog()"><dm-icon name="refresh" /> Refresh</button>
+    </div>
+
+    @if (log(); as page) {
+      <div class="deliveries">
+        @for (d of page.content; track d.id) {
+          @let st = statusMeta[d.status];
+          <div class="delivery" [class.open]="expanded() === d.id">
+            <div class="d-main">
+              <span class="chip" [class]="st.tone"><dm-icon [name]="st.icon" /> {{ st.label }}</span>
+              <div class="grow min0">
+                <strong class="ellipsis">{{ d.title || label(d.eventType) }}</strong>
+                <span class="d-meta">
+                  <code>{{ d.eventCode }}</code>
+                  <span [attr.title]="when(d.createdAt)">{{ ago(d.createdAt) }}</span>
+                  <span>{{ d.attempts }} attempt{{ d.attempts === 1 ? '' : 's' }}</span>
+                  @if (d.responseStatus) {
+                    <span>HTTP {{ d.responseStatus }}</span>
+                  }
+                  @if (d.durationMs !== null) {
+                    <span>{{ took(d.durationMs) }}</span>
+                  }
+                  @if (d.status === 'RETRYING' && d.nextAttemptAt) {
+                    <span class="warn">next try {{ until(d.nextAttemptAt) }}</span>
+                  }
+                </span>
+              </div>
+              <div class="d-actions">
+                @if ((d.status === 'FAILED' || d.status === 'DELIVERED') && d.eventType !== 'WEBHOOK_TEST') {
+                  <button
+                    class="btn btn-sm btn-ghost"
+                    (click)="resend(d)"
+                    [disabled]="resending() !== null || !h.enabled"
+                    [attr.data-tip]="h.enabled ? 'Send this event again' : 'Switch the webhook on first'"
+                  >
+                    <dm-icon name="replay" /> Resend
+                  </button>
+                }
+                <button
+                  class="icon-btn"
+                  (click)="expanded.set(expanded() === d.id ? null : d.id)"
+                  [attr.aria-label]="expanded() === d.id ? 'Hide the JSON' : 'Show the JSON'"
+                  [attr.data-tip]="expanded() === d.id ? 'Hide the JSON' : 'Show the JSON'"
+                >
+                  <dm-icon [name]="expanded() === d.id ? 'expand_less' : 'data_object'" />
+                </button>
+              </div>
+            </div>
+            @if (d.error) {
+              <p class="d-error">{{ d.error }}</p>
+            }
+            @if (expanded() === d.id) {
+              <pre class="code" animate.enter="a-expand">{{ pretty(d.payload) }}</pre>
+            }
+          </div>
+        } @empty {
+          <div class="empty-log">
+            <dm-icon name="inbox" [size]="30" />
+            <strong>No deliveries{{ logStatus() ? ' with this status' : ' yet' }}</strong>
+            <span class="text-3 small">Send a test message, or wait for one of its events.</span>
+          </div>
+        }
+      </div>
+      <dm-pager
+        [page]="page.page"
+        [size]="page.size"
+        [totalPages]="page.totalPages"
+        [totalElements]="page.totalElements"
+        (pageChange)="goToPage($event)"
+      />
+    } @else {
+      <div class="deliveries">
+        <span class="skeleton" style="height: 64px; border-radius: 14px"></span>
+        <span class="skeleton" style="height: 64px; border-radius: 14px"></span>
+        <span class="skeleton" style="height: 64px; border-radius: 14px"></span>
+      </div>
+    }
+  </dm-drawer>
+}

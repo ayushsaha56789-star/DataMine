@@ -36,7 +36,7 @@ spring:
             - id: migration-service
               uri: lb://migration-service
               predicates:
-                - Path=/api/migrations/**
+                - Path=/api/migrations/**,/api/notifications/**,/api/integrations/**
 
 # Must match the services (see datamine-common.yml). DEVELOPMENT DEFAULT ONLY: set DATAMINE_JWT_SECRET elsewhere.
 datamine:

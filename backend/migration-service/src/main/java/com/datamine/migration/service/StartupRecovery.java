@@ -36,6 +36,7 @@ public class StartupRecovery implements ApplicationRunner {
     private final JobOperator jobOperator;
     private final MigrationLogger logger;
     private final RunHistory history;
+    private final Notifier notifier;
     private final Clock clock;
 
     public StartupRecovery(
@@ -45,6 +46,7 @@ public class StartupRecovery implements ApplicationRunner {
             JobOperator jobOperator,
             MigrationLogger logger,
             RunHistory history,
+            Notifier notifier,
             Clock clock) {
         this.migrations = migrations;
         this.tables = tables;
@@ -52,6 +54,7 @@ public class StartupRecovery implements ApplicationRunner {
         this.jobOperator = jobOperator;
         this.logger = logger;
         this.history = history;
+        this.notifier = notifier;
         this.clock = clock;
     }
 
@@ -87,6 +90,7 @@ public class StartupRecovery implements ApplicationRunner {
                     0,
                     stopRequested ? null : MESSAGE,
                     m.getWarnings());
+            notifier.runEnded(m.getId(), m.getRun(), stopRequested ? MigrationStatus.STOPPED : MigrationStatus.FAILED);
         }
         try {
             int added = history.backfill(migrations.findAll());

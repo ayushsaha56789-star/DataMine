@@ -1,8 +1,8 @@
 package com.datamine.connection.service;
 
+import com.datamine.common.crypto.SecretCipher;
+import com.datamine.common.crypto.SecretCipher.UnreadableSecretException;
 import com.datamine.common.web.ApiException;
-import com.datamine.connection.crypto.SecretCipher;
-import com.datamine.connection.crypto.SecretCipher.UnreadableSecretException;
 import com.datamine.connection.domain.ConnectionDraft;
 import com.datamine.connection.domain.ConnectionProfile;
 import com.datamine.connection.dto.ConnectionDtos.InternalConnection;

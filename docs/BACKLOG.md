@@ -34,8 +34,8 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 2.6 | Events over a message broker, live progress pushed to the UI | P2 | M–L |
 | 3.1 | Per-connection access, teams, approval for production targets | P3 | M–L |
 | 3.2 | Single sign-on (OIDC / SAML) | P3 | M |
-| 3.3 | Scheduled and recurring migrations, templates (planned in 1.1, phase 10) | P3 | M |
-| 3.4 | Notifications (e-mail, Slack, Teams, webhooks) (planned in 1.1, phase 11) | P3 | S–M |
+| 3.3 | ✅ Scheduled and recurring migrations (done in 1.1, phase 10); templates still to come | P3 | M |
+| 3.4 | ✅ Notifications: in the app, Slack, Teams, webhooks (done in 1.1, phase 11); e-mail still to come | P3 | S–M |
 | 3.5 | More objects in schema sync (views, sequences, checks, comments, partitions) | P3 | L–XL |
 | 3.6 | More data types (intervals, arrays, spatial, user-defined) | P3 | M–L |
 | 3.7 | Change data capture: keep the target in sync after the first copy | P3 | XL |
@@ -151,7 +151,8 @@ typing every saved password again.
 * Read secrets from files (`DATAMINE_JWT_SECRET_FILE`, for Docker and Kubernetes secrets) and optionally from
   HashiCorp Vault or a cloud secret manager.
 * Key rotation for saved passwords: a new key encrypts, old keys still decrypt (key id stored with each value),
-  and a "re-encrypt all" admin action retires the old key.
+  and a "re-encrypt all" admin action retires the old key. The same for the webhook addresses and secrets that
+  migration-service keeps (1.1): today a new key means entering each webhook's address again.
 
 **Done when.** A misconfigured production start fails with a clear message, and the encryption key can be changed
 without losing saved passwords.
@@ -246,6 +247,8 @@ over, and starting two instances today could start the same queued work twice.
 * Schedules (1.1) the same way: an instance claims a due time before it starts the run. Today every instance
   would check the schedules; the start itself refuses a second run, but another instance could record that time
   as skipped. A resumed scheduled run can ask auth-service for a token of the schedule's owner, as a due run does.
+* Webhook deliveries (1.1) too: each instance's dispatcher claims due deliveries with `SKIP LOCKED`, so a message
+  is never sent twice. Today one instance sends them all.
 
 **Done when.** Killing the instance that runs a migration lets another one finish it, with exact row counts.
 
@@ -329,6 +332,9 @@ source/target/tables/transforms for reuse, and a comparison of runs (rows, durat
 
 **Done when.** A nightly copy runs unattended and its history shows every run.
 
+**Done in 1.1 (phase 10).** Schedules (presets or cron, any time zone, as the owner, never two runs at once) and
+the run history with a chart. Still to come: templates, and comparing two runs side by side.
+
 ### 3.4 Notifications — P3, S–M
 **Why.** Long migrations finish when nobody is watching.
 
@@ -336,6 +342,16 @@ source/target/tables/transforms for reuse, and a comparison of runs (rows, durat
 completion, failure or warnings. Templates include a link to the run.
 
 **Done when.** A failed night run sends a message with the reason and the link.
+
+**Done in 1.1 (phase 11).** The bell (the starter and the watchers of a migration, schedule owners), toasts and
+desktop alerts; webhooks to Slack, Teams and JSON, signed, with retries, switching off, a delivery log and checks
+that keep them to public addresses. Still to come:
+* e-mail (SMTP), with a daily digest as an option;
+* choosing per user which events reach the bell;
+* connecting to the very address that was checked: today the host is resolved for the check and again for the
+  connection, so a host whose DNS changes in between (DNS rebinding) could still reach a private address. A
+  resolver pinned per attempt, or an egress proxy, closes that;
+* message templates that administrators can change.
 
 ### 3.5 More objects in schema sync — P3, L–XL
 **Why.** Schema sync creates tables, columns, primary keys, indexes, foreign keys, identity columns and defaults.

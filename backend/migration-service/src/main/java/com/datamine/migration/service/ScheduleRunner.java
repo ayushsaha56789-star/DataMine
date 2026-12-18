@@ -6,6 +6,7 @@ import com.datamine.common.security.Permission;
 import com.datamine.common.web.ApiException;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.migration.config.MigrationProperties;
+import com.datamine.migration.domain.EventType;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationSchedule;
 import com.datamine.migration.domain.RunOutcome;
@@ -66,6 +67,7 @@ public class ScheduleRunner implements SmartLifecycle {
     private final MigrationService migrationService;
     private final RunAsClient runAs;
     private final RunHistory history;
+    private final Notifier notifier;
     private final MigrationLogger logger;
     private final AuditLogger audit;
     private final JwtDecoder jwtDecoder;
@@ -83,6 +85,7 @@ public class ScheduleRunner implements SmartLifecycle {
             MigrationService migrationService,
             RunAsClient runAs,
             RunHistory history,
+            Notifier notifier,
             MigrationLogger logger,
             AuditLogger audit,
             JwtDecoder jwtDecoder,
@@ -95,6 +98,7 @@ public class ScheduleRunner implements SmartLifecycle {
         this.migrationService = migrationService;
         this.runAs = runAs;
         this.history = history;
+        this.notifier = notifier;
         this.logger = logger;
         this.audit = audit;
         this.jwtDecoder = jwtDecoder;
@@ -246,6 +250,7 @@ public class ScheduleRunner implements SmartLifecycle {
         history.withoutRun(m.getId(), RunOutcome.SKIPPED, s.getOwner(), clock.instant(), message);
         logger.warn(m.getId(), null, "Schedule: " + message);
         audit.record(s.getOwner(), "SCHEDULE_SKIP", m.getName(), message, AuditOutcome.SUCCESS);
+        notifier.scheduleEvent(EventType.SCHEDULE_SKIPPED, m, s.getOwner(), describe(s), due, message);
     }
 
     private void notStarted(MigrationSchedule s, Migration m, Instant due, Instant next, String reason) {
@@ -258,6 +263,7 @@ public class ScheduleRunner implements SmartLifecycle {
         history.withoutRun(m.getId(), RunOutcome.NOT_STARTED, s.getOwner(), clock.instant(), message);
         logger.error(m.getId(), null, "Schedule: " + message);
         audit.record(s.getOwner(), "SCHEDULE_NOT_STARTED", m.getName(), message, AuditOutcome.FAILURE);
+        notifier.scheduleEvent(EventType.SCHEDULE_NOT_STARTED, m, s.getOwner(), describe(s), due, message);
     }
 
     /** The owner can no longer run it, or it keeps failing: switched off until someone saves it again. */
@@ -270,6 +276,18 @@ public class ScheduleRunner implements SmartLifecycle {
         history.withoutRun(m.getId(), RunOutcome.NOT_STARTED, s.getOwner(), now, message);
         logger.error(m.getId(), null, "Schedule: " + message);
         audit.record(s.getOwner(), "SCHEDULE_PAUSE", m.getName(), message, AuditOutcome.FAILURE);
+        notifier.scheduleEvent(EventType.SCHEDULE_PAUSED, m, s.getOwner(), describe(s), due, message);
+    }
+
+    /** The rule as a sentence, for messages ("Every day at 02:00, Europe/Berlin time"). */
+    private String describe(MigrationSchedule s) {
+        try {
+            ScheduleRules.Rule rule = ScheduleService.rule(s, clock.instant());
+            if (rule != null) return rule.description();
+        } catch (RuntimeException unreadable) {
+            // an invalid rule is described by its stored form below
+        }
+        return (s.getCron() == null ? String.valueOf(s.getKind()) : s.getCron()) + ", " + s.getTimeZone() + " time";
     }
 
     /** Another service did not answer: the same due time is tried again until {@code schedule-retry} has passed. */

@@ -7,6 +7,7 @@ import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.TableTaskRepository;
 import com.datamine.migration.service.JdbcSessions;
 import com.datamine.migration.service.MigrationLogger;
+import com.datamine.migration.service.Notifier;
 import com.datamine.migration.service.RunHistory;
 import com.datamine.migration.service.SpecJson;
 
@@ -55,6 +56,7 @@ public class MigrationJobFactory {
     private final AuditLogger audit;
     private final MigrationProperties properties;
     private final RunHistory history;
+    private final Notifier notifier;
     private final Clock clock;
 
     public MigrationJobFactory(
@@ -67,6 +69,7 @@ public class MigrationJobFactory {
             SpecJson json,
             AuditLogger audit,
             RunHistory history,
+            Notifier notifier,
             MigrationProperties properties,
             Clock clock) {
         this.jobRepository = jobRepository;
@@ -78,6 +81,7 @@ public class MigrationJobFactory {
         this.json = json;
         this.audit = audit;
         this.history = history;
+        this.notifier = notifier;
         this.properties = properties;
         this.clock = clock;
     }
@@ -119,7 +123,7 @@ public class MigrationJobFactory {
                 .next(finish)
                 .build();
         return new JobBuilder(JOB_NAME, jobRepository)
-                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, history, clock))
+                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, history, notifier, clock))
                 .start(main)
                 .end()
                 .build();

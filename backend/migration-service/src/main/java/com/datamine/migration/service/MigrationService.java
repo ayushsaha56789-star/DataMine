@@ -28,6 +28,7 @@ import com.datamine.migration.repository.MigrationLogRepository;
 import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.MigrationRunRepository;
 import com.datamine.migration.repository.ScheduleRepository;
+import com.datamine.migration.repository.WatchRepository;
 
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.batch.core.job.Job;
@@ -82,6 +83,8 @@ public class MigrationService {
     private final MigrationRunRepository runs;
     private final ScheduleService schedules;
     private final ScheduleRepository scheduleRows;
+    private final WatchRepository watches;
+    private final Notifier notifier;
     private final TransactionTemplate tx;
     private final TransactionTemplate readOnly;
     private final Clock clock;
@@ -103,6 +106,8 @@ public class MigrationService {
             MigrationRunRepository runs,
             ScheduleService schedules,
             ScheduleRepository scheduleRows,
+            WatchRepository watches,
+            Notifier notifier,
             PlatformTransactionManager transactionManager,
             Clock clock) {
         this.migrations = migrations;
@@ -121,6 +126,8 @@ public class MigrationService {
         this.runs = runs;
         this.schedules = schedules;
         this.scheduleRows = scheduleRows;
+        this.watches = watches;
+        this.notifier = notifier;
         this.tx = new TransactionTemplate(transactionManager);
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
@@ -242,11 +249,18 @@ public class MigrationService {
                 signalled = false;
             }
         }
-        if (!signalled && execution == null) migrations.finish(id, MigrationStatus.STOPPED, clock.instant(), null);
+        history.stopRequested(id, m.getRun(), CurrentUser.username());
         logger.warn(
                 id,
                 null,
                 "Stop requested by " + CurrentUser.username() + ": running tables stop after their current chunk");
+        if (!signalled && execution == null) {
+            // Still waiting for a free slot: no job will end it, so it ends here.
+            Instant now = clock.instant();
+            migrations.finish(id, MigrationStatus.STOPPED, now, null);
+            history.ended(id, m.getRun(), MigrationStatus.STOPPED, now, 0, null, m.getWarnings());
+            notifier.runEnded(id, m.getRun(), MigrationStatus.STOPPED);
+        }
         audit.success("MIGRATION_STOP", m.getName(), "run " + m.getRun());
         return get(id);
     }
@@ -263,6 +277,7 @@ public class MigrationService {
             logs.deleteByMigration(id);
             runs.deleteByMigration(id);
             scheduleRows.deleteByMigration(id);
+            watches.deleteByMigration(id);
             migrations.delete(m);
             return m.getName();
         });
@@ -340,7 +355,12 @@ public class MigrationService {
     // ------------------------------------------------------------------ reading
 
     public MigrationDetail get(Long id) {
-        return readOnly.execute(s -> views.detail(find(id), schedules.forMigration(id)));
+        String me = CurrentUser.username();
+        return readOnly.execute(s -> views.detail(
+                find(id),
+                schedules.forMigration(id),
+                me != null && watches.existsByMigrationIdAndUsername(id, me),
+                (int) watches.countByMigrationId(id)));
     }
 
     /** The run history, newest first. */

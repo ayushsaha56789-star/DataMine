@@ -3,7 +3,7 @@
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
-1.1, productivity (phases 9 to 14, section 5): phases 9 and 10 are done. Decisions confirmed (section 8).
+1.1, productivity (phases 9 to 14, section 5): phases 9, 10 and 11 are done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -37,8 +37,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 7 | Integration, setup scripts, Docker, end-to-end test | DONE | 1f6a313 |
 | 8 | Hardening backlog (documented) | DONE | 5fd860b |
 | 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | 8fd344a |
-| 10 | Schedules and run history | DONE | see PHASES.md |
-| 11 | Notifications: in the app and webhooks | PLANNED (1.1) | |
+| 10 | Schedules and run history | DONE | 37f83ff |
+| 11 | Notifications: in the app and webhooks | DONE | see PHASES.md |
 | 12 | Data compare: source and target row by row | PLANNED (1.1) | |
 | 13 | SQL workspace (read-only queries) | PLANNED (1.1) | |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | PLANNED (1.1) | |
@@ -88,7 +88,7 @@ Design rules:
 | OPERATOR | Use existing connections, view schema plans, run and stop migrations |
 | VIEWER | Read-only: dashboard, connections, schema plans, migration progress |
 
-Roles are editable in the permission matrix (12 permissions in 4 groups); new roles can be created.
+Roles are editable in the permission matrix (13 permissions in 4 groups); new roles can be created.
 
 ### 4.2 Connect a database
 
@@ -293,14 +293,17 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
   and skipped, warnings and error, on the migration page with a chart of the last 30 runs (duration and result).
 * Done when: a schedule set for the next minute starts a run with nobody signed in, in CI, and its history shows it.
 
-**Phase 11 — Notifications.**
+**Phase 11 — Notifications (DONE, 18 December 2026; details in [PHASES.md](PHASES.md)).**
 * In the app: a bell with an unread count and messages when your run (or a run of a migration you watch)
-  completes, completes with warnings or fails, or when a schedule is skipped or cannot start; a toast while the
-  app is open; mark as read.
+  completes, completes with warnings, fails or is stopped, or when a schedule is skipped, cannot start or is
+  switched off; toasts with a link while the app is open, the count in the tab title, and desktop alerts if
+  wanted; mark as read. "Watch" on the migration page.
 * Webhooks (new permission "Manage integrations"): Slack, Microsoft Teams or generic JSON signed with HMAC-SHA256,
-  an event filter, a test button, retries with back-off and a delivery log.
+  an event filter, a test button, retries with back-off (15 s to 2 h), switched off after 10 failures in a row,
+  and a delivery log with resend. Addresses and secrets are stored encrypted; only public addresses are reached,
+  unless an administrator allows others.
 * Done when: a failed run gives its owner a message with the reason and a link, and a webhook receiver in CI gets
-  the signed event.
+  the signed event. Met: `tests/notifications.mjs` in CI on Linux and in Docker.
 
 **Phase 12 — Data compare.**
 * For each table with a primary key, source rows (after the migration's transforms) are compared in batches with

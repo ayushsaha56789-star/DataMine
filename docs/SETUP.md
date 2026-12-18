@@ -264,6 +264,9 @@ More in [tests/README.md](../tests/README.md).
 | A page says a service is "not running or not registered yet" (503) | Right after a start the services register with Eureka for up to a minute; `start` waits for this. Later: `scripts/status.sh`, then the service's log in `.runtime/logs` |
 | Sign-in fails with "does not accept requests from ..." (403) | You opened the UI from an address the gateway does not know, through the development server (`npm start`). Use `scripts/start.sh` (no such limit), or add the address to `DATAMINE_CORS_ORIGINS` |
 | "Enter the password again" on a saved connection | `DATAMINE_ENCRYPTION_KEY` changed since it was saved: edit the connection and type the password |
+| A webhook's deliveries fail with "cannot be read" | `DATAMINE_ENCRYPTION_KEY` of migration-service changed since the webhook was saved: edit the webhook, enter its address again and make a new secret |
+| A webhook address is refused: "on a private or local network" | Webhooks may only reach public addresses. For a receiver inside your network, list its host or range in `DATAMINE_WEBHOOK_ALLOWED_HOSTS` (for example `hooks.corp.example,10.20.0.0/16`) and restart migration-service |
+| Links in Slack or Teams messages point to `localhost` | Set `DATAMINE_PUBLIC_URL` to the address people open DataMine at |
 | Docker: "permission denied ... docker.sock" (Linux) | `sudo usermod -aG docker $USER`, then sign out and in |
 | Docker: a sample database stays "starting" | Oracle and SQL Server need 1 to 3 minutes, Db2 5 to 10 (`docker compose -f compose.samples.yml logs -f db2`). SQL Server needs 2 GB of memory for itself |
 | Little disk space | A first build needs about 1.5 GB: Maven's files (`~/.m2`, move with `MAVEN_ARGS=-Dmaven.repo.local=/elsewhere`), `frontend/node_modules`, the jars. `DATAMINE_RUNTIME_DIR` moves logs and data |

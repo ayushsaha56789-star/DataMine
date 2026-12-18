@@ -1,6 +1,7 @@
 // End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
-// PostgreSQL: sign-in, a connection, the explorer, schema sync, a migration with transforms and its preview, users,
-// roles, audit, system health, and what a viewer may not see. About 40 checks; screenshots go to tests/output/ui.
+// PostgreSQL: sign-in, a connection, the explorer, schema sync, a migration with transforms and its preview, watching
+// it and the bell, users, roles, a webhook, audit, system health, and what a viewer may not see. About 50 checks;
+// screenshots go to tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
 //
@@ -30,6 +31,7 @@ const run = Date.now().toString(36).slice(-5);
 const CONN = `Sample PostgreSQL (ui test ${run})`;
 const VIEWER = `ui.viewer.${run}`;
 const MIGRATION = `Shop to warehouse (ui test ${run})`;
+const WEBHOOK = `#ui-test-${run}`;
 const { check, failures } = checker();
 
 await sql('DROP SCHEMA IF EXISTS warehouse CASCADE; CREATE SCHEMA warehouse');
@@ -43,7 +45,7 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900 });
 const problems = [];
 page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));
-page.on('console', (m) => m.type() === 'error' && problems.push(`[console] ${m.text()}`));
+page.on('console', (m) => m.type() === 'error' && problems.push(`[console] ${m.text()} ${m.location()?.url ?? ''}`));
 page.on('response', (r) => {
   if (r.url().includes('/api/') && r.status() >= 500)
     problems.push(`[http ${r.status()}] ${r.request().method()} ${r.url()}`);
@@ -82,6 +84,12 @@ async function fill(selector, value) {
   await page.type(selector, value);
 }
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
+/** Whether a condition in the page comes true in time. */
+const becomes = (fn, timeout, ...args) =>
+  page.waitForFunction(fn, { timeout }, ...args).then(
+    () => true,
+    () => false,
+  );
 async function onCard(name, button) {
   await page.evaluate(
     (name, button) => {
@@ -247,7 +255,21 @@ check(
 );
 check('foreign keys restored after the load', Number(await fkCount()) === 3);
 
-// 6. Administration: create a viewer, look at roles, audit and system health
+// 6. Watching the migration, and the bell: the run that just ended is there (it checks every 15 seconds)
+await click('Watch', 'button.watch');
+check('watching the migration', await waitText('Watching', 5000));
+const rang = await becomes(() => document.querySelector('dm-notification-bell .badge'), 25000);
+await page.click('dm-notification-bell button.bell');
+check('the bell has the finished run', rang && (await waitText(`${MIGRATION} completed`, 5000)));
+await shot('09-bell');
+await page.click('dm-notification-bell button[aria-label="Mark all read"]');
+check(
+  'mark all read clears the badge',
+  await becomes(() => !document.querySelector('dm-notification-bell .badge'), 5000),
+);
+await page.keyboard.press('Escape');
+
+// 7. Administration: create a viewer, look at roles, add and delete a webhook, audit and system health
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(800);
 await click('New user', 'button');
@@ -258,6 +280,33 @@ await click('Create user', 'button');
 check('a user is created', await waitText(`@${VIEWER}`, 10000));
 await page.goto(`${BASE_URL}/admin/roles`, { waitUntil: 'networkidle2' });
 check('roles and the permission matrix load', await waitText('Permission matrix', 10000));
+await page.goto(`${BASE_URL}/admin/integrations`, { waitUntil: 'networkidle2' });
+check(
+  'the integrations page loads',
+  (await waitText('Where should DataMine report?', 10000)) || (await waitText('webhook', 2000)),
+);
+await click('New webhook', 'button');
+await click('Slack', 'button.kind-pick');
+await fill('#h-name', WEBHOOK);
+await fill('#h-url', 'http://169.254.169.254/latest/meta-data/');
+await click('Add webhook', '.drawer-foot button');
+check('a webhook to a private address is refused', await waitText('private or local network', 10000));
+await fill('#h-url', `https://hooks.slack.com/services/T00000000/B00000000/ui${run}`);
+await click('Add webhook', '.drawer-foot button');
+check(
+  'a webhook is added and its signing secret shown once',
+  (await waitText('is ready', 10000)) && /whsec_[A-Za-z0-9_-]{43}/.test(await text()),
+);
+await shot('10-webhook-secret');
+await click('Done', '.drawer-foot button');
+check('the webhook is listed, with only a hint of its address', await waitText('https://hooks.slack.com/…', 5000));
+await page.evaluate((name) => {
+  const card = [...document.querySelectorAll('article.hook')].find((a) => a.textContent.includes(name));
+  card?.querySelector('button[aria-label="Delete webhook"]')?.click();
+}, WEBHOOK);
+await sleep(500);
+await click('Delete webhook', 'dm-confirm-host button');
+check('and deleted', await becomes((name) => !document.body.innerText.includes(name), 8000, WEBHOOK));
 await page.goto(`${BASE_URL}/admin/audit`, { waitUntil: 'networkidle2' });
 check(
   'the audit trail shows the schema apply and the migration',
@@ -265,9 +314,9 @@ check(
 );
 await page.goto(`${BASE_URL}/admin/system`, { waitUntil: 'networkidle2' });
 check('system health: all six services up', await waitText('All systems go', 15000));
-await shot('09-system');
+await shot('11-system');
 
-// 7. Roles: the viewer sees and may do less
+// 8. Roles: the viewer sees and may do less
 await page.evaluate(() => localStorage.clear());
 await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle2' });
 await page.type('#username', VIEWER);
@@ -276,7 +325,10 @@ await page.keyboard.press('Enter');
 check('the viewer signs in', await waitText('move some data', 15000));
 await sleep(1500);
 const nav = await page.evaluate(() => document.querySelector('.sidebar')?.innerText ?? '');
-check('the viewer sees no admin pages', !nav.includes('Users') && !nav.includes('Audit trail'));
+check(
+  'the viewer sees no admin pages',
+  !nav.includes('Users') && !nav.includes('Audit trail') && !nav.includes('Integrations'),
+);
 check('the viewer sees no explorer (it needs CONNECTION_USE)', !nav.includes('Explorer'));
 await page.goto(`${BASE_URL}/migrations`, { waitUntil: 'networkidle2' });
 await sleep(1200);
@@ -284,12 +336,13 @@ check('the viewer cannot create migrations', !(await text()).includes('New migra
 await page.goto(`${BASE_URL}/admin/users`, { waitUntil: 'networkidle2' });
 await sleep(1200);
 check('the viewer is sent away from an admin address', !page.url().includes('/admin/users'), page.url());
-await shot('10-viewer');
+await shot('12-viewer');
 
 await browser.close();
 await db.end();
-// The wrong-password attempt logs one expected 401 in the browser console.
-const unexpected = problems.filter((p) => !p.includes('401'));
+// Expected in the browser console: the wrong password (401) and the webhook to a private address (400).
+const expected = (p) => p.includes('401') || (p.includes('status of 400') && p.includes('/api/integrations/webhooks'));
+const unexpected = problems.filter((p) => !expected(p));
 fs.writeFileSync(path.join(out, 'problems.txt'), `${problems.join('\n')}\n`);
 check('no unexpected browser errors', unexpected.length === 0, unexpected.slice(0, 3).join(' | '));
 console.log(`\n${failures()} failure(s). Screenshots and problems.txt in ${out}`);

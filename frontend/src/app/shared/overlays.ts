@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { ConfirmService, ToastService } from '../core/ui.services';
 import { AutofocusDirective } from './directives';
 import { Icon } from './ui';
@@ -81,7 +82,7 @@ export class Drawer {
 /** Bottom-right toast stack. */
 @Component({
   selector: 'dm-toasts',
-  imports: [Icon],
+  imports: [Icon, RouterLink],
   template: `
     <div class="stack" aria-live="polite">
       @for (t of toast.toasts(); track t.id) {
@@ -97,6 +98,11 @@ export class Drawer {
             <strong>{{ t.title }}</strong>
             @if (t.message) {
               <p>{{ t.message }}</p>
+            }
+            @if (t.action; as a) {
+              <a class="toast-link" [routerLink]="a.link" (click)="toast.dismiss(t.id)">
+                {{ a.label }} <dm-icon name="arrow_forward" [size]="15" />
+              </a>
             }
           </div>
           <button class="icon-btn" (click)="toast.dismiss(t.id)" aria-label="Dismiss"><dm-icon name="close" /></button>
@@ -137,6 +143,19 @@ export class Drawer {
       font-size: 0.82rem;
       margin-top: 2px;
       word-break: break-word;
+    }
+    .toast-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 6px;
+      color: var(--accent-ink);
+      font-size: 0.82rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .toast-link:hover {
+      text-decoration: underline;
     }
     .ti {
       display: grid;

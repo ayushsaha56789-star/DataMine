@@ -100,6 +100,10 @@ services:
       DATAMINE_HOST: migration-service
       DATAMINE_MIGRATION_DB_URL: jdbc:postgresql://platform-db:5432/datamine_migrations
       DATAMINE_MIGRATION_MAX_JOBS: ${DATAMINE_MIGRATION_MAX_JOBS:-4}
+      # webhook addresses and secrets are encrypted with the same key as saved database passwords
+      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-dev-only-encryption-key-change-me}
+      DATAMINE_PUBLIC_URL: ${DATAMINE_PUBLIC_URL:-http://localhost:4200}
+      DATAMINE_WEBHOOK_ALLOWED_HOSTS: ${DATAMINE_WEBHOOK_ALLOWED_HOSTS:-}
       JAVA_OPTS: -Xmx512m -XX:+UseSerialGC
     depends_on: *after-platform
 

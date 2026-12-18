@@ -9,7 +9,8 @@ tests of the code are in the backend modules (`backend/mvnw verify`).
 | `cross-engine.mjs` | Every direction between the running sample databases (PostgreSQL, Oracle, SQL Server, Db2, same engine included): schema sync `shop` → `warehouse`, a full data copy, row counts, accents and Japanese text intact. Prints a grid. | Node.js 22+ only (no `npm ci`) |
 | `incremental.mjs` | Keeping a target in sync, through every running sample engine X: PostgreSQL → X → PostgreSQL with "insert or update" and incremental copies by a change time. Between two runs the source gains 2,000 rows and 1,000 rows change; the second run of each leg must insert exactly the new rows, update the changed ones, and bring every change back to PostgreSQL. Then long text (CLOB, `NVARCHAR(MAX)`) of 12,000 and 20,000 characters inserted, updated in place and read back | Node.js 22+ only; the PostgreSQL sample always (it holds the feed) |
 | `schedules.mjs` | Migrations that start by themselves. The rule checks (the next five times in a zone, a cron rule, the last day of the month, five refused rules), a viewer may not schedule, then two schedules due at the same minute: the administrator's (a daily time in Asia/Kolkata) must start the copy as the administrator and show in the run history as started by its schedule; an operator's, whose user is disabled before it comes due, must not start, show "did not start" and be switched off with the reason. Then a run by hand (run 2) and the audit trail of the tokens DataMine asked for. Takes one to two minutes | Node.js 22+ only; the PostgreSQL sample |
-| `ui-e2e.mjs` | The UI in headless Chrome against the real backend, about 40 checks: sign-in, a connection with test-before-save, the explorer, schema sync plan and apply, a migration with transforms and its preview, users, roles, audit, system health, and what a viewer may not see | `npm ci`, Chrome, the sample PostgreSQL |
+| `notifications.mjs` | The bell and webhooks, with a receiver in the test standing in for Slack and a JSON tool. An operator may not manage webhooks; five addresses are refused (a cloud metadata address, a private network, the IPv6 loopback, `ftp://`, a password in the address); the secret is shown once and the address never again; the test button's message is signed (the test checks the signature) and a new secret replaces the old one. A viewer watches a migration whose run then fails: both webhooks get `run.failed`, the starter and the watcher find it in the bell, an operator does not, and only its owner may read or delete a message. Then a resend that the receiver first answers with 503: tried again 15 seconds later, same event id, delivered at the second attempt. About 30 seconds | Node.js 22+ only; the PostgreSQL sample; DataMine started with `DATAMINE_WEBHOOK_ALLOWED_HOSTS=127.0.0.1` (see below) |
+| `ui-e2e.mjs` | The UI in headless Chrome against the real backend, about 50 checks: sign-in, a connection with test-before-save, the explorer, schema sync plan and apply, a migration with transforms and its preview, watching it and the bell, users, roles, a webhook added (a private address refused first) and deleted, audit, system health, and what a viewer may not see | `npm ci`, Chrome, the sample PostgreSQL |
 | `screenshots.mjs` | A tour of every screen in demo mode, saving pictures and any browser errors | `npm ci`, Chrome, demo mode (`cd frontend && npm run start:mock`) |
 
 ## Run
@@ -25,6 +26,7 @@ node tests/cross-engine.mjs --require    # a sample that does not answer is a fa
 node tests/incremental.mjs               # incremental copies through every sample that answers
 node tests/incremental.mjs --engines oracle
 node tests/schedules.mjs                 # a schedule starts a migration by itself (one to two minutes)
+node tests/notifications.mjs             # the bell and webhooks (DataMine started with the setting below)
 
 cd tests && npm ci                       # once, for the browser tests
 npm run ui                               # pictures in tests/output/ui
@@ -38,7 +40,9 @@ foreign keys, once the data is consistent. `incremental.mjs` builds its feed wit
 `warehouse.customers_sync` in each engine and `public.orders_back` and `public.customers_back` in PostgreSQL with
 a copy of no rows, then runs the legs. `schedules.mjs` copies
 `shop.customers` and `shop.products` into `warehouse.customers_sched` and `warehouse.products_sched` of the
-PostgreSQL sample, and removes its schedules and users at the end. `ui-e2e.mjs` empties
+PostgreSQL sample, and removes its schedules and users at the end. `notifications.mjs` defines a copy of
+`shop.products` into `warehouse.products_notify` on a connection of its own, and removes its webhooks, users,
+migration and connection at the end. `ui-e2e.mjs` empties
 the PostgreSQL `warehouse` schema itself before it starts and uses new names every run, so all of them can run
 again and again. Migrations they create stay in the list, which makes the dashboard more interesting.
 
@@ -57,11 +61,20 @@ again and again. Migrations they create stay in the list, which makes the dashbo
 | `SAMPLE_ORACLE_HOST`, `SAMPLE_ORACLE_PORT`, `SAMPLE_ORACLE_SERVICE` | `SAMPLE_HOST`, 1521, `FREEPDB1` | The Oracle sample |
 | `SAMPLE_SQLSERVER_HOST`, `SAMPLE_SQLSERVER_PORT` | `SAMPLE_HOST`, 1433 | The SQL Server sample |
 | `SAMPLE_DB2_HOST`, `SAMPLE_DB2_PORT` | `SAMPLE_HOST`, 50000 | The Db2 sample |
+| `RECEIVER_HOST` | `127.0.0.1` | Where DataMine's services reach the webhook receiver of `notifications.mjs`, which runs in the test. With DataMine in Docker: `host.docker.internal` |
+| `RECEIVER_LISTEN`, `RECEIVER_PORT` | `127.0.0.1` (every interface when `RECEIVER_HOST` is not this machine), a free port | Where the receiver listens |
 | `CHROME_PATH` | found automatically | Chrome or Chromium for the browser tests |
 | `DATAMINE_TEST_OUTPUT` | `tests/output` | Where pictures go |
 
 `cross-engine.mjs` and `incremental.mjs` create (or update) one saved connection per sample, named `Sample PostgreSQL`,
 `Sample Oracle`, `Sample SQL Server` and `Sample Db2`, which you can then use in the UI.
+
+Webhooks may only reach public addresses, and the receiver of `notifications.mjs` runs on this machine. Start
+DataMine with it allowed: `DATAMINE_WEBHOOK_ALLOWED_HOSTS=127.0.0.1 scripts/start.sh` (Windows:
+`$env:DATAMINE_WEBHOOK_ALLOWED_HOSTS='127.0.0.1'` before `.\scripts\start.ps1`), or with Docker
+`DATAMINE_WEBHOOK_ALLOWED_HOSTS=host.docker.internal docker compose up -d` and then
+`RECEIVER_HOST=host.docker.internal node tests/notifications.mjs`. Without it the test stops at the first webhook
+and says so.
 
 ## In CI
 
@@ -69,7 +82,7 @@ The same scripts run on GitHub for every push (see `.github/workflows`):
 
 | Workflow | When | What |
 |---|---|---|
-| CI | every push and pull request | Backend tests with live PostgreSQL; UI builds; on Linux the scripts, `smoke.mjs`, `cross-engine.mjs`, `incremental.mjs` and `ui-e2e.mjs`; the same tests against the Docker platform, plus a restart that keeps the data; the PowerShell scripts on Windows (5.1 and 7) with `smoke.mjs` |
+| CI | every push and pull request | Backend tests with live PostgreSQL; UI builds; on Linux the scripts, `smoke.mjs`, `cross-engine.mjs`, `incremental.mjs`, `schedules.mjs`, `notifications.mjs` and `ui-e2e.mjs`; the same tests against the Docker platform, plus a restart that keeps the data; the PowerShell scripts on Windows (5.1 and 7) with `smoke.mjs` |
 | Engines | nightly, on demand, when the engine changes | The four sample databases in Docker, `cross-engine.mjs --require` (all 16 directions) and `incremental.mjs --require` (a round trip through each engine) |
 | macOS | nightly, on demand, when the scripts change | The shell scripts on an Intel Mac (Apple silicon on demand: Run workflow → "Also on Apple silicon") with the sample PostgreSQL from Postgres.app, `smoke.mjs` and `cross-engine.mjs` |
 

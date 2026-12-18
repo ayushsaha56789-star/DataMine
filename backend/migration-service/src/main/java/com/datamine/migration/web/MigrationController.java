@@ -15,7 +15,9 @@ import com.datamine.migration.dto.MigrationDtos.SchedulePreview;
 import com.datamine.migration.dto.MigrationDtos.ScheduleRequest;
 import com.datamine.migration.dto.MigrationDtos.StatsDto;
 import com.datamine.migration.dto.MigrationDtos.TransformTypeDto;
+import com.datamine.migration.dto.NotifyDtos.WatchDto;
 import com.datamine.migration.service.MigrationService;
+import com.datamine.migration.service.NotificationService;
 import com.datamine.migration.service.PreviewService;
 import com.datamine.migration.service.ScheduleService;
 
@@ -51,11 +53,17 @@ public class MigrationController {
     private final MigrationService migrations;
     private final PreviewService previews;
     private final ScheduleService schedules;
+    private final NotificationService notifications;
 
-    public MigrationController(MigrationService migrations, PreviewService previews, ScheduleService schedules) {
+    public MigrationController(
+            MigrationService migrations,
+            PreviewService previews,
+            ScheduleService schedules,
+            NotificationService notifications) {
         this.migrations = migrations;
         this.previews = previews;
         this.schedules = schedules;
+        this.notifications = notifications;
     }
 
     @GetMapping
@@ -170,6 +178,19 @@ public class MigrationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteSchedule(@PathVariable Long id) {
         schedules.delete(id);
+    }
+
+    /** Starts watching: a message whenever a run of this migration ends. */
+    @PutMapping("/{id}/watch")
+    @PreAuthorize(CAN_READ)
+    public WatchDto watch(@PathVariable Long id) {
+        return notifications.watch(id, true);
+    }
+
+    @DeleteMapping("/{id}/watch")
+    @PreAuthorize(CAN_READ)
+    public WatchDto unwatch(@PathVariable Long id) {
+        return notifications.watch(id, false);
     }
 
     @GetMapping("/{id}/logs")

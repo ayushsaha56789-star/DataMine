@@ -8,6 +8,7 @@ import { ACCENTS, ThemeService } from '../core/theme.service';
 import { PaletteService } from '../core/ui.services';
 import { CommandPalette } from '../shared/command-palette';
 import { Avatar, Icon, Logo, ThemeToggle } from '../shared/ui';
+import { NotificationBell } from './notification-bell';
 
 interface NavItem {
   path: string;
@@ -43,6 +44,7 @@ const NAV: NavGroup[] = [
     items: [
       { path: '/admin/users', label: 'Users', icon: 'group', perm: 'USER_MANAGE' },
       { path: '/admin/roles', label: 'Roles', icon: 'shield_person', perm: 'ROLE_MANAGE' },
+      { path: '/admin/integrations', label: 'Integrations', icon: 'webhook', perm: 'INTEGRATION_MANAGE' },
       { path: '/admin/audit', label: 'Audit trail', icon: 'receipt_long', perm: 'AUDIT_READ' },
       { path: '/admin/system', label: 'System health', icon: 'monitor_heart', perm: 'SYSTEM_MONITOR' },
     ],
@@ -54,7 +56,17 @@ const COLLAPSED_KEY = 'dm.sidebar.collapsed';
 /** Signed-in layout: sidebar navigation, top bar, command palette and the routed page. */
 @Component({
   selector: 'dm-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, Icon, Logo, Avatar, ThemeToggle, CommandPalette],
+  imports: [
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    Icon,
+    Logo,
+    Avatar,
+    ThemeToggle,
+    CommandPalette,
+    NotificationBell,
+  ],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
   host: {

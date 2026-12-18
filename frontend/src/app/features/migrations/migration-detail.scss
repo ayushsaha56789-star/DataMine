@@ -456,3 +456,33 @@
     animation: none;
   }
 }
+
+// ── Watch ─────────────────────────────────────────────────────
+.btn.watch {
+  &.on {
+    border-color: rgba(var(--a-rgb), 0.45);
+    background: rgba(var(--a-rgb), 0.1);
+    color: var(--accent-ink);
+
+    dm-icon {
+      color: var(--accent-ink);
+    }
+  }
+  .watchers {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    margin-left: 2px;
+    display: inline-grid;
+    place-items: center;
+    border-radius: 99px;
+    background: var(--surface-active);
+    color: var(--text-2);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+  &.on .watchers {
+    background: rgba(var(--a-rgb), 0.18);
+    color: var(--accent-ink);
+  }
+}

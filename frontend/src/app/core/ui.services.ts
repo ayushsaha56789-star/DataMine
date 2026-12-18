@@ -3,11 +3,18 @@ import { Injectable, signal } from '@angular/core';
 // ── Toasts ────────────────────────────────────────────────────
 export type ToastKind = 'success' | 'error' | 'warning' | 'info';
 
+/** A link in a toast, e.g. to the migration a message is about. */
+export interface ToastAction {
+  label: string;
+  link: string;
+}
+
 export interface Toast {
   id: number;
   kind: ToastKind;
   title: string;
   message?: string;
+  action?: ToastAction;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -16,7 +23,7 @@ export class ToastService {
   private seq = 0;
   private recent = new Map<string, number>();
 
-  show(kind: ToastKind, title: string, message?: string, timeout = 4200): void {
+  show(kind: ToastKind, title: string, message?: string, timeout = 4200, action?: ToastAction): void {
     // De-duplicate bursts of identical toasts (e.g. several widgets failing at once).
     const key = `${kind}|${title}|${message ?? ''}`;
     const last = this.recent.get(key) ?? 0;
@@ -24,7 +31,7 @@ export class ToastService {
     this.recent.set(key, Date.now());
 
     const id = ++this.seq;
-    this.toasts.update((list) => [...list.slice(-4), { id, kind, title, message }]);
+    this.toasts.update((list) => [...list.slice(-4), { id, kind, title, message, action }]);
     if (timeout > 0) setTimeout(() => this.dismiss(id), timeout);
   }
 

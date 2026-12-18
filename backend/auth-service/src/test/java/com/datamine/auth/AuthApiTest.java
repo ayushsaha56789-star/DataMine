@@ -57,7 +57,9 @@ class AuthApiTest {
         JsonNode user = r.body().get("user");
         assertThat(user.get("username").asString()).isEqualTo("admin");
         assertThat(texts(user.get("roles"))).containsExactly("ADMIN");
-        assertThat(texts(user.get("permissions"))).hasSize(12).contains("USER_MANAGE", "SYSTEM_MONITOR");
+        assertThat(texts(user.get("permissions")))
+                .hasSize(13)
+                .contains("USER_MANAGE", "SYSTEM_MONITOR", "INTEGRATION_MANAGE");
 
         Response me = call(HttpMethod.GET, "/api/auth/me", null, adminToken);
         assertThat(me.status()).isEqualTo(200);
@@ -241,7 +243,7 @@ class AuthApiTest {
         Response adminKeepsAll =
                 call(HttpMethod.PUT, "/api/roles/" + adminRole, roleBody("ADMIN", List.of()), adminToken);
         assertThat(adminKeepsAll.status()).isEqualTo(200);
-        assertThat(adminKeepsAll.body().get("permissions").size()).isEqualTo(12);
+        assertThat(adminKeepsAll.body().get("permissions").size()).isEqualTo(13);
         assertThat(call(HttpMethod.DELETE, "/api/roles/" + adminRole, null, adminToken)
                         .status())
                 .isEqualTo(409);
@@ -255,7 +257,7 @@ class AuthApiTest {
                 .isEqualTo(204);
 
         Response permissions = call(HttpMethod.GET, "/api/permissions", null, adminToken);
-        assertThat(permissions.body().size()).isEqualTo(12);
+        assertThat(permissions.body().size()).isEqualTo(13);
         assertThat(permissions.body().get(0).get("group").asString()).isEqualTo("Dashboard");
     }
 

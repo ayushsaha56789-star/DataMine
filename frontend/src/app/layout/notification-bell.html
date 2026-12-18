@@ -1,0 +1,128 @@
+<div class="pop-anchor">
+  <button
+    class="icon-btn bell"
+    [class.ringing]="ringing()"
+    [class.has-unread]="unread() > 0"
+    (click)="toggle()"
+    [attr.aria-label]="label()"
+    [attr.aria-expanded]="open()"
+    data-tip="Notifications"
+  >
+    <dm-icon [name]="unread() ? 'notifications_active' : 'notifications'" [fill]="unread() > 0" />
+    @if (unread() > 0) {
+      <span class="badge" aria-hidden="true">{{ badge() }}</span>
+    }
+  </button>
+
+  @if (open()) {
+    <div
+      class="panel glass"
+      role="dialog"
+      aria-label="Notifications"
+      animate.enter="a-pop-in"
+      animate.leave="a-pop-out"
+    >
+      <div class="head">
+        <strong>Notifications</strong>
+        <div class="filter" role="tablist">
+          <button
+            role="tab"
+            [attr.aria-selected]="!onlyUnread()"
+            [class.on]="!onlyUnread()"
+            (click)="showUnread(false)"
+          >
+            All
+          </button>
+          <button role="tab" [attr.aria-selected]="onlyUnread()" [class.on]="onlyUnread()" (click)="showUnread(true)">
+            Unread
+            @if (unread() > 0) {
+              <span class="count">{{ badge() }}</span>
+            }
+          </button>
+        </div>
+        <button
+          class="icon-btn"
+          (click)="readAll()"
+          [disabled]="!unread()"
+          aria-label="Mark all read"
+          data-tip="Mark all read"
+        >
+          <dm-icon name="done_all" />
+        </button>
+      </div>
+
+      <div class="list">
+        @if (items(); as list) {
+          @for (n of list; track n.id) {
+            <div
+              class="item"
+              [class]="'lvl-' + n.level.toLowerCase()"
+              [class.unread]="!n.read"
+              role="button"
+              tabindex="0"
+              (click)="openItem(n)"
+              (keydown.enter)="openItem(n)"
+            >
+              <span class="ico"><dm-icon [name]="icons[n.type]" [fill]="true" [size]="18" /></span>
+              <span class="text">
+                <strong>{{ n.title }}</strong>
+                @if (n.message) {
+                  <span class="msg" [attr.title]="n.message">{{ n.message }}</span>
+                }
+                <small>{{ ago(n.createdAt) }}</small>
+              </span>
+              <span class="actions">
+                @if (!n.read) {
+                  <button class="icon-btn sm" (click)="markRead(n, $event)" aria-label="Mark read" data-tip="Mark read">
+                    <dm-icon name="check" [size]="16" />
+                  </button>
+                }
+                <button class="icon-btn sm" (click)="remove(n, $event)" aria-label="Remove" data-tip="Remove">
+                  <dm-icon name="close" [size]="16" />
+                </button>
+              </span>
+              @if (!n.read) {
+                <span class="dot" aria-label="unread"></span>
+              }
+            </div>
+          } @empty {
+            <div class="empty">
+              <dm-icon name="notifications_paused" [size]="30" />
+              <strong>{{ onlyUnread() ? 'Nothing unread' : 'No messages yet' }}</strong>
+              <span>
+                You hear about runs you start and about migrations you watch. Open a migration and choose
+                <em>Watch</em> to follow every run of it.
+              </span>
+            </div>
+          }
+        } @else {
+          <div class="loading">
+            <span class="skeleton"></span>
+            <span class="skeleton"></span>
+            <span class="skeleton"></span>
+          </div>
+        }
+      </div>
+
+      @if (desktopSupported) {
+        <div class="foot">
+          <button
+            class="desk"
+            [class.on]="desktop()"
+            (click)="toggleDesktop()"
+            role="switch"
+            [attr.aria-checked]="desktop()"
+          >
+            <dm-icon [name]="desktop() ? 'notifications_active' : 'desktop_windows'" [size]="17" />
+            <span class="grow">
+              Desktop alerts
+              <small>{{ desktop() ? 'On: messages pop up while DataMine is in the background' : 'Off' }}</small>
+            </span>
+            <span class="switch" aria-hidden="true"><span></span></span>
+          </button>
+        </div>
+      }
+    </div>
+    <div class="pop-scrim" (click)="open.set(false)"></div>
+  }
+</div>

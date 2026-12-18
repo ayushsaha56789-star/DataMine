@@ -1,7 +1,7 @@
 package com.datamine.connection.config;
 
 import com.datamine.common.config.DatamineProperties;
-import com.datamine.connection.crypto.SecretCipher;
+import com.datamine.common.crypto.SecretCipher;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

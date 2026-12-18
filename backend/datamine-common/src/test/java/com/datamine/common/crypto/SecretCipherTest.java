@@ -1,10 +1,9 @@
-package com.datamine.connection;
+package com.datamine.common.crypto;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.datamine.connection.crypto.SecretCipher;
-import com.datamine.connection.crypto.SecretCipher.UnreadableSecretException;
+import com.datamine.common.crypto.SecretCipher.UnreadableSecretException;
 
 import org.junit.jupiter.api.Test;
 

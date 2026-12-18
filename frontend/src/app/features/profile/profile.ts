@@ -23,6 +23,7 @@ const PERMISSION_TEXT: Record<string, string> = {
   ROLE_MANAGE: 'Manage roles and permissions',
   AUDIT_READ: 'Read the audit trail',
   SYSTEM_MONITOR: 'See microservice health',
+  INTEGRATION_MANAGE: 'Manage webhooks to Slack, Teams and other tools',
 };
 
 /** Your account: name and email, appearance, password, and what your roles allow. */

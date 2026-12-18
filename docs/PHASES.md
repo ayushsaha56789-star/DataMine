@@ -641,3 +641,133 @@ history of every run. The user's side is in [CHANGELOG.md](../CHANGELOG.md), the
   * One migration-service instance, as for runs (backlog 2.1). With two, the start refuses a second run, but the
     other instance could record that time as skipped.
   * Monthly schedules offer days 1 to 28 (every month has them); "last day" covers month ends.
+
+## Phase 11 — Notifications and webhooks (18 December 2026)
+The third phase of release 1.1 ([PLAN.md](PLAN.md), section 5): DataMine tells people when something needs them,
+in the app and in the tools teams already watch. The user's side is in [CHANGELOG.md](../CHANGELOG.md), the API in
+[API.md](API.md) ("Notifications", "Watching a migration" and "Integrations"). Everything is in migration-service,
+where runs and schedules happen, so there is no new service and no new setup step.
+* **Events** (`EventType`): seven to subscribe to (`run.completed`, `run.completed_with_warnings`, `run.failed`,
+  `run.stopped`, `schedule.skipped`, `schedule.not_started`, `schedule.paused`), plus `webhook.test` (the test
+  button) and `webhook.paused` (in the app only). Each has a level (info, success, warning, error), a label and a
+  description, served by `GET /api/integrations/events`.
+* **Who is told** (`Notifier`):
+  * A run that ends: whoever started it (a person, or the schedule's owner), and everyone watching the migration.
+    When a person stops a run, they are not told about it.
+  * A schedule that skips a time, does not start or is switched off: its owner and the watchers.
+  * A webhook that DataMine switches off: whoever last changed it.
+  * The messages and the webhook deliveries are saved in one transaction, after the run's history line. A failure
+    there is logged and never fails a run.
+  * Hooked in where things end: the batch job listener, the stop of a queued run, the recovery at start-up, and the
+    schedule runner. Stopping a queued run now also closes its history line (it stayed "running").
+* **The bell** (`NotificationService`, `/api/notifications`): a page of messages (all or unread), a summary (unread
+  and the newest id, cheap enough to ask every 15 s), read one, read all, delete. Each user sees and changes only
+  their own; anyone else's is "not found". Messages are kept 90 days.
+* **Watching** (`MigrationWatch`): `PUT` and `DELETE /api/migrations/{id}/watch` for anyone who may read the
+  migration. The migration page shows whether you watch it and how many do. Deleting a migration removes its
+  watchers.
+* **Webhooks** (`WebhookService`, `/api/integrations`, new permission `INTEGRATION_MANAGE`, held by
+  administrators):
+  * Three kinds:
+    * Slack: an incoming webhook message, with a text (`&`, `<` and `>` escaped, so `<!channel>` in a name
+      cannot ping anyone) and blocks: a line with a coloured icon and a link, the message, and the facts;
+    * Microsoft Teams: an Adaptive Card 1.4 (a Workflows or connector URL), with a title coloured by level, the
+      facts and "Open in DataMine";
+    * JSON: the event itself, `{id, type, occurredAt, level, title, message, link, migration, run, schedule}`,
+      the last three always present (null when they do not apply).
+  * Every message is signed: `X-DataMine-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>">`, with the
+    timestamp in `X-DataMine-Timestamp`, and `X-DataMine-Event`, `X-DataMine-Event-Id` (the same for every
+    attempt and resend, so receivers can drop repeats) and `X-DataMine-Delivery`. The page shows Python and
+    Node.js code that checks it.
+  * The secret (`whsec_` and 32 random bytes) is shown once, when the webhook is added or given a new one. The
+    address and the secret are stored encrypted with `DATAMINE_ENCRYPTION_KEY`, each bound to its webhook and
+    purpose (AES-GCM associated data). `SecretCipher` moved from connection-service to `datamine-common` for
+    this. Afterwards the API shows only a hint of the address (`https://hooks.slack.com/…o9fA`), since Slack's
+    carry a token.
+  * Names are unique (whatever the case); at least one event; changes, tests, new secrets and resends are
+    audited (`WEBHOOK_*`).
+* **Addresses** (`UrlGuard`), checked when a webhook is saved and again before every attempt: `http` or
+  `https`, no user name or password, and every address the host resolves to must be public. Loopback, private,
+  link-local (cloud metadata), carrier-grade NAT, multicast, documentation and other special ranges are
+  refused, for IPv4, IPv6 and IPv4 inside IPv6. `DATAMINE_WEBHOOK_ALLOWED_HOSTS` allows hosts, `*.domains`,
+  addresses or CIDR ranges anyway (a receiver on the company network). Redirects are not followed. A host that
+  cannot be found is refused when saving and tried again when sending.
+* **Delivery** (`WebhookDispatcher`, `WebhookSender`):
+  * An outbox in the database: each event becomes a delivery per subscribed, switched-on webhook, saved with the
+    messages. One thread checks every 3 s and sends up to 20 due deliveries, so a slow receiver never holds up a
+    run, and nothing is lost when the service restarts.
+  * One `POST` with a 5 s connect and 10 s answer timeout, HTTP/1.1, `User-Agent: DataMine-Webhook/1.1`. The
+    first 1 KB of the answer is kept for the log.
+  * A network error, a 5xx, 408 or 429 is tried again after 15 s, 1 min, 5 min, 30 min and 2 h (a longer
+    `Retry-After` is honoured, up to 2 h). Any other answer is final.
+  * After 10 failed deliveries in a row, the webhook is switched off with the reason, audited as done by
+    `datamine`, and its last editor gets a message. Switching it back on clears the count.
+  * The test button sends at once and shows the answer. Its delivery is held, so the dispatcher cannot send it
+    too, and it never counts toward switching off.
+  * Resend: a finished delivery goes again as a new delivery with the same event id (`202`).
+  * Deliveries of a webhook that was switched off or removed are closed with the reason. Finished deliveries are
+    kept 30 days.
+* **UI**:
+  * The bell in the top bar:
+    * the unread count, which rings when it grows;
+    * a panel with All and Unread, mark all read, and read or remove per message;
+    * each message opens its migration or page;
+    * new messages also come as toasts (at most three at once) with "Open migration", except for a run of the
+      migration on screen;
+    * the tab title counts unread messages ("(2) Dashboard · DataMine");
+    * desktop alerts, if you switch them on (the browser asks).
+    * It asks every 15 s, at once when the tab comes back, and every minute in the background only with desktop
+      alerts on.
+  * Migration page: Watch / Watching, with the number of watchers. It is shown to everyone who may read the
+    migration; the run buttons stay for those who may run it.
+  * New Integrations page (`/admin/integrations`, in the menu and the command palette):
+    * cards to start with;
+    * a card per webhook: switch, events, last delivery, waiting messages and the reason it was switched off;
+    * an editor with the kinds, the address (left empty to keep the old one), events grouped with "Problems only"
+      and "Everything", and a new secret;
+    * the secret drawer, shown once, with copy and the checking code;
+    * the delivery log: status filters, attempts, answer, time, the JSON, and resend.
+  * Demo mode:
+    * three seeded webhooks (Slack, Teams, and a JSON one switched off after 10 failures), watchers and past
+      messages;
+    * runs and schedules raise the same events;
+    * addresses with "down" in them answer 503.
+* **Tests**:
+  * `UrlGuardTest` (45 tests): schemes and user info; every refused IPv4 and IPv6 range, IPv4 inside IPv6 included;
+    a host with one private address among public ones; the allow list (host, `*.domain`, address, CIDR) and a bad
+    entry, which stops the service; hosts that cannot be found; the hint.
+  * `WebhookPayloadsTest` (7 tests): the three bodies, escaping, the always-present keys, and the signature against
+    values computed independently (with Python's `hmac`), Unicode included.
+  * `NotificationApiTest` (7 tests), with a clock the test moves and a receiver on 127.0.0.1:
+    * a failed run reaches its starter, its watchers and a signed webhook;
+    * messages are per user; permissions;
+    * address checks and encryption at rest;
+    * the test button and a new secret;
+    * retries, Retry-After, switching off, and resend;
+    * a schedule switched off reaches its owner, the watchers and Teams.
+  * `SecretCipherTest` moved with the cipher. `AuthApiTest` now expects 13 permissions.
+  * New `tests/notifications.mjs`, in CI on Linux and in Docker: 31 checks in about 20 s.
+  * `ui-e2e.mjs` grew to 48 checks: watching, the bell, and adding (after a refused private address) and deleting
+    a webhook. The test now records the address of console errors, so it can expect the refused one's 400.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 192 tests (59 new), none skipped. Spotless
+    passes.
+  * UI: production, development and demo builds; Prettier.
+  * The six services started on the Phase 10 data with `DATAMINE_WEBHOOK_ALLOWED_HOSTS=127.0.0.1`. On that stack:
+    * `notifications.mjs`: 31 checks; the resend was tried again 15 s after the 503;
+    * `smoke.mjs`, `cross-engine.mjs --engines postgresql`, `incremental.mjs --engines postgresql` and
+      `schedules.mjs`;
+    * the 48-check `ui-e2e.mjs`.
+  * The demo in both themes: the bell, watching, the Integrations page, the editor with a refused address, the
+    secret drawer, the delivery log with its JSON, and a toast for a run that ended while on another page.
+    Fixed from the pictures: the checking code was wider than the drawer, and a seeded failure showed a time in
+    the future.
+* **Decisions and limits**:
+  * Messages and webhooks are about runs and schedules only. Changes to connections, users or roles stay in the
+    audit trail.
+  * Webhooks are for administrators: they send data about migrations outside DataMine, and they make DataMine's
+    server reach other addresses.
+  * The address is checked before each attempt, but a host's DNS could change between the check and the
+    connection (DNS rebinding). Fixing that means connecting to the checked address; it is in the backlog.
+  * One migration-service instance sends webhooks, as for runs and schedules (backlog 2.1).
+  * The bell asks every 15 s instead of a push channel: simpler, and fine for a team-sized tool.

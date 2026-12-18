@@ -12,6 +12,7 @@ import com.datamine.migration.domain.Validation;
 import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.TableTaskRepository;
 import com.datamine.migration.service.MigrationLogger;
+import com.datamine.migration.service.Notifier;
 import com.datamine.migration.service.RunHistory;
 
 import org.springframework.batch.core.BatchStatus;
@@ -34,6 +35,7 @@ final class MigrationJobListener implements JobExecutionListener {
     private final MigrationLogger logger;
     private final AuditLogger audit;
     private final RunHistory history;
+    private final Notifier notifier;
     private final Clock clock;
 
     MigrationJobListener(
@@ -43,6 +45,7 @@ final class MigrationJobListener implements JobExecutionListener {
             MigrationLogger logger,
             AuditLogger audit,
             RunHistory history,
+            Notifier notifier,
             Clock clock) {
         this.ctx = ctx;
         this.migrations = migrations;
@@ -50,6 +53,7 @@ final class MigrationJobListener implements JobExecutionListener {
         this.logger = logger;
         this.audit = audit;
         this.history = history;
+        this.notifier = notifier;
         this.clock = clock;
     }
 
@@ -108,6 +112,7 @@ final class MigrationJobListener implements JobExecutionListener {
                 : Duration.between(execution.getStartTime(), LocalDateTime.now())
                         .toMillis();
         history.ended(id, ctx.run(), status, now, attemptMs, error, migration == null ? 0 : migration.getWarnings());
+        notifier.runEnded(id, ctx.run(), status);
 
         long rows = current.stream().mapToLong(TableTask::getRowsWritten).sum();
         long skipped = current.stream().mapToLong(TableTask::getRowsSkipped).sum();

@@ -26,7 +26,7 @@ import java.util.UUID;
 
 /**
  * A saved database connection. The password and sensitive driver properties are stored encrypted only (see
- * {@link com.datamine.connection.crypto.SecretCipher}); they never leave this service except through the internal
+ * {@link com.datamine.common.crypto.SecretCipher}); they never leave this service except through the internal
  * credentials endpoint.
  */
 @Entity

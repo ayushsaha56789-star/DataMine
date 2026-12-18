@@ -42,6 +42,13 @@ datamine:
     connect-timeout: ${DATAMINE_MIGRATION_CONNECT_TIMEOUT:15s}
     query-timeout: ${DATAMINE_MIGRATION_QUERY_TIMEOUT:30m}
     max-concurrent-jobs: ${DATAMINE_MIGRATION_MAX_JOBS:4}
+  notify:
+    # The address people open DataMine at: links in Slack, Teams and JSON messages point here.
+    public-url: ${DATAMINE_PUBLIC_URL:http://localhost:4200}
+    # The same key as connection-service: webhook addresses and signing secrets are stored encrypted with it.
+    encryption-key: ${DATAMINE_ENCRYPTION_KEY:dev-only-encryption-key-change-me}
+    # Webhooks may only reach public addresses. Comma-separated hosts, *.domains, IPs or CIDR ranges allowed anyway.
+    webhook-allowed-hosts: ${DATAMINE_WEBHOOK_ALLOWED_HOSTS:}
 
 ---
 spring:

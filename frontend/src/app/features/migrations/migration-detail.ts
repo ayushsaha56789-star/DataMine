@@ -86,6 +86,7 @@ export class MigrationDetailPage implements OnInit {
   protected readonly open = signal<Set<number>>(new Set());
   protected readonly now = signal(Date.now());
   protected readonly editingSchedule = signal(false);
+  protected readonly watchBusy = signal(false);
 
   private readonly logBox = viewChild<ElementRef<HTMLElement>>('logBox');
   private lastLogId = 0;
@@ -231,6 +232,25 @@ export class MigrationDetailPage implements OnInit {
   protected until(iso: string | null): string {
     this.now();
     return timeUntil(iso);
+  }
+
+  /** Watching: a message in the bell whenever a run of this migration ends. */
+  toggleWatch(): void {
+    const m = this.m();
+    if (!m || this.watchBusy()) return;
+    this.watchBusy.set(true);
+    (m.watching ? this.api.unwatch(m.id) : this.api.watch(m.id)).subscribe({
+      next: (w) => {
+        this.watchBusy.set(false);
+        this.m.update((x) => (x ? { ...x, watching: w.watching, watchers: w.watchers } : x));
+        if (w.watching) this.toast.success('Watching', 'You get a message in the bell whenever a run of it ends.');
+        else this.toast.info('Stopped watching', m.name);
+      },
+      error: (e) => {
+        this.watchBusy.set(false);
+        this.toast.error('Could not change watching', problemMessage(e));
+      },
+    });
   }
 
   protected scheduleSaved(s: Schedule | null): void {

@@ -25,58 +25,80 @@
           <p class="subtitle">{{ mig.description }}</p>
         }
       </div>
-      <div class="actions" *dmCan="'MIGRATION_RUN'">
-        @if (active()) {
-          <button class="btn btn-danger" (click)="stop()" [disabled]="busy() !== null || mig.status === 'STOPPING'">
-            @if (busy() === 'stop' || mig.status === 'STOPPING') {
-              <span class="spinner"></span> Stopping…
-            } @else {
-              <dm-icon name="stop_circle" /> Stop
+      <div class="actions">
+        <button
+          class="btn watch"
+          [class.btn-ghost]="!mig.watching"
+          [class.btn-outline]="mig.watching"
+          [class.on]="mig.watching"
+          (click)="toggleWatch()"
+          [disabled]="watchBusy()"
+          [attr.aria-pressed]="!!mig.watching"
+          [attr.data-tip]="
+            mig.watching
+              ? 'You get a message whenever a run ends. Click to stop watching'
+              : 'Get a message whenever a run of this migration ends'
+          "
+        >
+          <dm-icon [name]="mig.watching ? 'notifications_active' : 'notifications'" [fill]="!!mig.watching" />
+          {{ mig.watching ? 'Watching' : 'Watch' }}
+          @if (mig.watchers) {
+            <span class="watchers" [attr.aria-label]="mig.watchers + ' watching'">{{ mig.watchers }}</span>
+          }
+        </button>
+        <ng-container *dmCan="'MIGRATION_RUN'">
+          @if (active()) {
+            <button class="btn btn-danger" (click)="stop()" [disabled]="busy() !== null || mig.status === 'STOPPING'">
+              @if (busy() === 'stop' || mig.status === 'STOPPING') {
+                <span class="spinner"></span> Stopping…
+              } @else {
+                <dm-icon name="stop_circle" /> Stop
+              }
+            </button>
+          } @else {
+            @if (resumable()) {
+              <button
+                class="btn btn-primary"
+                (click)="resume()"
+                [disabled]="busy() !== null"
+                data-tip="Continue after the rows already written"
+              >
+                @if (busy() === 'restart') {
+                  <span class="spinner"></span>
+                } @else {
+                  <dm-icon name="play_circle" />
+                }
+                Resume
+              </button>
             }
-          </button>
-        } @else {
-          @if (resumable()) {
             <button
-              class="btn btn-primary"
-              (click)="resume()"
+              class="btn"
+              [class.btn-primary]="mig.status === 'DRAFT'"
+              [class.btn-outline]="mig.status !== 'DRAFT'"
+              (click)="start()"
               [disabled]="busy() !== null"
-              data-tip="Continue after the rows already written"
             >
-              @if (busy() === 'restart') {
+              @if (busy() === 'start') {
                 <span class="spinner"></span>
               } @else {
-                <dm-icon name="play_circle" />
+                <dm-icon [name]="mig.status === 'DRAFT' ? 'rocket_launch' : 'replay'" />
               }
-              Resume
+              {{ mig.status === 'DRAFT' ? 'Start' : 'Run again' }}
+            </button>
+            <button class="btn btn-ghost" (click)="duplicate()" data-tip="New migration with the same settings">
+              <dm-icon name="content_copy" /> Duplicate
+            </button>
+            <button
+              class="icon-btn danger"
+              (click)="remove()"
+              [disabled]="busy() !== null"
+              aria-label="Delete migration"
+              data-tip="Delete"
+            >
+              <dm-icon name="delete" />
             </button>
           }
-          <button
-            class="btn"
-            [class.btn-primary]="mig.status === 'DRAFT'"
-            [class.btn-outline]="mig.status !== 'DRAFT'"
-            (click)="start()"
-            [disabled]="busy() !== null"
-          >
-            @if (busy() === 'start') {
-              <span class="spinner"></span>
-            } @else {
-              <dm-icon [name]="mig.status === 'DRAFT' ? 'rocket_launch' : 'replay'" />
-            }
-            {{ mig.status === 'DRAFT' ? 'Start' : 'Run again' }}
-          </button>
-          <button class="btn btn-ghost" (click)="duplicate()" data-tip="New migration with the same settings">
-            <dm-icon name="content_copy" /> Duplicate
-          </button>
-          <button
-            class="icon-btn danger"
-            (click)="remove()"
-            [disabled]="busy() !== null"
-            aria-label="Delete migration"
-            data-tip="Delete"
-          >
-            <dm-icon name="delete" />
-          </button>
-        }
+        </ng-container>
       </div>
     </header>
 

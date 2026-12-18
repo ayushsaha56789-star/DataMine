@@ -4,6 +4,7 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
   AdminStats,
+  AppNotification,
   ApplyRequest,
   ApplyResult,
   AuditEventDto,
@@ -13,7 +14,9 @@ import {
   ConnectionStats,
   ConnectionTypeInfo,
   DatabaseType,
+  DeliveryStatus,
   DialectInfo,
+  EventTypeInfo,
   MappingRuleDto,
   MappingRuleRequest,
   MigrationDetail,
@@ -21,6 +24,7 @@ import {
   MigrationRequest,
   MigrationStats,
   MigrationSummary,
+  NotificationSummary,
   Page,
   PermissionDto,
   PreviewData,
@@ -44,6 +48,12 @@ import {
   UserCreate,
   UserDto,
   UserUpdate,
+  WatchState,
+  Webhook,
+  WebhookCreated,
+  WebhookDelivery,
+  WebhookRequest,
+  WebhookTestResult,
 } from './models';
 
 type Params = Record<string, string | number | boolean | null | undefined>;
@@ -205,6 +215,12 @@ export class MigrationsApi {
   deleteSchedule(id: number): Observable<void> {
     return this.http.delete<void>(`${this.base}/${id}/schedule`);
   }
+  watch(id: number): Observable<WatchState> {
+    return this.http.put<WatchState>(`${this.base}/${id}/watch`, {});
+  }
+  unwatch(id: number): Observable<WatchState> {
+    return this.http.delete<WatchState>(`${this.base}/${id}/watch`);
+  }
   stats(o: Opts = {}): Observable<MigrationStats> {
     return this.http.get<MigrationStats>(`${this.base}/stats`, o);
   }
@@ -256,6 +272,74 @@ export class AdminApi {
   }
   stats(o: Opts = {}): Observable<AdminStats> {
     return this.http.get<AdminStats>(`${this.api}/admin/stats`, o);
+  }
+}
+
+/** The signed-in user's messages (the bell). */
+@Injectable({ providedIn: 'root' })
+export class NotificationsApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/notifications`;
+
+  list(p: { unread?: boolean; page?: number; size?: number } = {}, o: Opts = {}): Observable<Page<AppNotification>> {
+    return this.http.get<Page<AppNotification>>(this.base, { params: toParams(p), ...o });
+  }
+  summary(o: Opts = {}): Observable<NotificationSummary> {
+    return this.http.get<NotificationSummary>(`${this.base}/summary`, o);
+  }
+  read(id: number): Observable<AppNotification> {
+    return this.http.post<AppNotification>(`${this.base}/${id}/read`, {});
+  }
+  readAll(): Observable<{ read: number }> {
+    return this.http.post<{ read: number }>(`${this.base}/read-all`, {});
+  }
+  remove(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${id}`);
+  }
+}
+
+/** Webhooks to Slack, Microsoft Teams or any address that takes JSON (INTEGRATION_MANAGE). */
+@Injectable({ providedIn: 'root' })
+export class IntegrationsApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/integrations`;
+
+  events(o: Opts = {}): Observable<EventTypeInfo[]> {
+    return this.http.get<EventTypeInfo[]>(`${this.base}/events`, o);
+  }
+  list(o: Opts = {}): Observable<Webhook[]> {
+    return this.http.get<Webhook[]>(`${this.base}/webhooks`, o);
+  }
+  get(id: number): Observable<Webhook> {
+    return this.http.get<Webhook>(`${this.base}/webhooks/${id}`);
+  }
+  create(req: WebhookRequest): Observable<WebhookCreated> {
+    return this.http.post<WebhookCreated>(`${this.base}/webhooks`, req);
+  }
+  update(id: number, req: WebhookRequest): Observable<Webhook> {
+    return this.http.put<Webhook>(`${this.base}/webhooks/${id}`, req);
+  }
+  delete(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/webhooks/${id}`);
+  }
+  test(id: number): Observable<WebhookTestResult> {
+    return this.http.post<WebhookTestResult>(`${this.base}/webhooks/${id}/test`, {});
+  }
+  regenerateSecret(id: number): Observable<{ secret: string }> {
+    return this.http.post<{ secret: string }>(`${this.base}/webhooks/${id}/secret`, {});
+  }
+  deliveries(
+    id: number,
+    p: { status?: DeliveryStatus | null; page?: number; size?: number } = {},
+    o: Opts = {},
+  ): Observable<Page<WebhookDelivery>> {
+    return this.http.get<Page<WebhookDelivery>>(`${this.base}/webhooks/${id}/deliveries`, {
+      params: toParams(p),
+      ...o,
+    });
+  }
+  resend(id: number, deliveryId: number): Observable<WebhookDelivery> {
+    return this.http.post<WebhookDelivery>(`${this.base}/webhooks/${id}/deliveries/${deliveryId}/resend`, {});
   }
 }
 

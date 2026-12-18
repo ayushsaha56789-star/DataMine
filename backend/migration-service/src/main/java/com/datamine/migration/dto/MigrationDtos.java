@@ -226,7 +226,9 @@ public final class MigrationDtos {
             int warnings,
             String errorMessage,
             List<TableTaskDto> tables,
-            ScheduleDto schedule) {}
+            ScheduleDto schedule,
+            boolean watching,
+            int watchers) {}
 
     /**
      * A schedule as the user writes it. {@code kind} decides which fields count: HOURLY ({@code everyHours} 1, 2, 3,

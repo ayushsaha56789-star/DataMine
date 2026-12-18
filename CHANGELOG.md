@@ -61,6 +61,39 @@ Release 1.1 makes everyday work faster and lets DataMine keep data in step witho
   under the top bar, tooltips near the edge of the screen no longer make the page wider, and the left-hand
   buttons of drawer footers (such as "Remove") sit on the left again.
 
+### Notifications and webhooks (phase 11)
+
+* **The bell** in the top bar tells you when a run you started ends (completed, completed with warnings, failed
+  or stopped by someone else), and when a schedule you own skipped a time, did not start or was switched off.
+  * The count of unread messages is on the bell and in the browser tab's title. New messages also pop up with a
+    link to the migration while DataMine is open. Mark them read one by one or all at once, or remove them.
+  * **Desktop alerts**, if you want them: switch them on in the bell (your browser asks first), and new messages
+    pop up on your desktop while DataMine is in a background tab.
+  * Messages are kept for 90 days.
+* **Watch** a migration (on its page) to be told about all its runs, whoever starts them. The button shows how
+  many people watch it.
+* **Webhooks** (Administration → **Integrations**, new permission "Manage integrations", which administrators
+  have): send these events to a **Slack** channel, a **Microsoft Teams** channel or **any tool that takes JSON**.
+  * Choose the events for each webhook ("Problems only" picks the failures and the schedules that need someone).
+    Slack and Teams get a readable message with a link to the migration; JSON tools get the event with the
+    migration and the run (rows, duration, who started it).
+  * Every message is **signed** with a secret that is shown once, so your tools can check it came from DataMine.
+    The Integrations page shows the code to check it in Python and Node.js. "New secret" replaces it at once.
+  * **Send test** shows the answer at once. The **delivery log** shows every message, its attempts and the
+    answer, and can send one again.
+  * A message that cannot be delivered is tried again for about 2.5 hours (after 15 s, 1 min, 5 min, 30 min and
+    2 h). After 10 failed messages in a row, DataMine switches the webhook off and tells whoever set it up.
+  * Webhook addresses and secrets are stored encrypted. Webhooks may only reach public addresses, so they cannot
+    be used to reach the servers around DataMine; `DATAMINE_WEBHOOK_ALLOWED_HOSTS` allows chosen hosts or
+    networks, such as a receiver inside the company.
+* New settings: `DATAMINE_PUBLIC_URL`, the address people open DataMine at, for the links in messages
+  (`http://localhost:4200` by default); `DATAMINE_WEBHOOK_ALLOWED_HOSTS`; and `DATAMINE_ENCRYPTION_KEY`, already
+  used for connection passwords, is now also needed by migration-service (set it the same for both).
+* Stopping a migration that was still waiting to start now also closes its line in the run history.
+* **New test** `tests/notifications.mjs`, in CI on Linux and in Docker: a receiver in the test checks the signed
+  messages of a failed run, the bell of the user who started it and of a watcher, the refused addresses and a
+  delivery that is tried again. The browser test now also covers watching, the bell and adding a webhook.
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

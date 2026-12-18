@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Keeps the run history: a line when a run begins, updated when it is resumed and when an attempt ends, and a line
@@ -78,6 +79,21 @@ public class RunHistory {
         } catch (RuntimeException e) {
             log.warn("Run history of migration {} run {} not updated: {}", migrationId, run, e.toString());
         }
+    }
+
+    /** Someone asked the current run to stop. */
+    public void stopRequested(Long migrationId, int run, String by) {
+        try {
+            tx.executeWithoutResult(s -> runs.findFirstByMigrationIdAndRunOrderByIdDesc(migrationId, run)
+                    .ifPresent(line -> line.stopRequested(by)));
+        } catch (RuntimeException e) {
+            log.warn("Run history of migration {} run {} not updated: {}", migrationId, run, e.toString());
+        }
+    }
+
+    /** The history line of a run, if there is one. */
+    public Optional<MigrationRun> line(Long migrationId, int run) {
+        return tx.execute(s -> runs.findFirstByMigrationIdAndRunOrderByIdDesc(migrationId, run));
     }
 
     /** A schedule came due without a run (skipped, or not started with the reason). */

@@ -17,6 +17,9 @@
 * **Schedules**: migrations that start by themselves, hourly, daily, on weekdays, weekly, monthly or by a cron
   rule, in a chosen time zone, as the user who saved the schedule; never two runs at once. Every run is kept in
   the migration's history (who or what started it, how long it took, rows, result).
+* **Notifications**: a bell with a message when your run ends or a schedule needs you, toasts, desktop alerts,
+  and "Watch" on any migration. Webhooks to Slack, Microsoft Teams or any JSON tool, signed (HMAC-SHA256), with a
+  test button, retries and a delivery log; only public addresses unless allowed.
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
@@ -134,7 +137,7 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 |---|---|---|
 | `DATAMINE_JWT_SECRET` | all services and the gateway (same value everywhere, 32+ characters) | development value, logged as a warning |
 | `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls) | development value, logged as a warning |
-| `DATAMINE_ENCRYPTION_KEY` | connection-service: encrypts saved database passwords. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again. | development value, logged as a warning |
+| `DATAMINE_ENCRYPTION_KEY` | connection-service and migration-service (same value): encrypts saved database passwords, and webhook addresses and secrets. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again, and each webhook needs its address again and a new secret. | development value, logged as a warning |
 | `DATAMINE_CONNECTION_TEST_TIMEOUT` / `DATAMINE_CONNECTION_QUERY_TIMEOUT` | connection-service | `10s` / `60s` |
 | `DATAMINE_SCHEMA_CONNECT_TIMEOUT` / `DATAMINE_SCHEMA_STATEMENT_TIMEOUT` | schema-service: opening a database / one DDL statement | `10s` / `5m` |
 | `DATAMINE_CONNECTION_SERVICE_URL` | schema and migration service: fixed address of connection-service instead of Eureka | empty (Eureka) |
@@ -143,6 +146,8 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_MIGRATION_MAX_JOBS` | migration-service: migrations running at the same time (others wait as QUEUED) | `4` |
 | `DATAMINE_SCHEDULE_POLL` | migration-service: how often due schedules are looked for; `0` switches schedules off for that instance | `15s` |
 | `DATAMINE_SCHEDULE_RETRY` | migration-service: how long a due run waits for auth-service or connection-service before that time is given up | `10m` |
+| `DATAMINE_PUBLIC_URL` | migration-service: the address people open DataMine at, for the links in Slack, Teams and JSON messages | `http://localhost:4200` |
+| `DATAMINE_WEBHOOK_ALLOWED_HOSTS` | migration-service: webhooks may only reach public addresses; these hosts, `*.domains`, addresses or CIDR ranges are allowed anyway (comma-separated) | empty |
 | `DATAMINE_MIGRATION_CONNECT_TIMEOUT` / `DATAMINE_MIGRATION_QUERY_TIMEOUT` | migration-service: opening a database / row counts and finishing statements | `15s` / `30m` |
 | `DATAMINE_MIGRATION_DB_POOL` | migration-service: connections to its own database (parallel tables each use one) | `40` |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |

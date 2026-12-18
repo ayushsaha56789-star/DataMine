@@ -314,6 +314,16 @@ export class CommandPalette {
       run: () => this.go('/admin/roles'),
     },
     {
+      id: 'integrations',
+      label: 'Integrations',
+      hint: 'Webhooks to Slack, Teams and more',
+      icon: 'webhook',
+      group: 'Navigate',
+      perm: 'INTEGRATION_MANAGE',
+      keywords: 'webhook slack teams notify alert hook json',
+      run: () => this.go('/admin/integrations'),
+    },
+    {
       id: 'audit',
       label: 'Audit trail',
       hint: 'Every action, recorded',

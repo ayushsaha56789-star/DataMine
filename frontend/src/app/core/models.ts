@@ -21,7 +21,8 @@ export type PermissionCode =
   | 'USER_MANAGE'
   | 'ROLE_MANAGE'
   | 'AUDIT_READ'
-  | 'SYSTEM_MONITOR';
+  | 'SYSTEM_MONITOR'
+  | 'INTEGRATION_MANAGE';
 
 export interface Page<T> {
   content: T[];
@@ -672,6 +673,10 @@ export interface MigrationDetail extends MigrationSummary {
   tables: TableTask[];
   /** Its schedule, if it has one. */
   schedule?: Schedule | null;
+  /** Whether the signed-in user gets a message whenever a run of it ends. */
+  watching?: boolean;
+  /** How many people watch it. */
+  watchers?: number;
 }
 
 // ── Schedules and run history ─────────────────────────────────
@@ -791,6 +796,120 @@ export interface MigrationStats {
   rowsPerDay: { date: string; rows: number; jobs: number }[];
   byTargetType: Partial<Record<DatabaseType, number>>;
   recent: MigrationSummary[];
+}
+
+// ── Notifications and webhooks ────────────────────────────────
+export type EventType =
+  | 'RUN_COMPLETED'
+  | 'RUN_COMPLETED_WITH_WARNINGS'
+  | 'RUN_FAILED'
+  | 'RUN_STOPPED'
+  | 'SCHEDULE_SKIPPED'
+  | 'SCHEDULE_NOT_STARTED'
+  | 'SCHEDULE_PAUSED'
+  | 'WEBHOOK_TEST'
+  | 'WEBHOOK_PAUSED';
+export type NotificationLevel = 'INFO' | 'SUCCESS' | 'WARNING' | 'ERROR';
+
+/** A message for the signed-in user (the bell). */
+export interface AppNotification {
+  id: number;
+  type: EventType;
+  level: NotificationLevel;
+  title: string;
+  message: string | null;
+  migrationId: number | null;
+  run: number | null;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface NotificationSummary {
+  unread: number;
+  /** The newest message's id: a higher one than last time means something new arrived. */
+  latestId: number | null;
+}
+
+export interface WatchState {
+  watching: boolean;
+  watchers: number;
+}
+
+export type WebhookKind = 'SLACK' | 'TEAMS' | 'JSON';
+export type DeliveryStatus = 'PENDING' | 'RETRYING' | 'DELIVERED' | 'FAILED';
+
+/** An event a webhook can subscribe to. */
+export interface EventTypeInfo {
+  type: EventType;
+  /** As webhooks name it, e.g. run.failed. */
+  code: string;
+  level: NotificationLevel;
+  label: string;
+  description: string;
+}
+
+export interface WebhookRequest {
+  name: string;
+  kind: WebhookKind;
+  /** Required to add one; blank when editing keeps the saved address. */
+  url?: string | null;
+  events: EventType[];
+  enabled?: boolean;
+}
+
+/** A webhook: its address only as a hint, never its secret. */
+export interface Webhook {
+  id: number;
+  name: string;
+  kind: WebhookKind;
+  urlHint: string;
+  events: EventType[];
+  enabled: boolean;
+  /** Why DataMine switched it off (its deliveries kept failing). */
+  pausedReason: string | null;
+  failuresInRow: number;
+  lastDeliveryAt: string | null;
+  lastDeliveryStatus: DeliveryStatus | null;
+  /** Deliveries waiting to be sent or tried again. */
+  openDeliveries: number;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+/** A new webhook and its signing secret: the only time the secret is shown. */
+export interface WebhookCreated {
+  webhook: Webhook;
+  secret: string;
+}
+
+export interface WebhookDelivery {
+  id: number;
+  webhookId: number;
+  eventId: string;
+  eventType: EventType;
+  eventCode: string;
+  title: string | null;
+  status: DeliveryStatus;
+  attempts: number;
+  createdAt: string;
+  nextAttemptAt: string | null;
+  lastAttemptAt: string | null;
+  deliveredAt: string | null;
+  responseStatus: number | null;
+  error: string | null;
+  durationMs: number | null;
+  /** DataMine's JSON for the event (Slack and Teams get a message made from it). */
+  payload: string;
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  responseStatus: number | null;
+  error: string | null;
+  durationMs: number | null;
+  delivery: WebhookDelivery;
 }
 
 // ── System ────────────────────────────────────────────────────

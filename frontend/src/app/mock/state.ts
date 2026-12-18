@@ -1,6 +1,7 @@
 // Demo-mode state: users, roles, connections, schemas, migrations… kept in sessionStorage so a reload keeps it.
 
 import {
+  AppNotification,
   AuditEventDto,
   ConnectionDto,
   DatabaseType,
@@ -14,6 +15,8 @@ import {
   ScheduleResult,
   SyncRun,
   TableTask,
+  Webhook,
+  WebhookDelivery,
   WeekDay,
 } from '../core/models';
 import { nativeType, TABLES } from './catalog';
@@ -31,6 +34,7 @@ export const ALL_PERMISSIONS = [
   'ROLE_MANAGE',
   'AUDIT_READ',
   'SYSTEM_MONITOR',
+  'INTEGRATION_MANAGE',
 ];
 
 export const PERMISSION_INFO: Record<string, [string, string, string]> = {
@@ -50,6 +54,11 @@ export const PERMISSION_INFO: Record<string, [string, string, string]> = {
   ROLE_MANAGE: ['Administration', 'Manage roles', 'Create, edit and delete roles and their permissions'],
   AUDIT_READ: ['Administration', 'Read audit trail', 'Read the audit trail of every service'],
   SYSTEM_MONITOR: ['Administration', 'Monitor system', 'See the health of every microservice'],
+  INTEGRATION_MANAGE: [
+    'Administration',
+    'Manage integrations',
+    'Create, edit, test and delete webhooks, and read their delivery log',
+  ],
 };
 
 export interface MockUser {
@@ -137,6 +146,8 @@ export interface SimMigration {
   warnings: number;
   /** Speed factor of the simulation (the seeded live run is slowed down so it can be watched). */
   pace?: number;
+  /** Who asked the current run to stop (they get no message about it). */
+  stoppedBy?: string | null;
   tables: SimTable[];
   logs: MigrationLog[];
   emitted: string[];
@@ -169,6 +180,24 @@ export interface MockSchedule {
 
 export type MockRun = RunRecord & { migrationId: number };
 
+/** A message in the bell: AppNotification plus whose it is. */
+export interface MockNotification extends Omit<AppNotification, 'read'> {
+  recipient: string;
+  readAt: string | null;
+}
+
+export interface MockWatch {
+  migrationId: number;
+  username: string;
+  since: string;
+}
+
+/** The demo keeps the address and secret in clear: there is nothing real behind them. */
+export interface MockWebhook extends Webhook {
+  url: string;
+  secret: string;
+}
+
 export interface MockState {
   seq: number;
   /** Sample migrations are added on the first request. */
@@ -183,6 +212,11 @@ export interface MockState {
   /** Added later than the rest: absent in a demo session that began before schedules existed. */
   schedules?: MockSchedule[];
   runs?: MockRun[];
+  /** Added in release 1.1 (absent in older demo sessions). */
+  notifications?: MockNotification[];
+  watches?: MockWatch[];
+  webhooks?: MockWebhook[];
+  deliveries?: WebhookDelivery[];
   /** Rows migrated per day before the demo started (for the dashboard chart). */
   pastDays: { date: string; rows: number; jobs: number }[];
 }

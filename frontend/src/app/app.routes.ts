@@ -88,6 +88,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/admin/roles').then((m) => m.RolesPage),
       },
       {
+        path: 'admin/integrations',
+        title: 'Integrations · DataMine',
+        canActivate: [permissionGuard('INTEGRATION_MANAGE')],
+        loadComponent: () => import('./features/admin/integrations').then((m) => m.IntegrationsPage),
+      },
+      {
         path: 'admin/audit',
         title: 'Audit trail · DataMine',
         canActivate: [permissionGuard('AUDIT_READ')],

@@ -1,4 +1,4 @@
-package com.datamine.connection.crypto;
+package com.datamine.common.crypto;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -14,7 +14,9 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * Encrypts stored secrets (connection passwords, sensitive driver properties) with AES-256-GCM.
+ * Encrypts stored secrets (connection passwords, sensitive driver properties, webhook addresses and signing
+ * secrets) with AES-256-GCM. connection-service and migration-service use it with the same key
+ * ({@code DATAMINE_ENCRYPTION_KEY}); the salt keeps its first name so values saved before stay readable.
  *
  * <p>Stored form: {@code v1:} + base64(12-byte random IV + ciphertext + 16-byte tag). Each value is bound to a
  * context string (the profile id, plus the property name for properties) as additional authenticated data, so a
@@ -51,7 +53,8 @@ public final class SecretCipher {
      */
     static SecretKey deriveKey(String configured) {
         if (configured == null || configured.isBlank()) {
-            throw new IllegalStateException("Set DATAMINE_ENCRYPTION_KEY: it encrypts the saved database passwords");
+            throw new IllegalStateException(
+                    "Set DATAMINE_ENCRYPTION_KEY: it encrypts saved database passwords and webhook addresses");
         }
         String value = configured.trim();
         try {

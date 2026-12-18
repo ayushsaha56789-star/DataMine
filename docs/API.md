@@ -32,6 +32,7 @@ Conventions
 | `ROLE_MANAGE` | Administration | Manage roles and their permissions |
 | `AUDIT_READ` | Administration | Read the audit trail |
 | `SYSTEM_MONITOR` | Administration | See microservice health |
+| `INTEGRATION_MANAGE` | Administration | Create, edit, test and delete webhooks, and read their delivery log |
 
 Seeded roles: `ADMIN` (all, system role), `DATA_ENGINEER`, `OPERATOR`, `VIEWER`.
 Seeded user: `admin` / `Admin@123` (change it after first login).
@@ -381,6 +382,9 @@ Newest first. Connection names are copied when the run happens, so history still
 * `PUT /api/migrations/{id}/schedule` → `Schedule`: adds or changes the migration's schedule; whoever saves it
   becomes its owner (`MIGRATION_RUN` + `CONNECTION_USE`)
 * `DELETE /api/migrations/{id}/schedule` → `204` (`404` when it has none; `MIGRATION_RUN`)
+* `PUT /api/migrations/{id}/watch` → `{ "watching": true, "watchers": 2 }`: you get a message in the bell whenever
+  a run of it ends; `DELETE /api/migrations/{id}/watch` stops that (`MIGRATION_READ`). `MigrationDetail` has
+  `watching` (you) and `watchers` (how many). Deleting a migration removes its watchers.
 * `GET /api/migrations/{id}/logs?afterId=0` → `[{ "id": 5, "timestamp": "...", "level": "INFO", "table": "EMPLOYEES", "message": "..." }]` (`level`: `INFO | WARN | ERROR`; at most 500 per call, oldest first)
 * `GET /api/migrations/stats` (`MIGRATION_READ`)
 ```json
@@ -618,6 +622,111 @@ Table `status`: `PENDING | RUNNING | COMPLETED | FAILED | STOPPED | SKIPPED`;
 `windowTo` are the window of the latest run of an incremental table (`windowFrom` is null on a run that reads
 from the start); both are null for other tables. Marks are text: `2026-12-17T02:00:00` for times, digits for
 numbers.
+
+---
+
+## Notifications — `migration-service` (any signed-in user)
+
+Messages in the bell. Each user sees and changes only their own: another user's id is `404`.
+* `GET /api/notifications?unread=&page=&size=` → page of `Notification`, newest first (20 a page, at most 200;
+  `unread=true` for unread ones only)
+* `GET /api/notifications/summary` → `{ "unread": 3, "latestId": 1042 }` (`latestId` null without messages): cheap,
+  the UI asks every 15 s
+* `POST /api/notifications/{id}/read` → `Notification`; `POST /api/notifications/read-all` → `{ "read": 3 }`
+* `DELETE /api/notifications/{id}` → `204`
+
+`Notification`
+```json
+{ "id": 1042, "type": "RUN_FAILED", "level": "ERROR", "title": "HR nightly failed",
+  "message": "Run 14: ORA-01017: invalid username/password", "migrationId": 42, "run": 14,
+  "createdAt": "2026-12-18T07:31:25Z", "read": false }
+```
+Who gets one:
+* a run that ends (`RUN_COMPLETED`, `RUN_COMPLETED_WITH_WARNINGS`, `RUN_FAILED`, `RUN_STOPPED`): whoever started
+  it (for a scheduled run, the schedule's owner) and the migration's watchers, but not whoever stopped it;
+* a schedule (`SCHEDULE_SKIPPED`, `SCHEDULE_NOT_STARTED`, `SCHEDULE_PAUSED`): its owner and the watchers;
+* `WEBHOOK_PAUSED`: whoever last changed the webhook that DataMine switched off.
+
+`level`: `INFO | SUCCESS | WARNING | ERROR`. Messages are kept 90 days.
+
+---
+
+## Integrations (webhooks) — `migration-service`, `INTEGRATION_MANAGE`
+
+* `GET /api/integrations/events` → `[{ "type": "RUN_FAILED", "code": "run.failed", "level": "ERROR",
+  "label": "Run failed", "description": "..." }]`: the seven events a webhook can subscribe to (the run and
+  schedule events above)
+* `GET /api/integrations/webhooks` → `[Webhook]`, by name; `GET /api/integrations/webhooks/{id}` → `Webhook`
+* `POST /api/integrations/webhooks` → `201 { "webhook": Webhook, "secret": "whsec_..." }`: the signing secret is
+  shown this once
+* `PUT /api/integrations/webhooks/{id}` → `Webhook` (a blank `url` keeps the old address; switching a webhook back
+  on clears its failures)
+* `DELETE /api/integrations/webhooks/{id}` → `204`, its delivery log too
+* `POST /api/integrations/webhooks/{id}/secret` → `{ "secret": "whsec_..." }`: a new secret, at once; the old one
+  stops working
+* `POST /api/integrations/webhooks/{id}/test` → `{ "ok": true, "responseStatus": 200, "error": null,
+  "durationMs": 182, "delivery": Delivery }`: sends `webhook.test` now (never retried, never counts as a failure)
+* `GET /api/integrations/webhooks/{id}/deliveries?status=&page=&size=` → page of `Delivery`, newest first, 20 a
+  page (`status`: `PENDING | RETRYING | DELIVERED | FAILED`)
+* `POST /api/integrations/webhooks/{id}/deliveries/{deliveryId}/resend` → `202 Delivery`: a finished delivery
+  again, as a new delivery with the same event id. `409` for a test message, one still being sent, or a webhook
+  that is switched off.
+
+`WebhookRequest`: `{ "name": "#data-alerts", "kind": "SLACK", "url": "https://hooks.slack.com/services/...",
+"events": ["RUN_FAILED", "SCHEDULE_PAUSED"], "enabled": true }`. `kind`: `SLACK | TEAMS | JSON`. Names are unique
+(any case), at most 100 characters; at least one event. Changes are audited (`WEBHOOK_CREATE`, `WEBHOOK_UPDATE`,
+`WEBHOOK_DELETE`, `WEBHOOK_SECRET`, `WEBHOOK_TEST`, `WEBHOOK_RESEND`).
+
+`Webhook`
+```json
+{ "id": 3, "name": "#data-alerts", "kind": "SLACK", "urlHint": "https://hooks.slack.com/…o9fA",
+  "events": ["RUN_FAILED", "SCHEDULE_PAUSED"], "enabled": true, "pausedReason": null, "failuresInRow": 0,
+  "lastDeliveryAt": "...", "lastDeliveryStatus": "DELIVERED", "openDeliveries": 0,
+  "createdBy": "admin", "createdAt": "...", "updatedBy": "admin", "updatedAt": "..." }
+```
+The address and the secret are stored encrypted (`DATAMINE_ENCRYPTION_KEY`) and never returned; `urlHint` shows
+the scheme, the host and the last four characters.
+
+`Delivery`: `{ "id", "webhookId", "eventId", "eventType", "eventCode", "title", "status", "attempts",
+"createdAt", "nextAttemptAt", "lastAttemptAt", "deliveredAt", "responseStatus", "error", "durationMs",
+"payload" }` (`payload`: the event as JSON, below).
+
+**Addresses.** `http` or `https`, without a user name or password, at most 2,000 characters, and every address
+the host resolves to must be public: loopback, private, link-local (cloud metadata such as 169.254.169.254),
+carrier-grade NAT, multicast, documentation and other special ranges are refused (`400` on `url`), IPv6 and IPv4
+inside IPv6 included. `DATAMINE_WEBHOOK_ALLOWED_HOSTS` allows hosts (`hooks.internal`), domains
+(`*.corp.example`), addresses or CIDR ranges (`10.20.0.0/16`) anyway. The check runs again before every attempt.
+Redirects are not followed (a `3xx` is a failure).
+
+**What is sent.** One `POST` per event and webhook, with a 5 s connect and 10 s answer timeout:
+* `SLACK`: `{ "text": "...", "blocks": [...] }`, an incoming-webhook message;
+* `TEAMS`: a `message` with an Adaptive Card 1.4 (title, message, facts, "Open in DataMine");
+* `JSON`: the event:
+```json
+{ "id": "b324444c-b926-4413-a1f7-9cdf8318e90c", "type": "run.failed", "occurredAt": "2026-12-18T07:31:25.8Z",
+  "level": "ERROR", "title": "HR nightly failed", "message": "Run 14: ...",
+  "link": "https://datamine.example.com/migrations/42",
+  "migration": { "id": 42, "name": "HR nightly", "source": "HR (Oracle) · HR", "target": "Warehouse · public" },
+  "run": { "number": 14, "trigger": "SCHEDULE", "startedBy": "admin", "status": "FAILED", "startedAt": "...",
+           "endedAt": "...", "durationMs": 5210, "rowsRead": 0, "rowsWritten": 0, "rowsInserted": 0,
+           "rowsUpdated": 0, "rowsSkipped": 0, "tables": 4, "tablesCompleted": 0, "warnings": 0 },
+  "schedule": null }
+```
+`migration`, `run` and `schedule` (`{ "description", "owner", "dueAt" }`) are always there, null when they do not
+apply. `link` starts with `DATAMINE_PUBLIC_URL`.
+
+Headers: `Content-Type: application/json; charset=utf-8`, `User-Agent: DataMine-Webhook/1.1`,
+`X-DataMine-Event` (the code), `X-DataMine-Event-Id` (the same for every attempt and resend of an event),
+`X-DataMine-Delivery`, `X-DataMine-Timestamp` (Unix seconds) and
+`X-DataMine-Signature: sha256=<hex HMAC-SHA256 of "<timestamp>.<body>", keyed with the secret>`. A receiver
+should check the signature on the raw body and refuse timestamps older than five minutes.
+
+**Retries.** A network error, `5xx`, `408` or `429` is tried again after 15 s, 1 min, 5 min, 30 min and 2 h (a
+longer `Retry-After` is honoured, up to the longest wait), then the delivery is `FAILED`. Other answers are final.
+After 10 failed deliveries in a row the webhook is switched off with `pausedReason` (audited `WEBHOOK_PAUSE` by
+`datamine`, and a `WEBHOOK_PAUSED` message to its last editor); messages waiting for it are closed with the
+reason. Finished deliveries are kept 30 days. Settings: `datamine.notify.webhook-*` in migration-service's
+`application.yml`.
 
 ---
 

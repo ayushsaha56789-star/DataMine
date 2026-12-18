@@ -62,7 +62,7 @@ public class MigrationViews {
                 nextRunAt);
     }
 
-    public MigrationDetail detail(Migration m, ScheduleDto schedule) {
+    public MigrationDetail detail(Migration m, ScheduleDto schedule, boolean watching, int watchers) {
         Totals t = totals(m);
         Long duration = duration(m.getStartedAt(), m.getEndedAt());
         Double rate = duration == null || duration == 0 ? null : round(t.written() * 1000.0 / duration);
@@ -100,7 +100,9 @@ public class MigrationViews {
                 m.getWarnings(),
                 m.getErrorMessage(),
                 m.getTables().stream().map(this::table).toList(),
-                schedule);
+                schedule,
+                watching,
+                watchers);
     }
 
     public RunDto run(MigrationRun r) {
