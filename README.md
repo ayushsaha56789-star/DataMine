@@ -27,15 +27,19 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 * **Data compare**: the source and the target checked row by row by primary key, after the same column settings,
   value by value (numbers, times, text, bytes, JSON, XML): rows missing, extra and different, with the column and
   both values. On demand with live progress, or after every run (differences then mean "with warnings").
+* **SQL workspace**: read-only SQL on any connection: tables and columns to click into the query, highlighting
+  and completion, a results grid to sort, filter and copy, CSV and JSON, history and saved queries (private or
+  shared). One statement that reads at a time, checked before it runs and run in a transaction that is rolled
+  back, with time and row limits; every query is audited.
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
   a demo mode that runs entirely in the browser.
 
 > Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
-> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity: sync, schedules, notifications, data compare, a
-> SQL workspace) is being built: see [docs/PLAN.md](docs/PLAN.md). Later work is in the
-> [hardening backlog](docs/BACKLOG.md).
+> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity) is being built: keeping targets in sync, schedules,
+> notifications, data compare and the SQL workspace are done; search, bulk actions, shortcuts and reports come
+> next: see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 
@@ -146,6 +150,9 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls) | development value, logged as a warning |
 | `DATAMINE_ENCRYPTION_KEY` | connection-service and migration-service (same value): encrypts saved database passwords, and webhook addresses and secrets. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again, and each webhook needs its address again and a new secret. | development value, logged as a warning |
 | `DATAMINE_CONNECTION_TEST_TIMEOUT` / `DATAMINE_CONNECTION_QUERY_TIMEOUT` | connection-service | `10s` / `60s` |
+| `DATAMINE_SQL_TIMEOUT` | connection-service: how long a query in the SQL workspace may run | `60s` |
+| `DATAMINE_SQL_MAX_ROWS` | connection-service: the most rows a query in the SQL workspace returns (the page offers 100 to 10,000) | `10000` |
+| `DATAMINE_SQL_MAX_RUNNING` | connection-service: SQL workspace queries running at the same time (each person may run 2) | `8` |
 | `DATAMINE_SCHEMA_CONNECT_TIMEOUT` / `DATAMINE_SCHEMA_STATEMENT_TIMEOUT` | schema-service: opening a database / one DDL statement | `10s` / `5m` |
 | `DATAMINE_CONNECTION_SERVICE_URL` | schema and migration service: fixed address of connection-service instead of Eureka | empty (Eureka) |
 | `DATAMINE_SCHEMA_SERVICE_URL` | migration-service: fixed address of schema-service (custom type rules) | empty (Eureka) |

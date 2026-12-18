@@ -24,6 +24,7 @@ Conventions
 | `CONNECTION_READ` | Connections | List / view connection profiles |
 | `CONNECTION_WRITE` | Connections | Create, edit, delete, test connection profiles |
 | `CONNECTION_USE` | Connections | Browse metadata/data, use a connection in sync & migrations |
+| `QUERY_RUN` | Connections | Run read-only SQL on a connection in the SQL workspace (with `CONNECTION_USE`) |
 | `SCHEMA_READ` | Schema | View type mappings, generate sync plans, view history |
 | `SCHEMA_SYNC` | Schema | Apply DDL to a target, manage custom type-mapping rules |
 | `MIGRATION_READ` | Migrations | View migration jobs, progress and logs |
@@ -34,7 +35,9 @@ Conventions
 | `SYSTEM_MONITOR` | Administration | See microservice health |
 | `INTEGRATION_MANAGE` | Administration | Create, edit, test and delete webhooks, and read their delivery log |
 
-Seeded roles: `ADMIN` (all, system role), `DATA_ENGINEER`, `OPERATOR`, `VIEWER`.
+Seeded roles: `ADMIN` (all, system role), `DATA_ENGINEER`, `OPERATOR`, `VIEWER`. A permission added by a new
+version can be given to a system role once, when auth-service starts (`QUERY_RUN` for `DATA_ENGINEER` in 1.1); if an
+administrator removes it afterwards, it stays removed.
 Seeded user: `admin` / `Admin@123` (change it after first login).
 
 ---
@@ -253,6 +256,78 @@ Explorer behaviour:
 { "total": 6, "byType": { "ORACLE": 2, "SQLSERVER": 1, "POSTGRESQL": 2, "DB2": 1 },
   "byEnvironment": { "DEV": 3, "PROD": 3 }, "healthy": 4, "failing": 1, "untested": 1 }
 ```
+
+---
+
+## SQL workspace — `connection-service`, `QUERY_RUN`
+
+Read-only SQL on a saved connection. Every endpoint needs `QUERY_RUN`; running a query also needs `CONNECTION_USE`.
+
+### `POST /api/connections/{id}/query` (`QUERY_RUN` + `CONNECTION_USE`) → `QueryResult`
+```json
+{ "sql": "SELECT status, COUNT(*) FROM orders GROUP BY status", "schema": "shop", "maxRows": 1000,
+  "runId": "q-7f3c1e2b5d1a" }
+```
+* `schema` (optional): where unqualified names are looked up, matched ignoring case. PostgreSQL runs
+  `SET search_path TO "shop", public`, Oracle `ALTER SESSION SET CURRENT_SCHEMA = "SHOP"`, Db2 `SET SCHEMA "SHOP"`;
+  SQL Server keeps the login's default schema (qualify names there).
+* `maxRows`: from 1, capped at `DATAMINE_SQL_MAX_ROWS` (10,000); 1,000 when left out.
+* `runId` (optional, 8 to 64 letters, digits or dashes): chosen by the caller, to stop the query.
+
+```json
+{ "columns": [{ "name": "status", "type": "varchar(12)", "kind": "VARCHAR", "numeric": false },
+              { "name": "count", "type": "int8", "kind": "BIGINT", "numeric": true }],
+  "rows": [["SHIPPED", 13702], ["NEW", 6611]], "rowCount": 2, "truncated": false, "rowLimit": 1000,
+  "sizeLimited": false, "durationMs": 41 }
+```
+* `kind` is the canonical type (as in type mappings); `numeric` tells the UI to align right. `truncated`: there were
+  more rows than `rowLimit`. `sizeLimited`: the rows stopped early because the result passed 10 million
+  characters. Values are as in the explorer's preview (JSON scalars, large numbers as text, text cut at 1,000
+  characters, dates as `2024-01-02 03:04:05.678`).
+* **What may run** (checked before the database sees the query, with each engine's rules for strings, quoted names
+  and comments; anything that could be read two ways is refused):
+  * exactly one statement (a `;` may only end it);
+  * it starts with `SELECT` or `WITH`; on PostgreSQL also `EXPLAIN`, `SHOW`, `TABLE` or `VALUES`; on Db2 `VALUES`;
+  * none of `INSERT UPDATE DELETE MERGE INTO DROP CREATE ALTER GRANT REVOKE COMMIT ROLLBACK CALL EXEC EXECUTE`
+    anywhere (also not `SELECT … INTO` or `FOR UPDATE`), nor `ANALYZE` on PostgreSQL, `TRUNCATE`, `DBCC`,
+    `OPENROWSET` and the like on SQL Server, or `NEXT VALUE` (a table or column with such a name works quoted);
+  * no function that acts outside the query: `NEXTVAL`, `SETVAL`, and per engine `dblink`, server-file and
+    replication functions, `set_config` (PostgreSQL), `UTL_HTTP`, `UTL_FILE`, `DBMS_SQL`, `DBMS_SCHEDULER` and the
+    like (Oracle), `HTTPGET` and the like (Db2), also when quoted.
+* **How it runs**: a new connection for each query, auto-commit off; on PostgreSQL and Oracle the transaction is
+  `READ ONLY`; JDBC escape processing off; `DATAMINE_SQL_TIMEOUT` (60 s); the transaction is always rolled back and
+  the connection closed.
+* Errors: `400` with the reason for a refused statement ("Only queries that read can run here: start with SELECT
+  or WITH (not DELETE)", "Run one statement at a time: a ';' may only end the query", "The query has a string that
+  is never closed") or with the database's message; `404` unknown connection or schema; `409` a `runId` already
+  in use, or "The query was stopped"; `429` when you have 2 queries running, or the server
+  `DATAMINE_SQL_MAX_RUNNING` (8); `502` the database cannot be reached; `504` the time limit.
+* Every query, refused and failed ones too, goes into your history and the audit trail (`QUERY_RUN`, target the
+  connection's name; details: the schema, the SQL on one line cut to 500 characters, and the rows and time, or
+  the outcome and reason).
+
+### `POST /api/queries/running/{runId}/stop` → `204`
+Stops one of your queries that is running (the driver's cancel); that query then answers `409` "The query was
+stopped". `404` when it is not running (it finished, or it is someone else's).
+
+### History
+* `GET /api/queries/history?limit=100` → your queries, newest first:
+  `[{ "id": 812, "connectionId": "…", "connectionName": "Sample PostgreSQL", "schema": "shop", "sql": "…",
+  "outcome": "SUCCESS", "message": null, "rowCount": 2, "truncated": false, "durationMs": 41,
+  "ranAt": "2026-12-18T09:41:07Z" }]`. `outcome` is `SUCCESS | FAILED | REFUSED | STOPPED | TIMEOUT`, with the
+  reason in `message`. The newest 100 of each person are kept.
+* `DELETE /api/queries/history` → `204`: empties your history.
+
+### Saved queries
+* `GET /api/queries/saved` → yours and the shared ones, by name → `SavedQuery[]`
+* `POST /api/queries/saved` → `201 SavedQuery`; `PUT /api/queries/saved/{id}` → `SavedQuery`;
+  `DELETE /api/queries/saved/{id}` → `204`
+* Body: `{ "name": "Orders per status", "description": null, "sql": "…", "connectionId": "…", "schema": "shop",
+  "shared": true }`. `SavedQuery` adds `id`, `connectionName` (null once the connection is deleted), `owner`,
+  `mine`, `createdAt` and `updatedAt`.
+* Names are unique per person, ignoring case (`400` with `errors.name`); at most 200 per person (`409`); an unknown
+  `connectionId` → `400`. Only the owner changes or deletes one: someone else's shared query → `403`, someone else's
+  private query → `404`. Audited as `SAVED_QUERY_CREATE`, `SAVED_QUERY_UPDATE` and `SAVED_QUERY_DELETE`.
 
 ---
 

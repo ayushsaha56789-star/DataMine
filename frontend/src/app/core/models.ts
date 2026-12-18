@@ -14,6 +14,7 @@ export type PermissionCode =
   | 'CONNECTION_READ'
   | 'CONNECTION_WRITE'
   | 'CONNECTION_USE'
+  | 'QUERY_RUN'
   | 'SCHEMA_READ'
   | 'SCHEMA_SYNC'
   | 'MIGRATION_READ'
@@ -267,6 +268,78 @@ export interface PreviewData {
   columns: string[];
   rows: CellValue[][];
   truncated: boolean;
+}
+
+// ── SQL workspace ──────────────────────────────────────────────
+
+export interface QueryRequest {
+  sql: string;
+  schema?: string | null;
+  maxRows?: number;
+  /** Chosen by the caller, to stop the query with POST /api/queries/running/{runId}/stop. */
+  runId?: string;
+}
+
+export interface QueryColumn {
+  name: string;
+  /** The database's type name, e.g. varchar(40) or NUMBER(10,2). */
+  type: string;
+  /** Canonical kind: INTEGER, DECIMAL, VARCHAR, TIMESTAMP, … */
+  kind: string;
+  numeric: boolean;
+}
+
+export interface QueryResult {
+  columns: QueryColumn[];
+  rows: CellValue[][];
+  rowCount: number;
+  truncated: boolean;
+  rowLimit: number;
+  /** The rows stopped early because the result grew too large to send. */
+  sizeLimited: boolean;
+  durationMs: number;
+}
+
+export type QueryOutcome = 'SUCCESS' | 'FAILED' | 'REFUSED' | 'STOPPED' | 'TIMEOUT';
+
+export interface QueryHistoryEntry {
+  id: number;
+  connectionId: string;
+  connectionName: string | null;
+  schema: string | null;
+  sql: string;
+  outcome: QueryOutcome;
+  message: string | null;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number | null;
+  ranAt: string;
+}
+
+export interface SavedQueryRequest {
+  name: string;
+  description?: string | null;
+  sql: string;
+  connectionId?: string | null;
+  schema?: string | null;
+  shared: boolean;
+}
+
+export interface SavedQuery {
+  id: number;
+  name: string;
+  description: string | null;
+  sql: string;
+  connectionId: string | null;
+  /** Null when the connection was deleted. */
+  connectionName: string | null;
+  schema: string | null;
+  shared: boolean;
+  owner: string;
+  /** The viewer owns it and may change or delete it. */
+  mine: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ConnectionStats {

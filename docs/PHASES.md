@@ -887,3 +887,117 @@ compare"). Everything is in migration-service, next to the runs; no new service 
     padding, scale, time precision) are not reported as changes, while a real change is.
   * One compare at a time per migration, and no run while it compares: a compare of a target that is being
     written would report the run's own rows.
+
+## Phase 13 — SQL workspace (18 December 2026)
+The fifth phase of release 1.1 ([PLAN.md](PLAN.md), section 5): questions about the data answered with SQL, in
+DataMine, with no way to change anything. The user's side is in [CHANGELOG.md](../CHANGELOG.md), the API in
+[API.md](API.md) ("SQL workspace"). Everything is in connection-service, next to the explorer; no new service and no
+new setup step.
+* **The statement check** (`datamine-dialect`, `ReadOnlySql.check`), the first of several guards:
+  * Splits the text into tokens the way each engine does: comments, strings and quoted names with each engine's
+    rules (PostgreSQL dollar quotes and `E'...'`, Oracle `q'[...]'`, SQL Server `[names]`). What could be read two
+    ways is refused instead of guessed: a comment inside a comment, a string that never closes, control
+    characters.
+  * Accepts one statement (a `;` may only end it) whose first word reads: `SELECT` or `WITH`; on PostgreSQL also
+    `VALUES`, `TABLE`, `SHOW` and `EXPLAIN`; on Db2 also `VALUES`.
+  * Refuses, wherever they stand outside quotes, the words that change something: `INSERT`, `UPDATE`, `DELETE`,
+    `MERGE`, `INTO` (`SELECT ... INTO` creates a table), DDL, grants, `COMMIT`, `ROLLBACK`, `CALL`, `EXEC`;
+    `ANALYZE` on PostgreSQL (`EXPLAIN ANALYZE` runs the statement); on SQL Server, where statements need no
+    separator, the statements that act on the server, locking hints and `OPENROWSET`-like reads; `NEXT VALUE` on
+    SQL Server and Db2.
+  * Refuses, quoted or not, functions that act outside the query: sequence steps, and per engine links to other
+    databases, server signals, files, network and job packages (`dblink`, `pg_read_file`, `set_config`,
+    `UTL_HTTP`, `DBMS_SCHEDULER`, `HTTPGET` and others).
+  * Returns the statement without what surrounds it (blanks, comments, a final `;`). Each refusal says what to do,
+    and a table or column named like a refused word works in quotes.
+* **Running a query** (`QueryService`):
+  * A new connection for each query, with the time limit as network timeout, auto-commit off and `setReadOnly` as
+    a hint. PostgreSQL and Oracle then start `SET TRANSACTION READ ONLY` (Oracle's driver only records the flag),
+    and PostgreSQL turns `standard_conforming_strings` on, as the check reads strings that way. SQL Server and Db2
+    have no read-only transaction: there the check, the rollback and the database user's own rights are the
+    guards.
+  * The schema asked for: PostgreSQL `search_path`, Oracle `CURRENT_SCHEMA`, Db2 `SET SCHEMA`; SQL Server keeps the
+    user's default schema.
+  * Escape processing off, `DATAMINE_SQL_TIMEOUT` (60 s), one row more than the limit read to tell whether there
+    were more, values converted as in the explorer, at most 10 million characters per result. The transaction is
+    always rolled back.
+  * At most `DATAMINE_SQL_MAX_RUNNING` (8) queries at a time, 2 per person (`429`). A query is stopped by the id
+    the page gave it (`Statement.cancel`); a stop that comes before the statement exists is kept.
+  * Every query, refused ones too, goes into its author's history (`SUCCESS`, `FAILED`, `REFUSED`, `STOPPED`,
+    `TIMEOUT`; the newest 100 per person are kept) and the audit trail (`QUERY_RUN`).
+  * Saved queries (`SavedQueryService`): private or shared, names unique per person, 200 per person, changed or
+    deleted only by their owner; audited.
+* **Permission `QUERY_RUN`** ("Run queries", group Connections), for `ADMIN` and `DATA_ENGINEER`; running also
+  needs `CONNECTION_USE`. Existing installations: system roles now record which version of the defaults they
+  have. At start-up auth-service gives each role the permissions added since then, once (`SystemRoles.UPGRADES`,
+  `DataSeeder.upgrade`), so a permission an administrator removes later stays removed. The gateway sends
+  `/api/queries/**` to connection-service.
+* **UI** (`features/sql`, route `/sql`, needs `QUERY_RUN` and `CONNECTION_USE`):
+  * Connections as pills, a schema picker, the row limit (100 to 10,000, remembered), a warning on `PROD`
+    connections.
+  * The schema's tables and views with a filter; unfolded, their columns and types. A click puts a name in the
+    query (quoted where needed); ▶ runs `SELECT *` on the table.
+  * The editor (`SqlEditor`, `core/sql-text.ts`) is a textarea over a highlighted copy of its text, with no editor
+    library: keywords, functions, types, strings, numbers, names and comments in colour, and the words that change
+    data underlined. Completion of tables, columns (also after `alias.`), keywords and functions. Ctrl+Enter runs
+    the selection or the statement under the cursor, Esc stops, Ctrl+/ comments lines, Shift+Alt+F formats (a
+    small formatter), Tab indents, Ctrl+S saves. The text is kept between visits.
+  * Results in a grid: types under the names, numbers to the right, `NULL` marked, sort, filter, double-click to
+    copy a value, 500 rows at a time. Copy as tab-separated text, CSV (with a BOM for Excel; text that a
+    spreadsheet would read as a formula gets an apostrophe) and JSON. An error is shown by its kind (refused, not
+    sent, stopped, too long, too many at once, unreachable, the database's own message), with what to do.
+  * History and Saved tabs; a drawer to save (name, description, remember the connection and schema, share).
+  * A "Query" button in the explorer, the sidebar entry and the command palette.
+  * Fixed: the explorer's schema list showed the first schema when the page opened on another one (the value was
+    set before the options existed; the options now carry `selected`). A change of the address's query alone faded
+    the whole page out and in (router view transitions), and clicks went nowhere while it did: when the page's
+    path stays the same, the transition now runs without animation (`onViewTransitionCreated` in `app.config.ts`
+    marks it, `_base.scss` turns the fade off). `skipTransition()` was tried first: the router logs every skipped
+    transition as an error in development builds.
+* **Demo mode** (`mock/sql-engine.ts`): a small SQL engine over the sample tables, one table per query:
+  `SELECT [DISTINCT] [TOP n] ... FROM [schema.]table` with `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, each engine's
+  row limit (`LIMIT`/`OFFSET`, `OFFSET ... FETCH`, `ROWNUM`, `TOP`), aggregates and common functions, PostgreSQL's
+  `TABLE`, `EXPLAIN` and `SHOW`, Oracle's `DUAL` and Db2's `SYSIBM.SYSDUMMY1`. It answers in each engine's own words
+  (names, types, `ORA-00942`, `Invalid column name`, `SQL0204N`); joins, subqueries and the like get a message that
+  the demo does not run them. The server's check (with its messages) runs first; history, four saved queries,
+  stop, the time limit and the audit work as on the server; `pg_sleep` gives a query to stop.
+* **Tests**:
+  * `ReadOnlySqlTest` (10 tests): queries that read run as typed; one statement; statements that do not read, and
+    writes inside reading ones, are refused; SQL Server statements without separators; words split where each
+    engine splits them; text that engines read differently is refused; each engine's strings hide what is in them;
+    functions that act outside the query are refused, in quotes too.
+  * `QueryApiTest` (4 tests): the permissions (`403`, `401`), refusals kept in the history and the audit trail,
+    the newest 100 queries kept per person, and saved queries (private unless shared, only their owner changes
+    them, names, limits).
+  * `PostgresQueryTest` (2 tests, live PostgreSQL): queries with the schema, limits and types; a `SELECT` that
+    calls a function which writes passes the check and is stopped by the read-only transaction; the time limit;
+    the history; and a running query stopped, two per person.
+  * `AuthApiTest`: 14 permissions, and the upgrade of an existing installation's roles.
+  * `queries.mjs` (new): on every engine, results, the row limit, column types, the schema, the read-only
+    transaction (PostgreSQL), a database error, four refusals, a long query stopped and the history; then saved
+    queries, who may run queries, and the audit trail. In CI on Linux, in Docker and on macOS (PostgreSQL), and in
+    the Engines workflow (all four).
+  * `ui-e2e.mjs` grew to 63 checks: the explorer opens its table in the workspace, a grouped query adds up to the
+    2,000 customers, a `DELETE` is refused, the history lists both, a query is saved with Ctrl+S; a viewer has no
+    SQL workspace and is sent away from its address.
+* **Verified** (on this machine, with the sample PostgreSQL):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 222 tests (17 new), none skipped. Spotless
+    passes.
+  * UI: production, development and demo builds; Prettier. The demo checked in a browser, dark and light, at
+    desktop and phone widths: every kind of result and error, completion, the statement under the cursor, stop,
+    history, saved queries, Explorer to workspace; no console errors.
+  * The six services started on the Phase 12 data: the data engineer role got `QUERY_RUN` once, and the new tables
+    were added at start. On that stack:
+    * `queries.mjs --engines postgresql`: 19 checks; `ui-e2e.mjs`: 63 checks;
+    * `smoke.mjs`, `cross-engine.mjs --engines postgresql` (142,300 rows, compared equal), `incremental.mjs`,
+      `schedules.mjs` and `notifications.mjs`.
+* **Decisions**:
+  * Read-only by several guards, none trusted alone: the check refuses what is not plainly a reading statement,
+    the transaction is read-only where the engine has one and always rolled back, and the query runs as the
+    connection's database user, whose rights are the real limit. For the workspace on production databases, a
+    connection whose user may only read is the advice.
+  * One table per query in demo mode: enough to show the workspace in each engine's dialect without writing a
+    database in the browser. The real workspace runs any reading statement the database runs.
+  * The editor is a textarea with a highlighted copy behind it rather than an editor library: no new dependency,
+    native undo, selection, scrolling and accessibility, and the highlighting needs only the tokenizer the page
+    has anyway.

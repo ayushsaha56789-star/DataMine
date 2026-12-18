@@ -2,8 +2,15 @@ package com.datamine.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.datamine.auth.domain.Role;
+import com.datamine.auth.repository.RoleRepository;
+import com.datamine.auth.service.DataSeeder;
+import com.datamine.auth.service.SystemRoles;
+import com.datamine.common.security.Permission;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpMethod;
@@ -38,6 +45,12 @@ class AuthApiTest {
     @LocalServerPort
     int port;
 
+    @Autowired
+    RoleRepository roles;
+
+    @Autowired
+    DataSeeder seeder;
+
     RestClient http;
     String adminToken;
 
@@ -58,12 +71,44 @@ class AuthApiTest {
         assertThat(user.get("username").asString()).isEqualTo("admin");
         assertThat(texts(user.get("roles"))).containsExactly("ADMIN");
         assertThat(texts(user.get("permissions")))
-                .hasSize(13)
-                .contains("USER_MANAGE", "SYSTEM_MONITOR", "INTEGRATION_MANAGE");
+                .hasSize(14)
+                .contains("USER_MANAGE", "SYSTEM_MONITOR", "INTEGRATION_MANAGE", "QUERY_RUN");
 
         Response me = call(HttpMethod.GET, "/api/auth/me", null, adminToken);
         assertThat(me.status()).isEqualTo(200);
         assertThat(me.body().get("lastLoginAt").isNull()).isFalse();
+    }
+
+    @Test
+    void systemRolesOfEarlierInstallsGetNewDefaultPermissionsOnce() {
+        Role engineer = roles.findByName("DATA_ENGINEER").orElseThrow();
+        assertThat(engineer.getPermissions()).contains(Permission.QUERY_RUN);
+        assertThat(engineer.getDefaultsVersion()).isEqualTo(SystemRoles.DEFAULTS_VERSION);
+        try {
+            // a role as release 1.0.1 left it: no defaults version, no QUERY_RUN
+            engineer.getPermissions().remove(Permission.QUERY_RUN);
+            engineer.setDefaultsVersion(null);
+            roles.save(engineer);
+            seeder.run(null);
+            Role upgraded = roles.findByName("DATA_ENGINEER").orElseThrow();
+            assertThat(upgraded.getPermissions()).contains(Permission.QUERY_RUN, Permission.MIGRATION_RUN);
+            assertThat(upgraded.getDefaultsVersion()).isEqualTo(SystemRoles.DEFAULTS_VERSION);
+
+            // an administrator takes it away again: later starts leave it away
+            upgraded.getPermissions().remove(Permission.QUERY_RUN);
+            roles.save(upgraded);
+            seeder.run(null);
+            assertThat(roles.findByName("DATA_ENGINEER").orElseThrow().getPermissions())
+                    .doesNotContain(Permission.QUERY_RUN)
+                    .contains(Permission.MIGRATION_RUN);
+            assertThat(roles.findByName("OPERATOR").orElseThrow().getPermissions())
+                    .doesNotContain(Permission.QUERY_RUN);
+        } finally {
+            Role restore = roles.findByName("DATA_ENGINEER").orElseThrow();
+            restore.addPermissions(List.of(Permission.QUERY_RUN));
+            restore.setDefaultsVersion(SystemRoles.DEFAULTS_VERSION);
+            roles.save(restore);
+        }
     }
 
     @Test
@@ -243,7 +288,7 @@ class AuthApiTest {
         Response adminKeepsAll =
                 call(HttpMethod.PUT, "/api/roles/" + adminRole, roleBody("ADMIN", List.of()), adminToken);
         assertThat(adminKeepsAll.status()).isEqualTo(200);
-        assertThat(adminKeepsAll.body().get("permissions").size()).isEqualTo(13);
+        assertThat(adminKeepsAll.body().get("permissions").size()).isEqualTo(14);
         assertThat(call(HttpMethod.DELETE, "/api/roles/" + adminRole, null, adminToken)
                         .status())
                 .isEqualTo(409);
@@ -257,7 +302,7 @@ class AuthApiTest {
                 .isEqualTo(204);
 
         Response permissions = call(HttpMethod.GET, "/api/permissions", null, adminToken);
-        assertThat(permissions.body().size()).isEqualTo(13);
+        assertThat(permissions.body().size()).isEqualTo(14);
         assertThat(permissions.body().get(0).get("group").asString()).isEqualTo("Dashboard");
     }
 

@@ -11,6 +11,7 @@ import {
   MigrationLog,
   MigrationOptions,
   MigrationStatus,
+  QueryHistoryEntry,
   RoleDto,
   RunRecord,
   ScheduleKind,
@@ -28,6 +29,7 @@ export const ALL_PERMISSIONS = [
   'CONNECTION_READ',
   'CONNECTION_WRITE',
   'CONNECTION_USE',
+  'QUERY_RUN',
   'SCHEMA_READ',
   'SCHEMA_SYNC',
   'MIGRATION_READ',
@@ -47,6 +49,11 @@ export const PERMISSION_INFO: Record<string, [string, string, string]> = {
     'Connections',
     'Use connections',
     'Browse metadata and data, use a connection in schema sync and migrations',
+  ],
+  QUERY_RUN: [
+    'Connections',
+    'Run queries',
+    'Run read-only SQL on a connection in the SQL workspace (with Use connections)',
   ],
   SCHEMA_READ: ['Schema', 'View schema sync', 'View type mappings, generate sync plans and view history'],
   SCHEMA_SYNC: ['Schema', 'Apply schema sync', 'Apply DDL to a target and manage custom type-mapping rules'],
@@ -251,6 +258,23 @@ export interface MockWebhook extends Webhook {
   secret: string;
 }
 
+export interface MockQueryRun extends QueryHistoryEntry {
+  username: string;
+}
+
+export interface MockSavedQuery {
+  id: number;
+  name: string;
+  description: string | null;
+  sql: string;
+  connectionId: string | null;
+  schema: string | null;
+  shared: boolean;
+  owner: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MockState {
   seq: number;
   /** Sample migrations are added on the first request. */
@@ -271,6 +295,11 @@ export interface MockState {
   webhooks?: MockWebhook[];
   deliveries?: WebhookDelivery[];
   comparisons?: MockComparison[];
+  /** SQL workspace: everyone's query history, newest first, and saved queries. */
+  queryRuns?: MockQueryRun[];
+  savedQueries?: MockSavedQuery[];
+  /** The newest release defaults the system roles have had (see upgrade). */
+  defaultsVersion?: number;
   /** Rows migrated per day before the demo started (for the dashboard chart). */
   pastDays: { date: string; rows: number; jobs: number }[];
 }
@@ -281,14 +310,29 @@ const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+/** Default permissions a release added to a system role, as the auth service's SystemRoles.UPGRADES. */
+const UPGRADES: [number, string, string[]][] = [[2, 'DATA_ENGINEER', ['QUERY_RUN']]];
+const DEFAULTS_VERSION = Math.max(...UPGRADES.map((u) => u[0]));
+
 export function loadState(): MockState {
   try {
     const raw = sessionStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as MockState;
+    if (raw) return upgrade(JSON.parse(raw) as MockState);
   } catch {
     /* fall through to a fresh state */
   }
   return seed();
+}
+
+/** A demo session from before a release gets that release's new role defaults once, as a real install does. */
+function upgrade(s: MockState): MockState {
+  const from = s.defaultsVersion ?? 1;
+  for (const [version, name, permissions] of UPGRADES) {
+    const role = s.roles.find((r) => r.name === name && r.system);
+    if (version > from && role) role.permissions = [...new Set([...role.permissions, ...permissions])];
+  }
+  s.defaultsVersion = DEFAULTS_VERSION;
+  return s;
 }
 
 export function saveState(s: MockState): void {
@@ -395,6 +439,7 @@ function seed(): MockState {
         'CONNECTION_READ',
         'CONNECTION_WRITE',
         'CONNECTION_USE',
+        'QUERY_RUN',
         'SCHEMA_READ',
         'SCHEMA_SYNC',
         'MIGRATION_READ',
@@ -606,6 +651,7 @@ function seed(): MockState {
 
   const s: MockState = {
     seq: 100,
+    defaultsVersion: DEFAULTS_VERSION,
     users,
     roles,
     audit: [],

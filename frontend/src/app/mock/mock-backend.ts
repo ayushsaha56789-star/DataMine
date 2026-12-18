@@ -26,6 +26,7 @@ import {
   MigrationRequest,
   MigrationSummary,
   PreviewRequest,
+  QueryOutcome,
   RunOutcome,
   RunTrigger,
   Schedule,
@@ -36,6 +37,7 @@ import {
   SyncRequest,
   TablePlan,
   TableSpec,
+  SavedQuery,
   UserProfile,
   Webhook,
   WebhookDelivery,
@@ -43,6 +45,7 @@ import {
 } from '../core/models';
 import {
   applyCase,
+  cell,
   ColDef,
   lossyTarget,
   MATRIX,
@@ -66,7 +69,9 @@ import {
   MockConnection,
   MockDrift,
   MockNotification,
+  MockQueryRun,
   MockRun,
+  MockSavedQuery,
   MockSchedule,
   MockState,
   MockUser,
@@ -77,6 +82,7 @@ import {
   SimTable,
 } from './state';
 import { compileRule, isoInZone, Rule, upcoming } from './schedule-rules';
+import { EngineContext, EngineResult, EngineTable, guard, runQuery, SqlFailed, SqlRefused } from './sql-engine';
 import { applyTransform, CATALOGUE, TransformError } from './transforms';
 
 type Body = unknown;
@@ -110,22 +116,20 @@ const TITLES: Record<number, string> = {
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  429: 'Too Many Requests',
   502: 'Bad Gateway',
+  504: 'Gateway Timeout',
 };
+function httpError(status: number, detail: string, errors?: Record<string, string>): HttpErrorResponse {
+  return new HttpErrorResponse({
+    status,
+    statusText: TITLES[status] ?? 'Error',
+    error: { type: 'about:blank', title: TITLES[status] ?? 'Error', status, detail, errors },
+  });
+}
 function fail(status: number, detail: string, errors?: Record<string, string>): Reply {
   saveState(S);
-  return timer(jitter()).pipe(
-    mergeMap(() =>
-      throwError(
-        () =>
-          new HttpErrorResponse({
-            status,
-            statusText: TITLES[status] ?? 'Error',
-            error: { type: 'about:blank', title: TITLES[status] ?? 'Error', status, detail, errors },
-          }),
-      ),
-    ),
-  );
+  return timer(jitter()).pipe(mergeMap(() => throwError(() => httpError(status, detail, errors))));
 }
 class Problem extends Error {
   constructor(
@@ -3341,6 +3345,445 @@ on('GET', '/connections/:id/tables/count', ({ user, m, q }) => {
   reachable(c);
   return ok({ rows: rowsOf(mustTable(c, q('schema') ?? '', q('table') ?? '')) }, 600);
 });
+
+// SQL workspace (QUERY_RUN): read-only queries on the sample tables, run by ./sql-engine
+const SQL_TIMEOUT_S = 60;
+const SQL_DEFAULT_ROWS = 1000;
+const SQL_MAX_ROWS = 10000;
+const SQL_MAX_LENGTH = 100000;
+const SQL_PER_USER = 2;
+const SQL_HISTORY_KEPT = 100;
+const SQL_SAVED_PER_USER = 200;
+const runningQueries = new Map<string, { user: string; stop: () => void }>();
+
+function queryRuns(): MockQueryRun[] {
+  if (!S.queryRuns) {
+    S.queryRuns = [];
+    seedQueryRuns();
+  }
+  return S.queryRuns;
+}
+function savedQueries(): MockSavedQuery[] {
+  return (S.savedQueries ??= seedSavedQueries());
+}
+
+/** The SQL of an audit entry: on one line, at most 500 characters (QueryService.forAudit). */
+function sqlForAudit(schema: string | null, sql: string): string {
+  const flat = sql.trim().replace(/\s+/g, ' ');
+  return (schema ? `schema ${schema}: ` : '') + (flat.length > 500 ? `${flat.slice(0, 499)}…` : flat);
+}
+
+function rememberQuery(
+  username: string,
+  c: MockConnection,
+  schema: string | null,
+  sql: string,
+  outcome: QueryOutcome,
+  message: string | null,
+  result: { rows: number; truncated: boolean } | null,
+  durationMs: number | null,
+  at = now(),
+): void {
+  const list = queryRuns();
+  list.unshift({
+    id: nextId(),
+    username,
+    connectionId: c.id,
+    connectionName: c.name,
+    schema,
+    sql,
+    outcome,
+    message,
+    rowCount: result?.rows ?? null,
+    truncated: result?.truncated ?? false,
+    durationMs,
+    ranAt: iso(at),
+  });
+  let kept = 0;
+  S.queryRuns = list.filter((r) => r.username !== username || ++kept <= SQL_HISTORY_KEPT);
+}
+
+/** A table as the engine reads it: cell by cell, so a query touches only the columns it needs. */
+function engineTable(c: MockConnection, schema: string, t: Found): EngineTable {
+  const d = detailOf(c, schema, t);
+  const columns = d.columns.map((x) => ({ name: x.name, type: x.displayType }));
+  if (t.def) {
+    const def = t.def;
+    return { name: d.name, columns, rows: rowsOf(t), cell: (i, k) => cell(def, i, k, c.type) };
+  }
+  const made = t.made!;
+  const src = made.sourceTable ? TABLES[made.sourceTable] : null;
+  const gens = made.columns.map((col) => src?.columns.find((x) => x.name === col.sourceCol)?.gen ?? null);
+  const stamp = iso().replace('T', ' ').slice(0, 23);
+  return {
+    name: d.name,
+    columns,
+    rows: rowsOf(t),
+    cell: (i, k) => gens[k]?.(i) ?? (/^timestamp/i.test(made.columns[k].displayType) ? stamp : null),
+  };
+}
+
+function queryContext(c: MockConnection, schema: string): EngineContext {
+  return {
+    engine: c.type,
+    schema,
+    login: c.username,
+    version: c.serverVersion,
+    table: (s, name) => {
+      const key = Object.keys(c.schemas).find((k) => k.toLowerCase() === (s ?? schema).toLowerCase());
+      const t = key ? findTable(c, key, name) : null;
+      return key && t ? engineTable(c, key, t) : null;
+    },
+  };
+}
+
+/** A query's way to the database: the read-only check, then the connection and the schema. */
+type Placed = { statement: string; ctx: EngineContext } | { status: number; outcome: QueryOutcome; message: string };
+function placeQuery(c: MockConnection, schema: string | null, sql: string): Placed {
+  let statement: string;
+  try {
+    statement = guard(c.type, sql);
+  } catch (e) {
+    if (e instanceof SqlRefused) return { status: 400, outcome: 'REFUSED', message: e.message };
+    throw e;
+  }
+  if (c.unreachable)
+    return { status: 502, outcome: 'FAILED', message: `Could not connect to ${c.name}: ${c.unreachable}` };
+  // SQL Server keeps the login's default schema; the others switch to the one asked for
+  let current = c.type === 'SQLSERVER' ? c.defaultSchema || 'dbo' : (schema ?? c.defaultSchema ?? '');
+  if (schema && c.type !== 'SQLSERVER') {
+    const key = Object.keys(c.schemas).find((k) => k.toLowerCase() === schema.toLowerCase());
+    if (!key) return { status: 404, outcome: 'FAILED', message: `Schema ${schema} was not found in ${c.name}` };
+    current = key;
+  }
+  return { statement, ctx: queryContext(c, current) };
+}
+
+function refuseQuery(
+  user: string,
+  c: MockConnection,
+  schema: string | null,
+  sql: string,
+  p: Extract<Placed, { status: number }>,
+): never {
+  rememberQuery(user, c, schema, sql, p.outcome, p.message, null, null);
+  const why = p.outcome === 'REFUSED' ? `Refused: ${p.message}` : `${p.outcome}: ${p.message}`;
+  audit(user, 'connection-service', 'QUERY_RUN', c.name, 'FAILURE', `${why} | ${sqlForAudit(schema, sql)}`);
+  throw new Problem(p.status, p.message);
+}
+
+on('POST', '/connections/:id/query', ({ user, m, body }) => {
+  need(user, 'QUERY_RUN', 'CONNECTION_USE');
+  const sql = typeof body['sql'] === 'string' ? body['sql'] : '';
+  const askedSchema = body['schema'];
+  const askedRows = body['maxRows'];
+  const runId = typeof body['runId'] === 'string' ? body['runId'] : null;
+  if (!sql.trim()) throw invalid({ sql: 'Type a query to run' });
+  if (typeof askedRows === 'number' && askedRows < 1) throw invalid({ maxRows: 'Ask for at least 1 row' });
+  if (runId !== null && !/^[A-Za-z0-9-]{8,64}$/.test(runId))
+    throw invalid({ runId: 'Use 8 to 64 letters, digits or dashes' });
+  if (sql.length > SQL_MAX_LENGTH) throw invalid({ sql: `A query can have at most ${SQL_MAX_LENGTH} characters` });
+  const c = conn(m[1]);
+  const schema = typeof askedSchema === 'string' && askedSchema.trim() ? askedSchema.trim() : null;
+  const limit = typeof askedRows === 'number' ? Math.min(Math.floor(askedRows), SQL_MAX_ROWS) : SQL_DEFAULT_ROWS;
+  const who = user.username;
+
+  const placed = placeQuery(c, schema, sql);
+  if ('status' in placed && placed.outcome === 'REFUSED') refuseQuery(who, c, schema, sql, placed);
+  if (runId && runningQueries.has(runId)) throw new Problem(409, 'A query with this id is running already');
+  if ([...runningQueries.values()].filter((r) => r.user === who).length >= SQL_PER_USER) {
+    throw new Problem(429, `You have ${SQL_PER_USER} queries running already: wait for one to finish or stop it`);
+  }
+  if ('status' in placed) refuseQuery(who, c, schema, sql, placed);
+  const { statement, ctx } = placed as Extract<Placed, { statement: string }>;
+
+  const id = runId ?? `demo-${nextId()}`;
+  const started = now();
+  return new Observable<HttpResponse<Body>>((sub) => {
+    let stopped = false;
+    let result: EngineResult | null = null;
+    let wait: ReturnType<typeof setTimeout> | null = null;
+    const failRun = (status: number, outcome: QueryOutcome, message: string) => {
+      runningQueries.delete(id);
+      rememberQuery(who, c, schema, sql, outcome, message, null, Math.round(now() - started));
+      audit(
+        who,
+        'connection-service',
+        'QUERY_RUN',
+        c.name,
+        'FAILURE',
+        `${outcome}: ${message} | ${sqlForAudit(schema, sql)}`,
+      );
+      saveState(S);
+      sub.error(httpError(status, message));
+    };
+    const finish = () => {
+      if (stopped) return failRun(409, 'STOPPED', 'The query was stopped');
+      const r = result!;
+      if (r.sleep > SQL_TIMEOUT_S) {
+        return failRun(
+          504,
+          'TIMEOUT',
+          `The query ran longer than ${SQL_TIMEOUT_S} seconds on ${c.name} and was stopped`,
+        );
+      }
+      runningQueries.delete(id);
+      const truncated = r.rows.length > limit;
+      const rows = truncated ? r.rows.slice(0, limit) : r.rows;
+      const took = Math.round(now() - started);
+      rememberQuery(who, c, schema, sql, 'SUCCESS', null, { rows: rows.length, truncated }, took);
+      audit(
+        who,
+        'connection-service',
+        'QUERY_RUN',
+        c.name,
+        'SUCCESS',
+        `${sqlForAudit(schema, sql)} | ${rows.length}${truncated ? '+' : ''} rows in ${took} ms`,
+      );
+      saveState(S);
+      sub.next(
+        new HttpResponse<Body>({
+          status: 200,
+          body: {
+            columns: r.columns,
+            rows,
+            rowCount: rows.length,
+            truncated,
+            rowLimit: limit,
+            sizeLimited: false,
+            durationMs: took,
+          },
+        }),
+      );
+      sub.complete();
+    };
+    runningQueries.set(id, {
+      user: who,
+      stop: () => {
+        stopped = true;
+        if (wait) clearTimeout(wait);
+        wait = setTimeout(finish, 40);
+      },
+    });
+    // the "database" starts a moment later, so the page shows the query running first
+    wait = setTimeout(() => {
+      try {
+        result = runQuery(ctx, statement, limit + 1);
+      } catch (e) {
+        if (e instanceof SqlFailed) return failRun(400, 'FAILED', e.message);
+        console.error('[demo backend]', e);
+        return failRun(500, 'FAILED', (e as Error).message);
+      }
+      const ms =
+        90 + Math.min(1500, result.scanned / 2000) + Math.min(SQL_TIMEOUT_S, result.sleep) * 1000 + jitter(0, 120);
+      wait = setTimeout(finish, ms);
+    }, 60);
+    return () => {
+      if (wait) clearTimeout(wait);
+      runningQueries.delete(id);
+    };
+  });
+});
+on('POST', '/queries/running/:runId/stop', ({ user, m }) => {
+  need(user, 'QUERY_RUN');
+  const run = runningQueries.get(decodeURIComponent(m[1]));
+  if (!run || run.user !== user.username) throw new Problem(404, 'This query is not running: it may have finished');
+  run.stop();
+  return noContent();
+});
+on('GET', '/queries/history', ({ user, q }) => {
+  need(user, 'QUERY_RUN');
+  const limit = Math.max(1, Math.min(Number(q('limit') ?? 50) || 50, SQL_HISTORY_KEPT));
+  return queryRuns()
+    .filter((r) => r.username === user.username)
+    .slice(0, limit)
+    .map(({ username: _u, ...r }) => r);
+});
+on('DELETE', '/queries/history', ({ user }) => {
+  need(user, 'QUERY_RUN');
+  S.queryRuns = queryRuns().filter((r) => r.username !== user.username);
+  return noContent();
+});
+
+function savedView(s: MockSavedQuery, me: string): SavedQuery {
+  const c = s.connectionId ? S.connections.find((x) => x.id === s.connectionId) : undefined;
+  return { ...s, connectionName: c?.name ?? null, mine: s.owner === me };
+}
+function ownSaved(id: number, me: string): MockSavedQuery {
+  const s = savedQueries().find((x) => x.id === id);
+  if (!s || (s.owner !== me && !s.shared)) throw new Problem(404, `Saved query ${id} was not found`);
+  if (s.owner !== me) throw new Problem(403, `Only ${s.owner}, who saved this query, can change or delete it`);
+  return s;
+}
+function savedFields(body: Record<string, unknown>, me: string, id: number | null) {
+  const text = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : '');
+  const name = text('name');
+  const description = text('description');
+  const sql = typeof body['sql'] === 'string' ? body['sql'] : '';
+  const connectionId = text('connectionId') || null;
+  const schema = text('schema') || null;
+  const errors: Record<string, string> = {};
+  if (!name) errors['name'] = 'Give the query a name';
+  else if (name.length > 100) errors['name'] = 'Use at most 100 characters';
+  else if (savedQueries().some((x) => x.owner === me && x.id !== id && x.name.toLowerCase() === name.toLowerCase())) {
+    errors['name'] = `You already have a saved query named ${name}`;
+  }
+  if (description.length > 500) errors['description'] = 'Use at most 500 characters';
+  if (!sql.trim()) errors['sql'] = 'The query is empty';
+  else if (sql.length > SQL_MAX_LENGTH) errors['sql'] = `A query can have at most ${SQL_MAX_LENGTH} characters`;
+  if (connectionId && !S.connections.some((x) => x.id === connectionId))
+    errors['connectionId'] = 'This connection does not exist';
+  if (schema && schema.length > 128) errors['schema'] = 'Use at most 128 characters';
+  if (Object.keys(errors).length) throw invalid(errors);
+  return { name, description: description || null, sql, connectionId, schema, shared: body['shared'] === true };
+}
+on('GET', '/queries/saved', ({ user }) => {
+  need(user, 'QUERY_RUN');
+  return savedQueries()
+    .filter((x) => x.owner === user.username || x.shared)
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.owner.localeCompare(b.owner))
+    .map((x) => savedView(x, user.username));
+});
+on('POST', '/queries/saved', ({ user, body }) => {
+  need(user, 'QUERY_RUN');
+  if (savedQueries().filter((x) => x.owner === user.username).length >= SQL_SAVED_PER_USER) {
+    throw new Problem(409, `You have ${SQL_SAVED_PER_USER} saved queries, the most one person can keep: delete one`);
+  }
+  const fields = savedFields(body, user.username, null);
+  const saved: MockSavedQuery = { id: nextId(), ...fields, owner: user.username, createdAt: iso(), updatedAt: iso() };
+  savedQueries().push(saved);
+  audit(
+    user.username,
+    'connection-service',
+    'SAVED_QUERY_CREATE',
+    saved.name,
+    'SUCCESS',
+    saved.shared ? 'Shared with everyone who runs queries' : null,
+  );
+  return created(savedView(saved, user.username));
+});
+on('PUT', '/queries/saved/:id', ({ user, m, body }) => {
+  need(user, 'QUERY_RUN');
+  const saved = ownSaved(Number(m[1]), user.username);
+  const fields = savedFields(body, user.username, saved.id);
+  const wasShared = saved.shared;
+  Object.assign(saved, fields, { updatedAt: iso() });
+  const change = wasShared === saved.shared ? null : saved.shared ? 'Now shared' : 'No longer shared';
+  audit(user.username, 'connection-service', 'SAVED_QUERY_UPDATE', saved.name, 'SUCCESS', change);
+  return savedView(saved, user.username);
+});
+on('DELETE', '/queries/saved/:id', ({ user, m }) => {
+  need(user, 'QUERY_RUN');
+  const saved = ownSaved(Number(m[1]), user.username);
+  S.savedQueries = savedQueries().filter((x) => x !== saved);
+  audit(user.username, 'connection-service', 'SAVED_QUERY_DELETE', saved.name);
+  return noContent();
+});
+
+function seedSavedQueries(): MockSavedQuery[] {
+  const at = (ms: number) => iso(now() - ms);
+  const query = (
+    name: string,
+    description: string | null,
+    sql: string,
+    connectionId: string,
+    schema: string,
+    owner: string,
+    shared: boolean,
+    age: number,
+  ): MockSavedQuery => ({
+    id: nextId(),
+    name,
+    description,
+    sql,
+    connectionId,
+    schema,
+    shared,
+    owner,
+    createdAt: at(age),
+    updatedAt: at(age / 3),
+  });
+  const DAY = DAY_MS;
+  return [
+    query(
+      'Headcount by department',
+      'People and average salary per department, largest first',
+      "SELECT DEPT_ID, COUNT(*) AS HEADCOUNT, ROUND(AVG(SALARY), 2) AS AVG_SALARY\nFROM EMPLOYEES\nWHERE STATUS = 'A'\nGROUP BY DEPT_ID\nORDER BY HEADCOUNT DESC",
+      'c-ora-hr',
+      'HR',
+      'admin',
+      true,
+      9 * DAY,
+    ),
+    query(
+      'Orders and revenue by status',
+      'How many orders sit in each status, and what they are worth',
+      'SELECT STATUS, COUNT(*) AS orders, SUM(TOTAL) AS revenue\nFROM ORDERS\nGROUP BY STATUS\nORDER BY revenue DESC',
+      'c-mss-sales',
+      'dbo',
+      'maya',
+      true,
+      6 * DAY,
+    ),
+    query(
+      'Largest ledger bookings',
+      'The 100 biggest amounts booked, both ways',
+      'SELECT ID, ACCOUNT_ID, BOOKED_AT, AMOUNT, MEMO\nFROM LEDGER_ENTRIES\nWHERE ABS(AMOUNT) > 8990\nORDER BY ABS(AMOUNT) DESC\nFETCH FIRST 100 ROWS ONLY',
+      'c-db2-fin',
+      'FIN',
+      'maya',
+      true,
+      4 * DAY,
+    ),
+    query(
+      'Customers per country',
+      null,
+      'SELECT country, COUNT(*) AS customers\nFROM customers\nGROUP BY country\nORDER BY customers DESC',
+      'c-pg-analytics',
+      'public',
+      'admin',
+      false,
+      2 * DAY,
+    ),
+  ];
+}
+
+/** A short history for the first users, made by running the queries, so a re-run shows the same numbers. */
+function seedQueryRuns(): void {
+  const MIN = 60000;
+  const runs: [string, string, string | null, string, number][] = [
+    ['admin', 'c-pg-analytics', 'public', 'SELECT pg_sleep(90)', 2 * 24 * 60 * MIN],
+    ['admin', 'c-db2-fin', 'FIN', 'SELECT * FROM CURRENCIES', 26 * 60 * MIN],
+    ['admin', 'c-pg-analytics', 'public', 'SELECT * FROM order_items LIMIT 50', 3 * 60 * MIN],
+    ['admin', 'c-mss-sales', 'dbo', "DELETE FROM ORDERS WHERE STATUS = 'CANCELLED'", 70 * MIN],
+    ['admin', 'c-ora-hr', 'HR', 'SELECT * FROM EMPLOYEES\nWHERE DEPT_ID = 12\nORDER BY HIRE_DATE DESC', 25 * MIN],
+    ['maya', 'c-mss-sales', 'dbo', "SELECT TOP 20 * FROM ORDERS WHERE STATUS = 'NEW' ORDER BY TOTAL DESC", 50 * MIN],
+    ['maya', 'c-ora-hr', 'HR', 'SELECT COUNT(*) FROM V_EMP_DIRECTORY', 15 * MIN],
+  ];
+  for (const [username, id, schema, sql, ago] of runs) {
+    const c = S.connections.find((x) => x.id === id);
+    if (!c) continue;
+    const placed = placeQuery(c, schema, sql);
+    if ('status' in placed) {
+      rememberQuery(username, c, schema, sql, placed.outcome, placed.message, null, null, now() - ago);
+      continue;
+    }
+    try {
+      const r = runQuery(placed.ctx, placed.statement, SQL_DEFAULT_ROWS + 1);
+      if (r.sleep > SQL_TIMEOUT_S) {
+        const message = `The query ran longer than ${SQL_TIMEOUT_S} seconds on ${c.name} and was stopped`;
+        rememberQuery(username, c, schema, sql, 'TIMEOUT', message, null, SQL_TIMEOUT_S * 1000 + 12, now() - ago);
+      } else {
+        const truncated = r.rows.length > SQL_DEFAULT_ROWS;
+        const rows = Math.min(r.rows.length, SQL_DEFAULT_ROWS);
+        rememberQuery(username, c, schema, sql, 'SUCCESS', null, { rows, truncated }, 40 + (rows % 170), now() - ago);
+      }
+    } catch (e) {
+      if (!(e instanceof SqlFailed)) throw e;
+      rememberQuery(username, c, schema, sql, 'FAILED', e.message, null, 18, now() - ago);
+    }
+  }
+}
 
 // Schema sync
 on('GET', '/schema/dialects', () =>

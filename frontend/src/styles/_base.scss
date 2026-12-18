@@ -183,6 +183,15 @@ dm-icon {
 ::view-transition-new(root) {
   animation: vt-fade-in 0.32s var(--ease-out) both;
 }
+// A change of the query alone keeps the page (app.config.ts): no fade, the new state shows at once.
+.vt-same-page::view-transition-group(root),
+.vt-same-page::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+.vt-same-page::view-transition-old(root) {
+  display: none;
+}
 // Theme switch uses a circular reveal driven from JS — disable the default fade.
 .theme-vt::view-transition-old(root),
 .theme-vt::view-transition-new(root) {

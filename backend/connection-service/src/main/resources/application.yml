@@ -23,6 +23,11 @@ datamine:
     test-timeout: ${DATAMINE_CONNECTION_TEST_TIMEOUT:10s}
     query-timeout: ${DATAMINE_CONNECTION_QUERY_TIMEOUT:60s}
     preview-max-rows: 500
+    # The SQL workspace: read-only queries typed by people with the "Run queries" permission.
+    sql:
+      timeout: ${DATAMINE_SQL_TIMEOUT:60s}
+      max-rows: ${DATAMINE_SQL_MAX_ROWS:10000}
+      max-running: ${DATAMINE_SQL_MAX_RUNNING:8}
 
 ---
 spring:

@@ -54,6 +54,9 @@ public class Role {
 
     private Instant updatedAt;
 
+    /** Which {@code SystemRoles} upgrades a system role has had; null in installs before release 1.1. */
+    private Integer defaultsVersion;
+
     protected Role() {}
 
     public Role(String name, String description, String color, boolean system, Collection<Permission> permissions) {
@@ -78,6 +81,19 @@ public class Role {
     public void replacePermissions(Collection<Permission> newPermissions) {
         permissions.clear();
         permissions.addAll(newPermissions);
+    }
+
+    /** Adds what the role does not have yet; true when something was added. */
+    public boolean addPermissions(Collection<Permission> more) {
+        return permissions.addAll(more);
+    }
+
+    public Integer getDefaultsVersion() {
+        return defaultsVersion;
+    }
+
+    public void setDefaultsVersion(Integer defaultsVersion) {
+        this.defaultsVersion = defaultsVersion;
     }
 
     public Long getId() {

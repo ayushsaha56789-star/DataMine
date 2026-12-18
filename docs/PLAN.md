@@ -39,8 +39,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 9 | Keep targets in sync: insert-or-update, incremental copies | DONE | 8fd344a |
 | 10 | Schedules and run history | DONE | 37f83ff |
 | 11 | Notifications: in the app and webhooks | DONE | 8311948 |
-| 12 | Data compare: source and target row by row | DONE | see PHASES.md |
-| 13 | SQL workspace (read-only queries) | PLANNED (1.1) | |
+| 12 | Data compare: source and target row by row | DONE | 24fc10c |
+| 13 | SQL workspace (read-only queries) | DONE | see PHASES.md |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | PLANNED (1.1) | |
 
 ## 3. Architecture
@@ -318,13 +318,20 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
   the browser test, which changes a price, deletes an order line and adds a product on the target and must see
   exactly those three, with their keys and values.
 
-**Phase 13 — SQL workspace.**
+**Phase 13 — SQL workspace (DONE, 18 December 2026; details in [PHASES.md](PHASES.md)).**
 * A page with a connection and schema picker, the schema's tables and columns (click to insert), an editor with
-  SQL highlighting, results in a grid (types, sticky header, copy), CSV export, and history and saved queries.
-* Read-only by design: one SELECT, WITH or EXPLAIN-style statement at a time, in a read-only transaction that is
-  always rolled back, with a time limit and a row limit (1,000 by default, at most 10,000). New permission "Run
-  queries" (ADMIN and DATA_ENGINEER); every query goes into the audit trail.
+  SQL highlighting and completion, results in a grid (types, sort, filter, copy), CSV and JSON export, and history
+  and saved queries (private or shared). The explorer opens a table in it.
+* Read-only by design: one SELECT, WITH or EXPLAIN-style statement at a time, checked before it runs with each
+  engine's rules, then run in a transaction that is read-only where the engine has one and always rolled back,
+  with a time limit and a row limit (1,000 by default, at most 10,000); a running query can be stopped. New
+  permission "Run queries" (ADMIN and DATA_ENGINEER, given once to existing installations); every query goes into
+  the audit trail.
 * Done when: queries run on all four engines in the API test, and statements that change data are refused.
+  Checked by: `tests/queries.mjs` (results, limits, the schema, refusals, a stopped query, history, saved queries,
+  the permission) on PostgreSQL in CI and on all four engines in the Engines workflow; the live PostgreSQL test,
+  where a SELECT calling a function that writes passes the check and is stopped by the read-only transaction; and
+  the browser test.
 
 **Phase 14 — Faster everyday work.**
 * The command palette searches connections, migrations, schedules and tables, and remembers recent items.

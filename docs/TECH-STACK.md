@@ -34,6 +34,7 @@ releases when the project started (December 2026).
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets; HMAC-SHA256 webhook signatures |
 | JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
+| JDBC (each engine's driver) | 21 | SQL workspace: a statement check with each engine's rules (`ReadOnlySql`, in-house), then a read-only transaction that is always rolled back, `setQueryTimeout`, `setMaxRows` and `Statement.cancel` to stop |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |
 
 ## Databases
@@ -58,9 +59,13 @@ releases when the project started (December 2026).
 | Fontsource Space Grotesk / Inter (variable) | 5.3.1 / 5.3.1 | Typography |
 | Prettier | 3.10.2 | Frontend code formatting |
 
-Charts, animations and the design system are written in-house (SVG + CSS), so no heavy UI kit is needed.
+Charts, animations and the design system are written in-house (SVG + CSS), so no heavy UI kit is needed. The SQL
+workspace's editor is in-house too: a `<textarea>` over a highlighted copy of its text, with completion, so no
+editor library is needed and the browser's own undo, selection and accessibility stay.
 Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
-uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle.
+uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle; its
+SQL workspace answers with a small SQL engine written for the demo (one table per query, each engine's dialect and
+error messages).
 
 ## Setup, Docker & sample databases
 

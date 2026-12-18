@@ -18,7 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.EnumSet;
 
 /**
- * On every start: creates missing system roles and gives ADMIN any new permission. On the first start (no users):
+ * On every start: creates missing system roles, gives ADMIN any new permission and gives the other system roles of
+ * earlier installs the permissions a release added to their defaults (once). On the first start (no users):
  * creates the {@code admin} user.
  */
 @Component
@@ -49,10 +50,13 @@ public class DataSeeder implements ApplicationRunner {
                                 if (SystemRoles.ADMIN.equals(def.name())) {
                                     existing.replacePermissions(EnumSet.allOf(Permission.class));
                                 }
+                                upgrade(existing);
                             },
                             () -> {
-                                roles.save(
-                                        new Role(def.name(), def.description(), def.color(), true, def.permissions()));
+                                Role role =
+                                        new Role(def.name(), def.description(), def.color(), true, def.permissions());
+                                role.setDefaultsVersion(SystemRoles.DEFAULTS_VERSION);
+                                roles.save(role);
                                 log.info("Created system role {}", def.name());
                             });
         }
@@ -67,5 +71,17 @@ public class DataSeeder implements ApplicationRunner {
             users.save(user);
             log.warn("Created the first user 'admin'. Change its password after signing in.");
         }
+    }
+
+    /** Gives a system role of an earlier install the permissions later releases added to its defaults, once. */
+    private static void upgrade(Role role) {
+        int from = role.getDefaultsVersion() == null ? 1 : role.getDefaultsVersion();
+        if (from >= SystemRoles.DEFAULTS_VERSION) return;
+        for (SystemRoles.Upgrade u : SystemRoles.UPGRADES) {
+            if (u.version() > from && u.role().equals(role.getName()) && role.addPermissions(u.permissions())) {
+                log.info("System role {} now also has {}", role.getName(), u.permissions());
+            }
+        }
+        role.setDefaultsVersion(SystemRoles.DEFAULTS_VERSION);
     }
 }

@@ -630,10 +630,14 @@ export function tableDetail(def: TableDef, schema: string, type: DatabaseType): 
 
 /** Row i of a table as the engine returns it (booleans as 1/0 on Oracle, dates as text). */
 export function row(def: TableDef, i: number, type: DatabaseType): CellValue[] {
-  return def.columns.map((c) => {
-    const v = c.gen(i);
-    if (c.kind === 'bool' && type === 'ORACLE' && typeof v === 'boolean') return v ? 1 : 0;
-    if (c.kind === 'date' && type === 'ORACLE' && typeof v === 'string') return `${v} 00:00:00.000`;
-    return v;
-  });
+  return def.columns.map((_, k) => cell(def, i, k, type));
+}
+
+/** Column k of row i, as {@link row} has it: the SQL workspace reads only the cells a query needs. */
+export function cell(def: TableDef, i: number, k: number, type: DatabaseType): CellValue {
+  const c = def.columns[k];
+  const v = c.gen(i);
+  if (c.kind === 'bool' && type === 'ORACLE' && typeof v === 'boolean') return v ? 1 : 0;
+  if (c.kind === 'date' && type === 'ORACLE' && typeof v === 'string') return `${v} 00:00:00.000`;
+  return v;
 }

@@ -15,6 +15,7 @@ const PERMISSION_TEXT: Record<string, string> = {
   CONNECTION_READ: 'View connections',
   CONNECTION_WRITE: 'Create, edit, delete and test connections',
   CONNECTION_USE: 'Browse data and use connections in sync and migrations',
+  QUERY_RUN: 'Run read-only SQL in the SQL workspace',
   SCHEMA_READ: 'Compare schemas and view type mappings and history',
   SCHEMA_SYNC: 'Apply DDL and manage mapping rules',
   MIGRATION_READ: 'View migrations, progress and logs',

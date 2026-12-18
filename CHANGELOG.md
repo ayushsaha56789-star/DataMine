@@ -122,6 +122,49 @@ Release 1.1 makes everyday work faster and lets DataMine keep data in step witho
 * Fixed in the UI along the way: the accent colour of the running run in the run history (and of other "live"
   marks) was missing.
 
+### SQL workspace (phase 13)
+
+* **SQL workspace**, a new page (in the sidebar under Data, and in the command palette): pick a connection and a
+  schema, and look at the data with SQL.
+  * The schema's tables and views on the left, with their columns and types: click a name to put it in the query,
+    or ▶ to look at a table.
+  * An editor with highlighting (words that change data are underlined), completion of tables, columns (also
+    after an alias such as `o.`) and keywords with Ctrl+Space, Ctrl+/ to comment lines, Shift+Alt+F to format,
+    and Tab to indent. Ctrl+Enter runs the statement under the cursor (or the selection) when there are several;
+    Esc stops a running query. The editor keeps its text when you leave the page.
+  * Results in a grid: the column types, numbers aligned right, `NULL` marked, sort by any column, filter, and
+    double-click to copy a value. Copy all as tab-separated text (for a spreadsheet), or download CSV (formulas
+    cannot sneak into a spreadsheet through it) or JSON. You choose the row limit (100 to 10,000), and a note says
+    when there were more rows.
+  * **History**: your last 100 queries with their outcome, rows and time, to open or run again.
+  * **Saved queries**: a name, a description, and the connection and schema if you want; private, or shared with
+    everyone who may run queries (only you can change or delete yours). Ctrl+S saves.
+  * The explorer has a **Query** button that opens its table in the workspace.
+* **Read-only, checked twice.** Before a query reaches the database, DataMine reads it the way that database would
+  (strings, quoted names, comments) and refuses anything but one statement that reads: `SELECT` or `WITH`, and on
+  PostgreSQL also `EXPLAIN`, `SHOW`, `TABLE` and `VALUES` (`VALUES` on Db2). Statements that change data or
+  objects, a second statement, `SELECT … INTO` and functions that act outside the query (sequences, links to other
+  databases, files and network calls) are refused with a message that says why. The query then runs in a
+  transaction that is always rolled back, read-only where the database enforces it (PostgreSQL and Oracle), with a
+  time limit.
+* **New permission "Run queries"**, for administrators and data engineers. Running a query also needs "Use
+  connections". On an existing installation the data engineer role gets it once, when the auth service starts;
+  if an administrator removes it later, it stays removed.
+* Every query is in the audit trail, refused and failed ones as failures. Each person may run 2 queries at a time,
+  and a running query can be stopped.
+* New settings `DATAMINE_SQL_TIMEOUT` (60 s), `DATAMINE_SQL_MAX_ROWS` (10,000) and `DATAMINE_SQL_MAX_RUNNING` (8).
+* Demo mode answers queries on one sample table (with `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` and each engine's
+  row limit) in each engine's own words: names, types and error messages. `SELECT pg_sleep(20)` on a PostgreSQL
+  connection gives a query to stop.
+* **Tests**: `tests/queries.mjs` runs the workspace on every engine: results, limits, the schema, refusals, a long
+  query stopped, the history, saved queries and the permission. In CI on Linux, in Docker and on macOS
+  (PostgreSQL), and in the Engines workflow (all four). The browser test grew to 63 checks.
+* Fixed along the way:
+  * the explorer's schema list could show the first schema instead of the one in use when the page opened on a
+    schema;
+  * a change of the address's query alone (the explorer's place, the status filter on Migrations) faded the whole
+    page out and in again, and clicks went nowhere while it did. Only a new page fades in now.
+
 ## 1.0.1 (16 December 2026)
 
 Proves what version 1 does, on every system, and keeps it proven. Also brings the UI refresh and the setup steps

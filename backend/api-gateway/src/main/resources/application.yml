@@ -28,7 +28,7 @@ spring:
             - id: connection-service
               uri: lb://connection-service
               predicates:
-                - Path=/api/connections/**
+                - Path=/api/connections/**,/api/queries/**
             - id: schema-service
               uri: lb://schema-service
               predicates:

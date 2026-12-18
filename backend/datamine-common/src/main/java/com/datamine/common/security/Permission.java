@@ -13,6 +13,10 @@ public enum Permission {
             "Connections",
             "Use connections",
             "Browse metadata and data, use a connection in schema sync and migrations"),
+    QUERY_RUN(
+            "Connections",
+            "Run queries",
+            "Run read-only SQL on a connection in the SQL workspace (with Use connections)"),
 
     SCHEMA_READ("Schema", "View schema sync", "View type mappings, generate sync plans and view history"),
     SCHEMA_SYNC("Schema", "Apply schema sync", "Apply DDL to a target and manage custom type-mapping rules"),

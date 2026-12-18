@@ -33,6 +33,7 @@ const NAV: NavGroup[] = [
     items: [
       { path: '/connections', label: 'Connections', icon: 'cable', perm: 'CONNECTION_READ' },
       { path: '/explorer', label: 'Explorer', icon: 'travel_explore', perm: 'CONNECTION_USE' },
+      { path: '/sql', label: 'SQL workspace', icon: 'terminal', perm: 'QUERY_RUN' },
       { path: '/schema-sync', label: 'Schema sync', icon: 'account_tree', perm: 'SCHEMA_READ', exact: true },
       { path: '/type-mappings', label: 'Type mappings', icon: 'swap_horiz', perm: 'SCHEMA_READ' },
       { path: '/migrations', label: 'Migrations', icon: 'rocket_launch', perm: 'MIGRATION_READ' },

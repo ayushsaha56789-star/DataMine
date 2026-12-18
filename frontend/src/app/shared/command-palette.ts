@@ -295,6 +295,16 @@ export class CommandPalette {
       run: () => this.go('/schedules'),
     },
     {
+      id: 'sql',
+      label: 'SQL workspace',
+      hint: 'Run read-only queries',
+      icon: 'terminal',
+      group: 'Navigate',
+      perm: 'QUERY_RUN',
+      keywords: 'query select sql console editor run statement',
+      run: () => this.go('/sql'),
+    },
+    {
       id: 'users',
       label: 'Users',
       hint: 'Manage people & access',

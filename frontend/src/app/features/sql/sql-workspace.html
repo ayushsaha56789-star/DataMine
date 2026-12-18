@@ -1,0 +1,638 @@
+<div class="page">
+  <header class="page-head">
+    <dm-page-art icon="terminal" />
+    <div class="titles">
+      <span class="eyebrow"><dm-icon name="terminal" /> SQL workspace</span>
+      <h1>Ask your data a question</h1>
+      <p class="subtitle">
+        Read-only SQL on any connection: one statement at a time, rolled back, time-limited and recorded in the audit
+        trail.
+      </p>
+    </div>
+  </header>
+
+  @if (connections() === null) {
+    <div class="skeleton" style="height: 120px; border-radius: var(--radius-lg)"></div>
+  } @else if (connections()!.length === 0) {
+    <div class="card">
+      <dm-empty
+        icon="cable"
+        title="No connections yet"
+        [text]="loadError() ?? 'Add a connection to run queries on it.'"
+      >
+        @if (auth.can('CONNECTION_WRITE')) {
+          <a class="btn btn-primary" routerLink="/connections" [queryParams]="{ new: 1 }">
+            <dm-icon name="add_link" /> New connection
+          </a>
+        }
+      </dm-empty>
+    </div>
+  } @else {
+    <div class="card bar">
+      <div class="conns" role="radiogroup" aria-label="Connection">
+        @for (c of connections(); track c.id) {
+          <button
+            class="conn-pill"
+            role="radio"
+            [attr.aria-checked]="c.id === connectionId()"
+            [class.on]="c.id === connectionId()"
+            (click)="pickConnection(c.id)"
+          >
+            <dm-db-badge [type]="c.type" size="xs" />
+            <span class="ellipsis">{{ c.name }}</span>
+            @if (c.environment === 'PROD') {
+              <span class="env">PROD</span>
+            }
+          </button>
+        }
+      </div>
+      @if (connectionId()) {
+        <div class="place">
+          <span class="stat-label">Schema</span>
+          @if (schemas() === null) {
+            <span class="row gap-6 text-3 small"><span class="spinner"></span> reading schemas…</span>
+          } @else {
+            <select
+              class="select sm schema-select"
+              (change)="pickSchema($any($event.target).value)"
+              aria-label="Schema"
+            >
+              <option value="" disabled [selected]="!schema()">Choose a schema ({{ schemas()!.length }})</option>
+              @for (s of schemas(); track s) {
+                <option [value]="s" [selected]="s === schema()">{{ s }}</option>
+              }
+            </select>
+          }
+          @if (engine() === 'SQLSERVER') {
+            <span class="xs text-3" title="SQL Server keeps the user's default schema">
+              Unqualified names use the login's default schema
+            </span>
+          }
+          <span class="grow"></span>
+          <span class="stat-label">Rows</span>
+          <div class="seg sm" role="radiogroup" aria-label="Row limit">
+            @for (l of limits; track l) {
+              <button
+                role="radio"
+                [attr.aria-checked]="limit() === l"
+                [class.active]="limit() === l"
+                (click)="setLimit(l)"
+              >
+                {{ l | num }}
+              </button>
+            }
+          </div>
+        </div>
+        @if (connection()?.environment === 'PROD') {
+          <div class="callout warning slim">
+            <dm-icon name="warning" />
+            <div class="callout-body">
+              <strong>Production database</strong> Queries only read, but a heavy one can still slow it down for
+              everyone.
+            </div>
+          </div>
+        }
+      }
+    </div>
+
+    @if (loadError()) {
+      <div class="callout danger">
+        <dm-icon name="error" />
+        <div class="callout-body"><strong>The database answered with an error</strong>{{ loadError() }}</div>
+      </div>
+    }
+
+    <div class="split">
+      <aside class="card objects" aria-label="Tables and columns">
+        <div class="search-box">
+          <dm-icon name="search" />
+          <input
+            class="input sm"
+            [placeholder]="tables() ? 'Filter ' + tables()!.length + ' objects…' : 'Filter…'"
+            [value]="tableFilter()"
+            (input)="tableFilter.set($any($event.target).value)"
+            [disabled]="!tables()"
+            aria-label="Filter tables"
+          />
+        </div>
+        @if (tables(); as list) {
+          <p class="xs text-3 hint">
+            Click a name to put it in the query. <dm-icon name="play_arrow" [size]="13" /> runs a quick look.
+          </p>
+          <div class="olist">
+            @for (t of filteredTables(); track t.name) {
+              <div class="obj" [class.open]="expanded() === t.name">
+                <button
+                  class="twist"
+                  (click)="toggleTable(t)"
+                  [attr.aria-expanded]="expanded() === t.name"
+                  [attr.aria-label]="'Columns of ' + t.name"
+                >
+                  <dm-icon name="chevron_right" [size]="16" />
+                </button>
+                <button class="oname" (click)="insertTable(t)" [attr.title]="t.remarks || 'Insert ' + t.name">
+                  <dm-icon [name]="t.type === 'VIEW' ? 'visibility' : 'table'" [size]="16" />
+                  <span class="ellipsis mono">{{ t.name }}</span>
+                </button>
+                <button
+                  class="icon-btn sm peek"
+                  (click)="queryTable(t)"
+                  [disabled]="!!running()"
+                  data-tip="SELECT * and run"
+                  [attr.aria-label]="'Query ' + t.name"
+                >
+                  <dm-icon name="play_arrow" [size]="16" />
+                </button>
+              </div>
+              @if (expanded() === t.name) {
+                <div class="cols">
+                  @if (columns()[t.name]; as cols) {
+                    @for (c of cols; track c.name) {
+                      <button class="ocol" (click)="insertName(c.name)" [attr.title]="c.remarks || c.displayType">
+                        <span class="ellipsis mono">{{ c.name }}</span>
+                        <span class="ctype">{{ c.displayType }}</span>
+                      </button>
+                    }
+                  } @else {
+                    <div class="skeleton" style="height: 22px; margin: 4px 8px"></div>
+                  }
+                </div>
+              }
+            } @empty {
+              <p class="text-3 small pad">{{ list.length ? 'Nothing matches.' : 'This schema is empty.' }}</p>
+            }
+          </div>
+        } @else if (schema()) {
+          @for (s of [1, 2, 3, 4, 5, 6]; track s) {
+            <div class="skeleton" style="height: 30px; margin-top: 6px"></div>
+          }
+        } @else {
+          <p class="text-3 small pad">Pick a connection and a schema to see their tables.</p>
+        }
+      </aside>
+
+      <div class="main">
+        <section class="card editor-card">
+          <div class="toolbar">
+            @if (running(); as r) {
+              <button class="btn btn-sm btn-danger" (click)="stop()" [disabled]="r.stopping">
+                <dm-icon name="stop" /> {{ r.stopping ? 'Stopping…' : 'Stop' }}
+              </button>
+              <span class="row gap-6 small text-2 mono"><span class="spinner"></span> {{ seconds(elapsed()) }}</span>
+            } @else {
+              <button
+                class="btn btn-sm btn-primary run"
+                (click)="run()"
+                [disabled]="!connectionId() || target().kind === 'none'"
+                [attr.data-tip]="(isMac ? '⌘' : 'Ctrl') + ' + Enter'"
+              >
+                <dm-icon name="play_arrow" [fill]="true" /> {{ runLabel() }}
+              </button>
+            }
+            <button class="btn btn-sm btn-ghost" (click)="editor().format()" data-tip="Shift + Alt + F">
+              <dm-icon name="format_align_left" /> Format
+            </button>
+            <button
+              class="btn btn-sm btn-ghost"
+              (click)="quickSave()"
+              [attr.data-tip]="(isMac ? '⌘' : 'Ctrl') + ' + S'"
+            >
+              <dm-icon name="bookmark_add" /> {{ openedSaved()?.mine ? 'Save' : 'Save as…' }}
+            </button>
+            @if (openedSaved(); as o) {
+              <span class="opened ellipsis" [attr.title]="o.description || o.name">
+                <dm-icon name="bookmark" [size]="15" /> {{ o.name }}
+                <button class="icon-btn xs" (click)="openedSaved.set(null)" aria-label="Detach from the saved query">
+                  <dm-icon name="close" [size]="14" />
+                </button>
+              </span>
+            }
+            <span class="grow"></span>
+            <span class="lock" data-tip="One statement that reads, in a transaction that is rolled back">
+              <dm-icon name="lock" [size]="15" /> Read-only
+            </span>
+          </div>
+          <dm-sql-editor
+            [(value)]="sql"
+            [completions]="completions()"
+            [placeholder]="
+              'SELECT * FROM ' +
+              (tables()?.[0]?.name ?? 'a_table') +
+              '\n\n' +
+              (isMac ? '⌘' : 'Ctrl') +
+              '+Enter runs the statement under the cursor · Ctrl+Space completes names'
+            "
+            (runRequested)="run()"
+            (saveRequested)="quickSave()"
+          />
+          <div class="ed-foot xs text-3">
+            @if (target().kind === 'selection') {
+              <span>Runs the selected text (lines {{ target().fromLine }}–{{ target().toLine }})</span>
+            } @else if (target().count > 1) {
+              <span>
+                {{ target().count }} statements · Run runs the one at the cursor (line {{ target().fromLine
+                }}{{ target().toLine > target().fromLine ? '–' + target().toLine : '' }})
+              </span>
+            } @else {
+              <span>Run sends the query as it is</span>
+            }
+            <span class="keys">
+              <span class="kbd">{{ isMac ? '⌘' : 'Ctrl' }} /</span> comment <span class="kbd">Ctrl Space</span> complete
+              <span class="kbd">Tab</span> indent
+            </span>
+          </div>
+        </section>
+
+        <section class="card out">
+          <div class="tabs out-tabs" role="tablist">
+            <button role="tab" [class.active]="tab() === 'results'" (click)="openTab('results')">
+              <dm-icon name="table_rows" /> Results
+              @if (result(); as r) {
+                <span class="count">{{ r.rowCount | num }}{{ r.truncated ? '+' : '' }}</span>
+              }
+            </button>
+            <button role="tab" [class.active]="tab() === 'history'" (click)="openTab('history')">
+              <dm-icon name="history" /> History
+            </button>
+            <button role="tab" [class.active]="tab() === 'saved'" (click)="openTab('saved')">
+              <dm-icon name="bookmarks" /> Saved
+              @if (saved(); as s) {
+                <span class="count">{{ s.length }}</span>
+              }
+            </button>
+          </div>
+
+          @if (tab() === 'results') {
+            @if (running()) {
+              <div class="waiting">
+                <span class="spinner lg"></span>
+                <div>
+                  <strong>Running on {{ connection()?.name }}</strong>
+                  <p class="small text-3">{{ seconds(elapsed()) }} · Esc or Stop cancels it</p>
+                </div>
+              </div>
+            } @else if (error(); as e) {
+              <div class="callout" [class]="'callout ' + errorMeta[e.kind].tone">
+                <dm-icon [name]="errorMeta[e.kind].icon" />
+                <div class="callout-body">
+                  <strong>{{ errorMeta[e.kind].title }}</strong>
+                  <span class="pre">{{ e.message }}</span>
+                  @if (e.kind === 'readonly') {
+                    <span class="small text-3">
+                      Use SELECT (or WITH) and run one statement at a time. Changes to data belong in migrations.
+                    </span>
+                  } @else if (e.kind === 'busy') {
+                    <span class="small text-3"
+                      >Stop a query you no longer need, or run this one again in a moment.</span
+                    >
+                  } @else if (e.kind === 'timeout') {
+                    <span class="small text-3">Narrow it with WHERE, or ask for fewer rows.</span>
+                  }
+                </div>
+              </div>
+            } @else if (result(); as r) {
+              <div class="rhead">
+                <span class="row gap-6 small">
+                  <dm-icon name="check_circle" class="ok" [size]="17" />
+                  <strong>{{ r.rowCount | num }} {{ r.rowCount === 1 ? 'row' : 'rows' }}</strong>
+                  <span class="text-3"
+                    >in {{ seconds(r.durationMs) }} · {{ r.connectionName }}{{ r.schema ? ' · ' + r.schema : '' }}</span
+                  >
+                </span>
+                @if (r.truncated) {
+                  <span class="chip warning" title="Raise the row limit or narrow the query">
+                    {{
+                      r.sizeLimited ? 'cut: the result is too large to send' : 'first ' + (r.rowLimit | num) + ' rows'
+                    }}
+                  </span>
+                }
+                <span class="grow"></span>
+                @if (r.columns.length) {
+                  <!-- the filter and the actions stay together on one line -->
+                  <div class="racts">
+                    <div class="search-box mini">
+                      <dm-icon name="filter_list" [size]="16" />
+                      <input
+                        class="input sm"
+                        placeholder="Filter rows…"
+                        [value]="filter()"
+                        (input)="filter.set($any($event.target).value); shown.set(500)"
+                        aria-label="Filter rows"
+                      />
+                    </div>
+                    <button
+                      class="btn btn-sm btn-ghost"
+                      (click)="copyRows()"
+                      data-tip="Tab-separated, for spreadsheets"
+                    >
+                      <dm-icon name="content_copy" /> Copy
+                    </button>
+                    <button class="btn btn-sm btn-ghost" (click)="downloadCsv()">
+                      <dm-icon name="download" /> CSV
+                    </button>
+                    <button class="btn btn-sm btn-ghost" (click)="downloadJson()">
+                      <dm-icon name="data_object" /> JSON
+                    </button>
+                  </div>
+                }
+              </div>
+              @if (!r.columns.length) {
+                <p class="text-3 small pad">The statement ran and returned no rows.</p>
+              } @else {
+                <div class="grid-wrap">
+                  <table class="rgrid">
+                    <thead>
+                      <tr>
+                        <th class="rn">#</th>
+                        @for (c of r.columns; track $index; let i = $index) {
+                          <th
+                            [class.num]="c.numeric"
+                            (click)="sortBy(i)"
+                            [attr.aria-sort]="
+                              sort()?.col === i ? (sort()!.dir === 1 ? 'ascending' : 'descending') : 'none'
+                            "
+                          >
+                            <span class="cname">
+                              {{ c.name }}
+                              @if (sort()?.col === i) {
+                                <dm-icon [name]="sort()!.dir === 1 ? 'arrow_upward' : 'arrow_downward'" [size]="13" />
+                              }
+                            </span>
+                            <span class="ctype">{{ c.type }}</span>
+                          </th>
+                        }
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (row of visibleRows(); track row.n; let ri = $index) {
+                        <tr>
+                          <td class="rn">{{ row.n }}</td>
+                          @for (v of row.cells; track $index; let ci = $index) {
+                            <td
+                              [class]="kindOf(v)"
+                              [class.num]="r.columns[ci].numeric"
+                              [class.picked]="picked()?.row === ri && picked()?.col === ci"
+                              (click)="picked.set({ row: ri, col: ci })"
+                              (dblclick)="copyCell(v)"
+                              [attr.title]="v === null ? null : cell(v).length > 60 ? cell(v) : null"
+                            >
+                              @if (v === null) {
+                                <span class="null-cell">NULL</span>
+                              } @else {
+                                {{ cell(v) }}
+                              }
+                            </td>
+                          }
+                        </tr>
+                      } @empty {
+                        <tr>
+                          <td [attr.colspan]="r.columns.length + 1" class="text-3">
+                            {{ filter() ? 'No row has “' + filter() + '”.' : 'No rows.' }}
+                          </td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                <div class="gfoot xs text-3">
+                  <span>
+                    {{ visibleRows().length | num }} of {{ rows().length | num }} rows shown{{
+                      filter() ? ' (filtered)' : ''
+                    }}. Double-click a value to copy it; click a column to sort. Long text is cut at 1,000 characters.
+                  </span>
+                  @if (rows().length > visibleRows().length) {
+                    <button class="btn btn-sm btn-ghost" (click)="showMore()">
+                      Show
+                      {{
+                        (rows().length - visibleRows().length > 500 ? 500 : rows().length - visibleRows().length) | num
+                      }}
+                      more
+                    </button>
+                  }
+                </div>
+              }
+            } @else {
+              <dm-empty
+                icon="manage_search"
+                title="Run a query to see its rows"
+                text="Pick a table on the left, or write a SELECT and press Ctrl+Enter."
+              />
+            }
+          }
+
+          @if (tab() === 'history') {
+            <div class="list-head">
+              <span class="small text-3">Your last 100 queries, newest first.</span>
+              @if (history()?.length) {
+                <button class="btn btn-sm btn-ghost" (click)="clearHistory()">
+                  <dm-icon name="delete_sweep" /> Clear
+                </button>
+              }
+            </div>
+            @if (history(); as list) {
+              <div class="entries">
+                @for (h of list; track h.id) {
+                  <div class="entry">
+                    <span class="oc" [class]="'oc ' + outcomeMeta[h.outcome].tone" [attr.title]="h.message">
+                      <dm-icon [name]="outcomeMeta[h.outcome].icon" [size]="16" /> {{ outcomeMeta[h.outcome].label }}
+                    </span>
+                    <button class="sqlline mono ellipsis" (click)="openEntry(h)" [attr.title]="h.sql">
+                      {{ firstLine(h.sql) }}
+                    </button>
+                    <span class="meta xs text-3">
+                      {{ h.connectionName }}{{ h.schema ? ' · ' + h.schema : '' }}
+                      @if (h.outcome === 'SUCCESS') {
+                        · {{ h.rowCount | num }}{{ h.truncated ? '+' : '' }} rows
+                      }
+                      @if (h.durationMs !== null) {
+                        · {{ seconds(h.durationMs) }}
+                      }
+                      · {{ h.ranAt | ago }}
+                    </span>
+                    <button
+                      class="icon-btn sm"
+                      (click)="openEntry(h, true)"
+                      [disabled]="!!running()"
+                      data-tip="Run again"
+                      aria-label="Run again"
+                    >
+                      <dm-icon name="replay" [size]="17" />
+                    </button>
+                  </div>
+                } @empty {
+                  <dm-empty icon="history" title="No queries yet" text="Queries you run show up here." />
+                }
+              </div>
+            } @else {
+              <div class="skeleton" style="height: 160px"></div>
+            }
+          }
+
+          @if (tab() === 'saved') {
+            <div class="list-head">
+              <div class="search-box mini">
+                <dm-icon name="search" [size]="16" />
+                <input
+                  class="input sm"
+                  placeholder="Find a saved query…"
+                  [value]="savedFilter()"
+                  (input)="savedFilter.set($any($event.target).value)"
+                  aria-label="Find a saved query"
+                />
+              </div>
+              <button class="btn btn-sm btn-ghost" (click)="askSave(true)" [disabled]="!sql().trim()">
+                <dm-icon name="bookmark_add" /> Save the editor's query
+              </button>
+            </div>
+            @if (saved(); as list) {
+              <div class="entries">
+                @for (s of visibleSaved(); track s.id) {
+                  <div class="entry saved" [class.current]="openedSaved()?.id === s.id">
+                    <dm-icon [name]="s.shared ? 'group' : 'bookmark'" class="sicon" [size]="18" />
+                    <div class="sbody min0">
+                      <button class="sname" (click)="openSaved(s)">{{ s.name }}</button>
+                      @if (s.description) {
+                        <span class="small text-2 ellipsis">{{ s.description }}</span>
+                      }
+                      <span class="mono xs text-3 ellipsis" [attr.title]="s.sql">{{ firstLine(s.sql) }}</span>
+                      <span class="meta xs text-3">
+                        @if (s.shared) {
+                          <span class="chip info sm">shared</span>
+                        }
+                        @if (!s.mine) {
+                          by {{ s.owner }} ·
+                        }
+                        {{ s.connectionName ?? (s.connectionId ? 'connection deleted' : 'any connection')
+                        }}{{ s.schema ? ' · ' + s.schema : '' }} · updated {{ s.updatedAt | ago }}
+                      </span>
+                    </div>
+                    <div class="row gap-2">
+                      <button
+                        class="icon-btn sm"
+                        (click)="openSaved(s, true)"
+                        [disabled]="!!running()"
+                        data-tip="Open and run"
+                        aria-label="Open and run"
+                      >
+                        <dm-icon name="play_arrow" [size]="18" />
+                      </button>
+                      @if (s.mine) {
+                        <button class="icon-btn sm" (click)="editSaved(s)" data-tip="Rename or share" aria-label="Edit">
+                          <dm-icon name="edit" [size]="17" />
+                        </button>
+                        <button
+                          class="icon-btn sm danger"
+                          (click)="deleteSaved(s)"
+                          data-tip="Delete"
+                          aria-label="Delete"
+                        >
+                          <dm-icon name="delete" [size]="17" />
+                        </button>
+                      }
+                    </div>
+                  </div>
+                } @empty {
+                  <dm-empty
+                    icon="bookmarks"
+                    [title]="list.length ? 'Nothing matches' : 'No saved queries yet'"
+                    [text]="
+                      list.length
+                        ? 'Try other words.'
+                        : 'Save a query with ' +
+                          (isMac ? '⌘' : 'Ctrl') +
+                          '+S to find it here, and share it with your team.'
+                    "
+                  />
+                }
+              </div>
+            } @else {
+              <div class="skeleton" style="height: 160px"></div>
+            }
+          }
+        </section>
+      </div>
+    </div>
+  }
+</div>
+
+@if (saveForm(); as f) {
+  <dm-drawer
+    [title]="f.id ? 'Save query' : 'Save as a new query'"
+    subtitle="Find it again under Saved, or share it with everyone who runs queries."
+    icon="bookmark_add"
+    width="480px"
+    (closed)="saveForm.set(null)"
+  >
+    <form class="form-stack" (submit)="$event.preventDefault(); save()">
+      <div class="field">
+        <label for="sq-name">Name <span class="req">*</span></label>
+        <input
+          id="sq-name"
+          class="input"
+          maxlength="100"
+          dmAutofocus
+          [value]="f.name"
+          (input)="patchForm({ name: $any($event.target).value })"
+          placeholder="Orders waiting to ship"
+        />
+      </div>
+      <div class="field">
+        <label for="sq-desc">Description <span class="opt">optional</span></label>
+        <textarea
+          id="sq-desc"
+          class="textarea"
+          rows="3"
+          maxlength="500"
+          [value]="f.description"
+          (input)="patchForm({ description: $any($event.target).value })"
+          placeholder="What it answers, and when to use it"
+        ></textarea>
+      </div>
+      <label class="switch-row">
+        <span class="sr-text">
+          <strong>Remember the connection and schema</strong>
+          <span>{{ connection()?.name ?? 'No connection' }}{{ schema() ? ' · ' + schema() : '' }}</span>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          [checked]="f.attach"
+          (change)="patchForm({ attach: $any($event.target).checked })"
+        />
+      </label>
+      <label class="switch-row">
+        <span class="sr-text">
+          <strong>Share with the team</strong>
+          <span>Everyone who runs queries can open it; only you can change it</span>
+        </span>
+        <input
+          type="checkbox"
+          class="switch"
+          [checked]="f.shared"
+          (change)="patchForm({ shared: $any($event.target).checked })"
+        />
+      </label>
+      @if (saveError()) {
+        <div class="callout danger slim">
+          <dm-icon name="error" />
+          <div class="callout-body">{{ saveError() }}</div>
+        </div>
+      }
+    </form>
+    <div drawer-foot class="row gap-8">
+      @if (f.id) {
+        <button class="btn btn-ghost" (click)="askSave(true)">Save as new…</button>
+      }
+      <span class="grow"></span>
+      <button class="btn btn-ghost" (click)="saveForm.set(null)">Cancel</button>
+      <button class="btn btn-primary" (click)="save()" [disabled]="saving()">
+        @if (saving()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="check" />
+        }
+        Save
+      </button>
+    </div>
+  </dm-drawer>
+}

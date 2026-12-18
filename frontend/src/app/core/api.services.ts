@@ -31,9 +31,14 @@ import {
   PermissionDto,
   PreviewData,
   PreviewRequest,
+  QueryHistoryEntry,
+  QueryRequest,
+  QueryResult,
   RoleDto,
   RoleRequest,
   RunRecord,
+  SavedQuery,
+  SavedQueryRequest,
   Schedule,
   ScheduleItem,
   SchedulePreview,
@@ -120,6 +125,38 @@ export class ConnectionsApi {
   }
   stats(o: Opts = {}): Observable<ConnectionStats> {
     return this.http.get<ConnectionStats>(`${this.base}/stats`, o);
+  }
+}
+
+/** The SQL workspace: read-only queries (QUERY_RUN with CONNECTION_USE), history and saved queries. */
+@Injectable({ providedIn: 'root' })
+export class QueryApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/queries`;
+
+  run(connectionId: string, req: QueryRequest, o: Opts = {}): Observable<QueryResult> {
+    return this.http.post<QueryResult>(`${environment.apiBase}/connections/${connectionId}/query`, req, o);
+  }
+  stop(runId: string, o: Opts = {}): Observable<void> {
+    return this.http.post<void>(`${this.base}/running/${runId}/stop`, {}, o);
+  }
+  history(limit = 100, o: Opts = {}): Observable<QueryHistoryEntry[]> {
+    return this.http.get<QueryHistoryEntry[]>(`${this.base}/history`, { params: toParams({ limit }), ...o });
+  }
+  clearHistory(): Observable<void> {
+    return this.http.delete<void>(`${this.base}/history`);
+  }
+  saved(o: Opts = {}): Observable<SavedQuery[]> {
+    return this.http.get<SavedQuery[]>(`${this.base}/saved`, o);
+  }
+  save(req: SavedQueryRequest, o: Opts = {}): Observable<SavedQuery> {
+    return this.http.post<SavedQuery>(`${this.base}/saved`, req, o);
+  }
+  update(id: number, req: SavedQueryRequest, o: Opts = {}): Observable<SavedQuery> {
+    return this.http.put<SavedQuery>(`${this.base}/saved/${id}`, req, o);
+  }
+  deleteSaved(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.base}/saved/${id}`);
   }
 }
 

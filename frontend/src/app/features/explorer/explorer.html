@@ -36,13 +36,12 @@
           } @else {
             <select
               class="select sm schema-select"
-              [value]="schema() ?? ''"
               (change)="pickSchema($any($event.target).value)"
               aria-label="Schema"
             >
-              <option value="" disabled>Choose a schema ({{ schemas()!.length }})</option>
+              <option value="" disabled [selected]="!schema()">Choose a schema ({{ schemas()!.length }})</option>
               @for (s of schemas(); track s) {
-                <option [value]="s">{{ s }}</option>
+                <option [value]="s" [selected]="s === schema()">{{ s }}</option>
               }
             </select>
           }
@@ -133,6 +132,14 @@
                   Count rows
                 }
               </button>
+              <a
+                *dmCan="'QUERY_RUN'"
+                class="btn btn-sm btn-ghost"
+                routerLink="/sql"
+                [queryParams]="{ connection: connectionId(), schema: schema(), table: table() }"
+              >
+                <dm-icon name="terminal" /> Query
+              </a>
               <button *dmCan="'SCHEMA_READ'" class="btn btn-sm btn-ghost" (click)="sync()">
                 <dm-icon name="account_tree" /> Sync structure
               </button>

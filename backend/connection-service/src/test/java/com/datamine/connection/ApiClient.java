@@ -6,6 +6,7 @@ import com.datamine.common.security.Permission;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -50,7 +51,11 @@ final class ApiClient {
     private final RestClient http;
 
     ApiClient(int port) {
-        this.http = RestClient.create("http://localhost:" + port);
+        // the JDK client: Apache HttpClient would retry a 429 by itself
+        this.http = RestClient.builder()
+                .baseUrl("http://localhost:" + port)
+                .requestFactory(new JdkClientHttpRequestFactory())
+                .build();
     }
 
     static String token(String username, Permission... permissions) {

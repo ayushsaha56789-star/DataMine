@@ -1089,6 +1089,41 @@ button.chip,
   }
 }
 
+// SQL editor highlight layer (features/sql/sql-editor.ts): colours only, so every glyph keeps the width of the
+// textarea's text and the caret stays in place.
+.sql-hl {
+  .tk-kw {
+    color: #f472b6;
+  }
+  .tk-warn {
+    color: #fb7185;
+    text-decoration: underline wavy rgba(251, 113, 133, 0.55);
+    text-underline-offset: 3px;
+  }
+  .tk-fn {
+    color: #fdba74;
+  }
+  .tk-type {
+    color: #67e8f9;
+  }
+  .tk-str {
+    color: #bef264;
+  }
+  .tk-num {
+    color: #fdba74;
+  }
+  .tk-id {
+    color: #c4b5fd;
+  }
+  .tk-com {
+    color: #77749c;
+  }
+  .tk-punc,
+  .tk-semi {
+    color: #8e8bb0;
+  }
+}
+
 // ── Avatar ────────────────────────────────────────────────────
 .avatar {
   display: inline-grid;

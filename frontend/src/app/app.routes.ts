@@ -34,6 +34,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/explorer/explorer').then((m) => m.ExplorerPage),
       },
       {
+        path: 'sql',
+        title: 'SQL workspace · DataMine',
+        canActivate: [permissionGuard('QUERY_RUN'), permissionGuard('CONNECTION_USE')],
+        loadComponent: () => import('./features/sql/sql-workspace').then((m) => m.SqlWorkspacePage),
+      },
+      {
         path: 'schema-sync',
         title: 'Schema sync · DataMine',
         canActivate: [permissionGuard('SCHEMA_READ')],

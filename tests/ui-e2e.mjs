@@ -1,7 +1,7 @@
 // End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
-// PostgreSQL: sign-in, a connection, the explorer, schema sync, a migration with transforms and its preview, watching
-// it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a webhook, audit,
-// system health, and what a viewer may not see. 56 checks; screenshots go to tests/output/ui.
+// PostgreSQL: sign-in, a connection, the explorer, the SQL workspace, schema sync, a migration with transforms and its
+// preview, watching it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a
+// webhook, audit, system health, and what a viewer may not see. 63 checks; screenshots go to tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
 //
@@ -32,6 +32,7 @@ const CONN = `Sample PostgreSQL (ui test ${run})`;
 const VIEWER = `ui.viewer.${run}`;
 const MIGRATION = `Shop to warehouse (ui test ${run})`;
 const WEBHOOK = `#ui-test-${run}`;
+const SAVED_QUERY = `Customers per country (ui test ${run})`;
 const { check, failures } = checker();
 
 await sql('DROP SCHEMA IF EXISTS warehouse CASCADE; CREATE SCHEMA warehouse');
@@ -165,6 +166,61 @@ check('the rows hold the sample data', (await text()).includes('@Example.COM'));
 await click('Count rows', 'button');
 check('counting rows works', await waitText('2,000 rows', 10000));
 await shot('04-explorer');
+
+// 3b. SQL workspace: the explorer hands its table over; a grouped query, a refused one, history and a saved query
+/** A page that has just arrived fades in (a view transition), and until it has, clicks reach no element. */
+const settled = () => becomes(() => !document.activeViewTransition, 5000);
+async function typeQuery(sql) {
+  await settled();
+  await page.click('dm-sql-editor textarea');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('a');
+  await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type(sql);
+  await page.keyboard.press('Escape'); // closes the completion list, if it opened
+}
+async function runQuery() {
+  await settled();
+  await page.click('dm-sql-editor textarea');
+  await page.keyboard.down('Control');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Control');
+}
+await click('Query', 'a.btn');
+check('the explorer opens its table in the SQL workspace and runs it', await waitText('first 1,000 rows', 20000));
+await typeQuery('SELECT country, COUNT(*) AS customers FROM shop.customers GROUP BY country ORDER BY customers DESC');
+await runQuery();
+await becomes(() => document.querySelector('.rgrid th:nth-child(3)')?.textContent.includes('customers'), 15000);
+const perCountry = await page.evaluate(() =>
+  [...document.querySelectorAll('.rgrid tbody tr td:nth-child(3)')].map((td) => Number(td.textContent.trim())),
+);
+check(
+  'a grouped query: the counts per country add up to 2,000',
+  perCountry.length > 1 && perCountry.reduce((a, b) => a + b, 0) === 2000,
+  `${perCountry.length} countries`,
+);
+await shot('04b-sql-workspace');
+await typeQuery('DELETE FROM shop.customers');
+await runQuery();
+check('a DELETE is refused: only reading is allowed', await waitText('Only reading is allowed here', 15000));
+await click('History', '.out-tabs button');
+check(
+  'the history lists the query that ran and the refused one',
+  await becomes(
+    () => /Ran[\s\S]*Refused|Refused[\s\S]*Ran/.test(document.querySelector('.entries')?.innerText ?? ''),
+    10000,
+  ),
+);
+await typeQuery('SELECT country, COUNT(*) AS customers FROM shop.customers GROUP BY country');
+await page.keyboard.down('Control');
+await page.keyboard.press('s');
+await page.keyboard.up('Control');
+await sleep(800);
+await fill('#sq-name', SAVED_QUERY);
+await click('Save', 'dm-drawer button.btn-primary');
+await click('Saved', '.out-tabs button');
+check('a query is saved and listed', await waitText(SAVED_QUERY, 10000));
 
 // 4. Schema sync shop → warehouse
 await page.goto(`${BASE_URL}/schema-sync`, { waitUntil: 'networkidle2' });
@@ -368,6 +424,10 @@ check(
   !nav.includes('Users') && !nav.includes('Audit trail') && !nav.includes('Integrations'),
 );
 check('the viewer sees no explorer (it needs CONNECTION_USE)', !nav.includes('Explorer'));
+check('the viewer sees no SQL workspace (it needs QUERY_RUN)', !nav.includes('SQL workspace'));
+await page.goto(`${BASE_URL}/sql`, { waitUntil: 'networkidle2' });
+await sleep(1200);
+check('the viewer is sent away from the SQL workspace', !page.url().includes('/sql'), page.url());
 await page.goto(`${BASE_URL}/migrations`, { waitUntil: 'networkidle2' });
 await sleep(1200);
 check('the viewer cannot create migrations', !(await text()).includes('New migration'));
@@ -387,8 +447,12 @@ await shot('12-viewer');
 
 await browser.close();
 await db.end();
-// Expected in the browser console: the wrong password (401) and the webhook to a private address (400).
-const expected = (p) => p.includes('401') || (p.includes('status of 400') && p.includes('/api/integrations/webhooks'));
+// Expected in the browser console: the wrong password (401), the webhook to a private address and the refused
+// DELETE in the SQL workspace (400 each).
+const expected = (p) =>
+  p.includes('401') ||
+  (p.includes('status of 400') &&
+    (p.includes('/api/integrations/webhooks') || /\/api\/connections\/[^/]+\/query/.test(p)));
 const unexpected = problems.filter((p) => !expected(p));
 fs.writeFileSync(path.join(out, 'problems.txt'), `${problems.join('\n')}\n`);
 check('no unexpected browser errors', unexpected.length === 0, unexpected.slice(0, 3).join(' | '));

@@ -128,7 +128,9 @@ jobs:
         run: .github/scripts/noted.sh "Schedules" node tests/schedules.mjs
       - name: Notifications and webhooks
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
-      - name: Browser test (56 checks)
+      - name: SQL workspace through the API
+        run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
+      - name: Browser test (63 checks)
         working-directory: tests
         run: |
           npm ci
@@ -189,7 +191,11 @@ jobs:
           SAMPLE_HOST: host.docker.internal
           RECEIVER_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
-      - name: Browser test (56 checks)
+      - name: SQL workspace through the API
+        env:
+          SAMPLE_HOST: host.docker.internal
+        run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
+      - name: Browser test (63 checks)
         working-directory: tests
         env:
           SAMPLE_HOST: host.docker.internal
