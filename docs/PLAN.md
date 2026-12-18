@@ -2,8 +2,8 @@
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
-GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). In progress: release
-1.1, productivity (phases 9 to 14, section 5): phases 9 to 12 are done. Decisions confirmed (section 8).
+GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
+productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -41,7 +41,7 @@ scheduling, notifications and data comparison come in release 1.1.
 | 11 | Notifications: in the app and webhooks | DONE | 8311948 |
 | 12 | Data compare: source and target row by row | DONE | 24fc10c |
 | 13 | SQL workspace (read-only queries) | DONE | 22873dc |
-| 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | see PHASES.md |
+| 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
 
 ## 3. Architecture
 
@@ -258,7 +258,7 @@ configuration; services invisible to the gateway for up to 30 s after a restart 
 Intel Macs, where Homebrew now compiles PostgreSQL, Node.js and Git (the guide gives other ways). The list is in
 `CHANGELOG.md`.
 
-### Release 1.1 — productivity (phases 9 to 14, IN PROGRESS)
+### Release 1.1 — productivity (phases 9 to 14, DONE, tag `v1.1.0`)
 Make everyday work faster and let DataMine work unattended: fewer full reloads, no watching long runs, proof that
 the data matches, and quicker ways to look at data and move around. Hardening for a shared environment (backlog
 1.2 to 1.9 and 4.1) moves to release 1.2.

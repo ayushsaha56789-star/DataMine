@@ -50,7 +50,7 @@ Suggested releases:
 * **1.0.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): 0.1 to 0.3 and 1.1 (prove what exists, and keep it
   proven). Left from these items: live tests per engine inside the Maven build (the cross-engine workflow covers
   the four engines through the API), and turning on "require status checks" for `main` in the repository settings.
-* **1.1** (in progress, see [PLAN.md](PLAN.md) section 5): productivity. 3.3 and 3.4, 2.4 as a row-by-row
+* **1.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): productivity. 3.3 and 3.4, 2.4 as a row-by-row
   comparison, and new work: insert-or-update and incremental copies (a first step towards 3.7, done in phase 9),
   a read-only SQL workspace (done in phase 13), search, bulk actions, shortcuts and reports (done in phase 14).
 * **1.2**: 1.2 to 1.9 and 4.1 (ready for a shared environment).

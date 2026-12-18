@@ -3,10 +3,24 @@
 What changed in each version of DataMine. The details of how each part was built and checked are in
 [docs/PHASES.md](docs/PHASES.md); what is still to come is in [docs/BACKLOG.md](docs/BACKLOG.md).
 
-## Unreleased (1.1.0, in progress)
+## 1.1.0 (18 December 2026)
 
-Release 1.1 makes everyday work faster and lets DataMine keep data in step without full reloads. Plan:
-[docs/PLAN.md](docs/PLAN.md), section 5.
+Makes everyday work faster, and lets DataMine keep data in step on its own: insert-or-update and incremental
+copies, schedules with a run history, notifications and webhooks, a row-by-row data compare, a read-only SQL
+workspace, and search, bulk actions, shortcuts and reports. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
+
+### Upgrading from 1.0.x
+
+* Stop DataMine, `git pull`, then `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`), or
+  `docker compose up -d --build` with Docker ([docs/SETUP.md](docs/SETUP.md)). Each service brings its own
+  database up to date when it starts (new tables and columns, and room for the new statuses); your connections,
+  migrations, users and history stay.
+* Administrators get every new permission. Data engineers get "Run queries" (the SQL workspace) once; if an
+  administrator takes it away later, it stays away. Webhooks need the new "Manage integrations" permission,
+  which only administrators have at first.
+* Fixed: the start scripts now start the newest build of each service. Before, they took the first jar by name,
+  so after `--build` an older version's jar, still in `backend/*/target/`, started instead of the new one. This
+  also hit upgrades from 1.0.0 to 1.0.1: if that machine still runs 1.0.0, the upgrade to 1.1.0 fixes it.
 
 ### Keep targets in sync (phase 9)
 

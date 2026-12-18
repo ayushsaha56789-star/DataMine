@@ -1087,3 +1087,33 @@ the new filters of `GET /api/migrations`). One new endpoint in migration-service
     this personal, and every page still checks permissions when it is opened.
   * Shortcuts are single keys and two-key sequences, never Ctrl or Alt combinations, so they cannot clash with the
     browser, the operating system or the SQL editor.
+
+## Release 1.1.0 — productivity (18 December 2026)
+Phases 9 to 14 ([PLAN.md](PLAN.md), section 5). The list of changes and the upgrade steps are in
+[CHANGELOG.md](../CHANGELOG.md); the tag is `v1.1.0`.
+* **Version** 1.1.0 in the Maven build, `frontend/package.json` and `tests/package.json` (and their lock files),
+  and in the manual start steps of `docs/SETUP.md`.
+* **Fixed for the upgrade**: `jar_for` (`scripts/lib.sh`) and `Get-ServiceJar` (`scripts/lib.ps1`) took the first
+  jar of a service by name. The build does not clean `target/`, so after `git pull` and `start --build` the
+  previous version's jar (`-1.0.1.jar`, which sorts before `-1.1.0.jar`) would have started instead of the new
+  one. They now take the newest. On this machine's build folder, which holds the 1.0.0-SNAPSHOT, 1.0.1 and 1.1.0
+  jars of every service, the old function picked the 1.0.0-SNAPSHOT jars of all six services (so an upgrade from
+  1.0.0 to 1.0.1 kept running 1.0.0), the new one the 1.1.0 jars; also checked in a folder whose path has a
+  space. The Windows jobs of CI run the PowerShell version. Docker was never affected (its build context leaves
+  `target/` out).
+* **Upgrading** keeps the data: each service adds its new tables and columns at start, `EnumColumnUpkeep` widens
+  the H2 enum columns that gained values, and auth-service gives the data engineer role "Run queries" once. The
+  stack on this machine has kept its data since 17 December and was upgraded on it at every phase since.
+* **Verified** on GitHub at `bb42094`, the Phase 14 code, the last code of the release. The release commit adds
+  the version, the jar fix and this record; `v1.1.0` goes on it once its own CI, macOS and Engines runs pass.
+  * CI: every job passes: backend with the live PostgreSQL tests and Spotless; UI (Prettier, production and demo
+    builds); Linux (the scripts, the sample PostgreSQL, `smoke.mjs`, `cross-engine.mjs` with the compare,
+    `incremental.mjs`, `schedules.mjs`, `notifications.mjs`, `queries.mjs`, and the browser test's 78 checks);
+    Docker with the restart; Windows in PowerShell 5.1 and 7.
+  * macOS on the Intel Mac: `check.sh`, the sample PostgreSQL, `start.sh` (full build), `smoke.mjs`,
+    `cross-engine.mjs` with the compare, `queries.mjs` and `stop.sh`.
+  * Engines: every step passes: the 16 directions between the four engines with the compare after each copy,
+    incremental copies through every engine, and the SQL workspace on every engine. Phase 13's one failure there
+    (Db2's padded schema name in `queries.mjs`) was fixed by 979150f, whose runs all passed too.
+* **Verified** on this machine: the 1.1.0 build (all six jars `-1.1.0.jar`, the ones the fixed scripts pick) on
+  the upgraded data: `smoke.mjs`, and `ui-e2e.mjs` with 78 checks and only the three expected console errors.

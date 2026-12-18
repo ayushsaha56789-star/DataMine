@@ -41,10 +41,9 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
   a demo mode that runs entirely in the browser.
 
 > Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
-> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity) is built: keeping targets in sync, schedules,
-> notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports; its release
-> notes are being finished: see [docs/PLAN.md](docs/PLAN.md). Later work is in the
-> [hardening backlog](docs/BACKLOG.md).
+> [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
+> schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
+> [CHANGELOG.md](CHANGELOG.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 

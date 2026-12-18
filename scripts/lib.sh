@@ -60,13 +60,15 @@ svc_port() {
 }
 svc_heap() { echo "${1##*:}"; }
 
-# The executable jar Maven built for a service (empty when it is not built yet).
+# The executable jar Maven built last for a service (empty when it is not built yet). The newest one: after an
+# upgrade the previous version's jar is still in target/ (the build does not clean), and its name may sort first.
 jar_for() {
-  local f
+  local f best=""
   for f in "$ROOT/backend/$1/target/$1"-*.jar; do
-    [ -f "$f" ] && echo "$f" && return 0
+    [ -f "$f" ] || continue
+    if [ -z "$best" ] || [ "$f" -nt "$best" ]; then best="$f"; fi
   done
-  return 1
+  [ -n "$best" ] && echo "$best"
 }
 
 # Java major version (0 when Java is missing).

@@ -43,11 +43,13 @@ function Import-EnvFile {
     }
 }
 
-# The executable jar Maven built for a service, or $null.
+# The executable jar Maven built last for a service, or $null. The newest one: after an upgrade the previous
+# version's jar is still in target\ (the build does not clean), and its name may sort first.
 function Get-ServiceJar([string]$Name) {
     $dir = [IO.Path]::Combine($Root, 'backend', $Name, 'target')
     if (-not (Test-Path $dir)) { return $null }
-    $jar = Get-ChildItem -Path $dir -Filter "$Name-*.jar" -File | Select-Object -First 1
+    $jar = Get-ChildItem -Path $dir -Filter "$Name-*.jar" -File | Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
     if ($jar) { return $jar.FullName }
     return $null
 }

@@ -13,7 +13,7 @@
 
     <groupId>com.datamine</groupId>
     <artifactId>datamine-backend</artifactId>
-    <version>1.0.1</version>
+    <version>1.1.0</version>
     <packaging>pom</packaging>
     <name>DataMine backend</name>
     <description>Cross-database schema sync and data migration platform (Oracle, SQL Server, PostgreSQL, DB2)</description>
