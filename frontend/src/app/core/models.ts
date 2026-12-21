@@ -1104,3 +1104,21 @@ export interface SystemHealth {
   checkedAt: string;
   services: ServiceHealth[];
 }
+
+/** Where a service's encrypted values stand, counted by what holds them (connections, webhooks). */
+export interface EncryptionStatus {
+  /** The current key's id, which new values record. */
+  keyId: string;
+  /** Older keys that still decrypt. */
+  olderKeys: number;
+  current: number;
+  older: number;
+  unreadable: number;
+  /** The first 50 of those no key opens. */
+  unreadableNames: string[];
+}
+
+export interface ReEncryption {
+  moved: number;
+  status: EncryptionStatus;
+}

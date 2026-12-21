@@ -27,6 +27,13 @@ spring:
       isolation-level-for-create: read_committed
 
 datamine:
+  keys:
+    # The secrets this service uses. Each comes from its environment variable (DATAMINE_JWT_SECRET, DATAMINE_INTERNAL_KEY,
+    # DATAMINE_ENCRYPTION_KEY), from the file named by that variable with _FILE added, or else from the installation's key
+    # file (DATAMINE_KEY_FILE, by default datamine.keys in DATAMINE_DATA_DIR), which the first service to start makes
+    # with random values. DataMine 1.1's development values and values that are too short stop the service.
+    # encryption-key encrypts webhook addresses and signing secrets, as connection-service's saved passwords.
+    needed: jwt-secret, internal-key, encryption-key
   migration:
     # Empty: schema-service (custom type rules) is found through Eureka.
     schema-service-url: ${DATAMINE_SCHEMA_SERVICE_URL:}
@@ -44,8 +51,6 @@ datamine:
   notify:
     # The address people open DataMine at: links in Slack, Teams and JSON messages point here.
     public-url: ${DATAMINE_PUBLIC_URL:http://localhost:4200}
-    # The same key as connection-service: webhook addresses and signing secrets are stored encrypted with it.
-    encryption-key: ${DATAMINE_ENCRYPTION_KEY:dev-only-encryption-key-change-me}
     # Webhooks may only reach public addresses. Comma-separated hosts, *.domains, IPs or CIDR ranges allowed anyway.
     webhook-allowed-hosts: ${DATAMINE_WEBHOOK_ALLOWED_HOSTS:}
 

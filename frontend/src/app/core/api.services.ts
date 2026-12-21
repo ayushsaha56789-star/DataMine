@@ -19,6 +19,7 @@ import {
   ConnectionTypeInfo,
   DatabaseType,
   DeliveryStatus,
+  EncryptionStatus,
   DialectInfo,
   EventTypeInfo,
   MappingRuleDto,
@@ -36,6 +37,7 @@ import {
   QueryHistoryEntry,
   QueryRequest,
   QueryResult,
+  ReEncryption,
   RoleDto,
   RoleRequest,
   RunRecord,
@@ -416,4 +418,19 @@ export class SystemApi {
   health(o: Opts = {}): Observable<SystemHealth> {
     return this.http.get<SystemHealth>(`${environment.apiBase}/system/health`, o);
   }
+  /** Saved database passwords (connection-service) or webhook addresses and secrets (migration-service). */
+  encryption(of: EncryptedValues, o: Opts = {}): Observable<EncryptionStatus> {
+    return this.http.get<EncryptionStatus>(`${environment.apiBase}/${ENCRYPTION_PATHS[of]}`, o);
+  }
+  /** Encrypts again, with the current key, every value on an older one. */
+  reencrypt(of: EncryptedValues): Observable<ReEncryption> {
+    return this.http.post<ReEncryption>(`${environment.apiBase}/${ENCRYPTION_PATHS[of]}/re-encrypt`, {});
+  }
 }
+
+export type EncryptedValues = 'connections' | 'webhooks';
+
+const ENCRYPTION_PATHS: Record<EncryptedValues, string> = {
+  connections: 'connections/encryption',
+  webhooks: 'integrations/encryption',
+};

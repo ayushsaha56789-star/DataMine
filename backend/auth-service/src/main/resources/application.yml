@@ -13,6 +13,12 @@ spring:
     password: ""
 
 datamine:
+  keys:
+    # The secrets this service uses. Each comes from its environment variable (DATAMINE_JWT_SECRET, DATAMINE_INTERNAL_KEY,
+    # DATAMINE_ENCRYPTION_KEY), from the file named by that variable with _FILE added, or else from the installation's key
+    # file (DATAMINE_KEY_FILE, by default datamine.keys in DATAMINE_DATA_DIR), which the first service to start makes
+    # with random values. DataMine 1.1's development values and values that are too short stop the service.
+    needed: jwt-secret, internal-key
   auth:
     token-ttl: ${DATAMINE_TOKEN_TTL:8h}
     # Password of the "admin" user created on the very first start only.

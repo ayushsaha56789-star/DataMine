@@ -44,7 +44,7 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
 > [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
-> changes, done; own secrets per installation, short sessions, password rules, HTTPS, retention and backups,
+> changes and own secrets per installation, done; short sessions, password rules, HTTPS, retention and backups,
 > metrics and traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
@@ -80,7 +80,8 @@ and Linux**. The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.
 DataMine/
 ├── backend/                     Maven multi-module project (Java 21, Spring Boot 4.2)
 │   ├── datamine-dialect/        Framework-free engine: dialects, metadata, type mapping, DDL, transforms
-│   ├── datamine-common/         Shared security, errors, token relay, audit client
+│   ├── datamine-keys/           Where each secret comes from; the key file made at the first start
+│   ├── datamine-common/         Shared security, errors, token relay, audit client, encryption
 │   ├── discovery-server/        Eureka registry                 :8761
 │   ├── api-gateway/             Spring Cloud Gateway             :8080
 │   ├── auth-service/            Users, roles, permissions, JWT   :8081
@@ -152,9 +153,12 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 
 | Variable | Used by | Default |
 |---|---|---|
-| `DATAMINE_JWT_SECRET` | all services and the gateway (same value everywhere, 32+ characters) | development value, logged as a warning |
-| `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls) | development value, logged as a warning |
-| `DATAMINE_ENCRYPTION_KEY` | connection-service and migration-service (same value): encrypts saved database passwords, and webhook addresses and secrets. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters. If it changes, saved passwords must be entered again, and each webhook needs its address again and a new secret. | development value, logged as a warning |
+| `DATAMINE_JWT_SECRET` | all services and the gateway (same value everywhere, 32+ characters) | the installation's own, from its key file |
+| `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls; 16+ characters) | the installation's own, from its key file |
+| `DATAMINE_ENCRYPTION_KEY` | connection-service and migration-service (same value): encrypts saved database passwords, and webhook addresses and secrets. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters | the installation's own, from its key file |
+| `DATAMINE_ENCRYPTION_OLD_KEYS` | connection-service and migration-service: keys used before a key change, comma-separated. They still decrypt, and saved values move to the current key at start | empty |
+| `DATAMINE_JWT_SECRET_FILE` (and `_FILE` after each of the four above) | the path of a file holding the value, for Docker and Kubernetes secrets | not used |
+| `DATAMINE_KEY_FILE` | all services and the gateway: the key file, made with random values on the first start | `datamine.keys` in `DATAMINE_DATA_DIR` |
 | `DATAMINE_CONNECTION_TEST_TIMEOUT` / `DATAMINE_CONNECTION_QUERY_TIMEOUT` | connection-service | `10s` / `60s` |
 | `DATAMINE_SQL_TIMEOUT` | connection-service: how long a query in the SQL workspace may run | `60s` |
 | `DATAMINE_SQL_MAX_ROWS` | connection-service: the most rows a query in the SQL workspace returns (the page offers 100 to 10,000) | `10000` |
@@ -173,11 +177,13 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_MIGRATION_DB_POOL` | migration-service: connections to its own database (parallel tables each use one) | `40` |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |
 | `DATAMINE_TOKEN_TTL` | auth-service | `8h` |
-| `DATAMINE_DATA_DIR` | services using the H2 database | `./.runtime/data` |
+| `DATAMINE_DATA_DIR` | services using the H2 database, and the key file | `./.runtime/data` |
 | `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL` / `DATAMINE_MIGRATION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema / migration service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
 | `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200,http://127.0.0.1:4200` |
 
-Set real values for the three secrets anywhere other than your own machine. The scripts add three of their own:
+The secrets need no setting: DataMine 1.1's development values and values that are too short are refused, and
+without a value each installation makes its own ([docs/SETUP.md](docs/SETUP.md#secrets-and-keys)). The scripts add
+three of their own:
 `DATAMINE_RUNTIME_DIR` (logs, pids and data; default `.runtime`), `DATAMINE_UI_PORT` (4200) and
 `DATAMINE_JAVA_OPTS` (extra JVM options).

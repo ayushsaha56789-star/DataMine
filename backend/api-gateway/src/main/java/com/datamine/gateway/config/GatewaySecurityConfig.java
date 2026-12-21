@@ -1,7 +1,5 @@
 package com.datamine.gateway.config;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -43,8 +41,6 @@ import java.util.List;
 @EnableWebFluxSecurity
 public class GatewaySecurityConfig {
 
-    private static final Logger log = LoggerFactory.getLogger(GatewaySecurityConfig.class);
-
     @Bean
     public Problems problems(ObjectMapper objectMapper) {
         return new Problems(objectMapper);
@@ -57,9 +53,6 @@ public class GatewaySecurityConfig {
         if (key.length < 32) {
             throw new IllegalStateException(
                     "datamine.security.jwt-secret (DATAMINE_JWT_SECRET) must be at least 32 bytes");
-        }
-        if (secret.contains("dev-only")) {
-            log.warn("Using the built-in development JWT secret. Set DATAMINE_JWT_SECRET outside local development.");
         }
         NimbusReactiveJwtDecoder decoder = NimbusReactiveJwtDecoder.withSecretKey(new SecretKeySpec(key, "HmacSHA256"))
                 .macAlgorithm(MacAlgorithm.HS256)

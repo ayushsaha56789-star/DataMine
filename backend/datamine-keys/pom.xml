@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.datamine</groupId>
+        <artifactId>datamine-backend</artifactId>
+        <version>1.1.0</version>
+    </parent>
+    <artifactId>datamine-keys</artifactId>
+    <name>DataMine keys</name>
+    <description>The secrets the services share: from the environment, from files, or from the installation's own key file, made on the first start; development and weak values refused</description>
+
+    <dependencies>
+        <!-- EnvironmentPostProcessor and FailureAnalyzer only: no web stack, so the WebFlux gateway can use it too -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

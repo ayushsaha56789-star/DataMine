@@ -20,6 +20,7 @@
 
     <modules>
         <module>datamine-dialect</module>
+        <module>datamine-keys</module>
         <module>datamine-common</module>
         <module>discovery-server</module>
         <module>api-gateway</module>
@@ -49,6 +50,11 @@
             <dependency>
                 <groupId>com.datamine</groupId>
                 <artifactId>datamine-dialect</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.datamine</groupId>
+                <artifactId>datamine-keys</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

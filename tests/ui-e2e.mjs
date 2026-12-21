@@ -1,7 +1,8 @@
 // End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
 // PostgreSQL: sign-in, a connection, the explorer, the SQL workspace, schema sync, a migration with transforms and its
 // preview, watching it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a
-// webhook, audit, system health, and what a viewer may not see. 63 checks; screenshots go to tests/output/ui.
+// webhook, audit, system health and the encryption keys, and what a viewer may not see. 79 checks; screenshots go to
+// tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
 //
@@ -555,6 +556,19 @@ check(
 );
 await page.goto(`${BASE_URL}/admin/system`, { waitUntil: 'networkidle2' });
 check('system health: all six services up', await waitText('All systems go', 15000));
+check(
+  'the encryption keys: passwords and webhooks on one current key, none unreadable',
+  await becomes(() => {
+    const t = document.querySelector('section.keys')?.innerText ?? '';
+    return (
+      (t.match(/current key [A-Za-z0-9_-]{8}/g) ?? []).length === 2 &&
+      t.includes('Saved database passwords') &&
+      t.includes('Webhook addresses and secrets') &&
+      !t.includes('cannot be read') &&
+      !t.includes('Two different')
+    );
+  }, 10000),
+);
 await shot('11-system');
 
 // 8. Roles: the viewer sees and may do less

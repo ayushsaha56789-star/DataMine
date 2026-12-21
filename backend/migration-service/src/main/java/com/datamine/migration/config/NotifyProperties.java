@@ -7,10 +7,10 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Settings of messages and webhooks ({@code datamine.notify.*}).
+ * Settings of messages and webhooks ({@code datamine.notify.*}). Webhook addresses and signing secrets are stored
+ * encrypted with the key in {@code datamine.encryption.*}, as connection-service's saved passwords are.
  *
  * @param publicUrl              the UI's address, for links in webhook messages ({@code DATAMINE_PUBLIC_URL})
- * @param encryptionKey          encrypts webhook addresses and signing secrets; the same key as connection-service
  * @param webhookAllowedHosts    host names ({@code *.example.org} too), addresses or CIDR ranges webhooks may reach
  *                               although they are private or local ({@code DATAMINE_WEBHOOK_ALLOWED_HOSTS})
  * @param webhookPoll            how often due deliveries are sent; 0 switches sending off for this instance
@@ -24,7 +24,6 @@ import java.util.List;
 @ConfigurationProperties("datamine.notify")
 public record NotifyProperties(
         @DefaultValue("http://localhost:4200") String publicUrl,
-        String encryptionKey,
         @DefaultValue List<String> webhookAllowedHosts,
         @DefaultValue("3s") Duration webhookPoll,
         @DefaultValue("5s") Duration webhookConnectTimeout,

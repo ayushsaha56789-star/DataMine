@@ -10,7 +10,7 @@
     </div>
     <div class="actions">
       <span class="text-3 small">refresh in {{ countdown() }} s</span>
-      <button class="btn btn-outline" (click)="refresh()" [disabled]="loading()">
+      <button class="btn btn-outline" (click)="refreshAll()" [disabled]="loading()">
         @if (loading()) {
           <span class="spinner"></span>
         } @else {
@@ -121,6 +121,90 @@
           }
         </div>
       </article>
+    }
+  </section>
+
+  <section class="card keys card-pad-lg" aria-labelledby="keys-title">
+    <div class="section-title">
+      <h3 id="keys-title"><dm-icon name="key" /> Encryption keys</h3>
+      @if (anyOlder()) {
+        <button class="btn btn-outline btn-sm" (click)="reencrypt()" [disabled]="moving()">
+          @if (moving()) {
+            <span class="spinner"></span>
+          } @else {
+            <dm-icon name="autorenew" />
+          }
+          Re-encrypt now
+        </button>
+      }
+    </div>
+    <p class="small text-2">
+      Saved database passwords, and webhook addresses and secrets, are encrypted (AES-256-GCM), and each value records
+      the key that encrypted it. After the key changes, values on an older key move to the current one when the services
+      start, or now.
+    </p>
+    <div class="key-rows">
+      @for (row of keyRows; track row.of) {
+        @let st = keys()[row.of];
+        <div class="key-row">
+          <span class="si"><dm-icon [name]="row.icon" /></span>
+          <div class="grow min0">
+            <strong>{{ row.label }}</strong>
+            @if (st) {
+              <div class="xs text-3">
+                current key <span class="mono">{{ st.keyId }}</span>
+                @if (st.olderKeys) {
+                  · {{ st.olderKeys }} older key{{ st.olderKeys === 1 ? '' : 's' }} can still decrypt
+                }
+              </div>
+            } @else if (keyErrors()[row.of]) {
+              <div class="xs text-3">{{ keyErrors()[row.of] }}</div>
+            } @else {
+              <div class="xs text-3">Checking…</div>
+            }
+          </div>
+          @if (st) {
+            <div class="key-chips">
+              <span class="chip success">{{ st.current }} on the current key</span>
+              @if (st.older) {
+                <span class="chip warning">{{ st.older }} on an older key</span>
+              }
+              @if (st.unreadable) {
+                <span class="chip danger">{{ st.unreadable }} cannot be read</span>
+              }
+            </div>
+          }
+        </div>
+      }
+    </div>
+    @if (keyIds().length > 1) {
+      <div class="callout danger">
+        <dm-icon name="key_off" />
+        <div class="callout-body">
+          <strong>Two different encryption keys</strong>
+          connection-service and migration-service do not use the same key ({{ keyIds().join(' and ') }}). Give both the
+          same DATAMINE_ENCRYPTION_KEY, or the same key file.
+        </div>
+      </div>
+    }
+    @if (unreadable().length) {
+      <div class="callout warning">
+        <dm-icon name="lock_reset" />
+        <div class="callout-body">
+          <strong>Saved with a key this installation does not have</strong>
+          {{ unreadable().join(', ') }}. Add that key to DATAMINE_ENCRYPTION_OLD_KEYS and restart DataMine, or enter
+          these passwords and webhook addresses again.
+        </div>
+      </div>
+    } @else if (olderKeysUnused()) {
+      <div class="callout success">
+        <dm-icon name="verified_user" />
+        <div class="callout-body">
+          <strong>Everything is on the current key</strong>
+          The older keys are no longer needed: remove them from DATAMINE_ENCRYPTION_OLD_KEYS, or from
+          encryption-old-keys in the key file.
+        </div>
+      </div>
     }
   </section>
 </div>

@@ -19,7 +19,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 0.3 | ✅ Run the PowerShell scripts on Windows, and the shell scripts on macOS (done in 1.0.1) | P0 | S |
 | 1.1 | ✅ Continuous integration (GitHub Actions) (done in 1.0.1) | P1 | S–M |
 | 1.2 | ✅ Versioned database changes with Flyway (done in 1.2, phase 15) | P1 | M |
-| 1.3 | Secrets: refuse development values, secret files, key rotation (planned in 1.2, phase 16) | P1 | M |
+| 1.3 | ✅ Secrets: refuse development values, secret files, key rotation (done in 1.2, phase 16) | P1 | M |
 | 1.4 | Short-lived tokens with refresh and revocation (planned in 1.2, phase 18) | P1 | M–L |
 | 1.5 | First sign-in password change, password history (planned in 1.2, phase 19) | P1 | S |
 | 1.6 | Sign-in rate limiting instead of only account locks (planned in 1.2, phase 19) | P1 | S–M |
@@ -163,6 +163,14 @@ typing every saved password again.
 
 **Done when.** A misconfigured production start fails with a clear message, and the encryption key can be changed
 without losing saved passwords.
+
+**Status: done in 1.2, phase 16.** Two differences from the plan. There is no `dev` profile that allows the
+development values: they are refused everywhere, and an installation with nothing set makes its own random keys
+instead (a key file the first service writes and the others read), so a new machine still starts with nothing
+configured. And Vault or a cloud secret manager is not built in: their agents and CSI drivers write secrets to
+files, which `DATAMINE_*_FILE` reads. Values move to a new key at start as well as by the administrator's action
+(Settings, System), and values saved by 1.0 and 1.1 with the development key are still read, so no one types a
+password again on the upgrade.
 
 ### 1.4 Short-lived tokens with refresh and revocation — P1, M–L
 **Why.** Sign-in returns one token valid for 8 hours. The UI keeps it in `localStorage`, where any injected script

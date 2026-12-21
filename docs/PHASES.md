@@ -22,7 +22,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports (release 1.1) | ✅ Done |
 | 1.1.0 | Release: productivity (phases 9 to 14), tag `v1.1.0` | ✅ Done |
 | 15 | Versioned database changes with Flyway (release 1.2) | ✅ Done |
-| 16 | Secrets: own keys per installation, key rotation (release 1.2) | ⏳ Planned |
+| 16 | Secrets: own keys per installation, key rotation (release 1.2) | ✅ Done |
 | 17 | UI unit and component tests (release 1.2) | ⏳ Planned |
 | 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ⏳ Planned |
 | 19 | Passwords and sign-in protection (release 1.2) | ⏳ Planned |
@@ -1223,3 +1223,143 @@ up and add a script is in [SETUP.md](SETUP.md#upgrading). No new setup step: eac
     start read and write the old rows, and they are part of an upgrade.
   * Hibernate's checks do not include column widths, so the enum columns may differ in width between old and new
     databases; a value longer than its column needs a script, like any other change.
+
+## Phase 16 — Secrets (21 December 2026)
+The second phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.3): no two installations share a secret
+any more. Each one makes its own keys at its first start, or takes them from the environment; the development
+values of 1.1 are refused; and the encryption key can change without losing a saved password or webhook. The
+user's side and the upgrade steps are in [CHANGELOG.md](../CHANGELOG.md); how it works and how to change a key is
+in [SETUP.md](SETUP.md#secrets-and-keys). No new setup step: nothing needs to be set.
+* **`datamine-keys`**, a new module that needs only Spring Boot, used by the four services (through
+  `datamine-common`) and by the gateway. Its `SecretsEnvironmentPostProcessor` runs once a service's settings are
+  read and before anything uses them. It finds the secrets the service names in `datamine.keys.needed` (its own
+  `application.yml`): the gateway needs the JWT secret, auth- and schema-service the internal key as well, and
+  connection- and migration-service the encryption key too. For each, the first of these wins:
+  1. the Spring setting (`datamine.security.jwt-secret`, `datamine.security.internal-key`,
+     `datamine.encryption.key`), which the tests use;
+  2. the environment variable (`DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY`, `DATAMINE_ENCRYPTION_KEY`);
+  3. the file named by the same variable with `_FILE` added (Docker and Kubernetes secrets);
+  4. the key file.
+
+  An empty value counts as none. What it finds goes into a property source of its own, ahead of the others, so
+  every part of the service reads the same values. Each service logs where its secrets came from, never the
+  values: "Secrets: jwt-secret, internal-key and encryption-key from the key file …".
+* **The key file**, `datamine.keys` in the data folder (`DATAMINE_KEY_FILE` moves it): name=value lines under a
+  header that says what the file is and that it must be backed up and kept private.
+  * The first service that lacks an entry takes a lock: a file lock on `datamine.keys.lock` between processes,
+    and a Java lock within one. It reads the file again, then gives every missing secret a random value from
+    `SecureRandom` (48 bytes for the JWT secret, 32 for the internal key, and a 32-byte AES-256 key, all in
+    base64).
+  * It writes a temporary file, readable by its owner only on POSIX systems, and renames it over the key file in
+    one step. So no service reads half a file, and services that start together agree on one set of keys.
+  * Entries it does not know are kept. A service that finds everything it needs takes no lock, so a read-only key
+    file works. A key file that other users can read is reported in the log.
+  * Docker keeps it in a volume of its own, `platform-keys`, mounted at `/app/keys` (mode 700) in the five
+    services that need it. The scripts keep it in `.runtime/data`. `.gitignore` and the backend's
+    `.dockerignore` leave out key files wherever a backup puts them, so a copy is never committed or sent to a
+    Docker build.
+* **Refused values**: 1.1's development values (`dev-only-…`, which anyone can read in the source code), a JWT
+  secret under 32 characters, and an internal or encryption key under 16. The service stops before it does anything
+  else, with Spring Boot's "APPLICATION FAILED TO START" report (`SecretFailureAnalyzer`). The report names the
+  secret and where it came from, why it matters, and what to do. Values that are set are checked before the key
+  file is read or made.
+* **The development defaults are gone**: from `datamine-common.yml`, every `application.yml`, the gateway and
+  migration-service's beans, together with the warnings that 1.1 logged about them. The tests set their own
+  values, which say what they are, in `src/test/resources/config/application.properties` of each module.
+* **Encryption with key ids** (`SecretCipher`, datamine-common):
+  * A value is now `v2:<key id>:` followed by the AES-GCM output (IV, ciphertext and tag, in base64). The key id is
+    8 characters derived from the key with SHA-256 and a fixed prefix: it shows which key encrypted a value without
+    revealing the key.
+  * The key itself is made from the setting as in 1.1: a base64 value of 32 bytes is the key, anything else is a
+    passphrase stretched with PBKDF2. So a 1.1 installation that set its own key keeps reading its values.
+  * Older keys still decrypt. They come from `DATAMINE_ENCRYPTION_OLD_KEYS` (separated by commas or new lines, or
+    in its `_FILE`), from `encryption-old-keys` in the key file, and from the key file's own `encryption-key` when
+    the variable sets another one.
+  * Values of 1.1 (`v1:`, with no key id) are tried with the current key, then the older ones, then 1.1's
+    development key, which only decrypts.
+* **Re-encryption** (`EncryptedValues`, datamine-common; `ConnectionSecrets` and `WebhookSecrets` in the
+  services):
+  * When connection- and migration-service start, every saved password, encrypted connection property, webhook
+    address and webhook secret that is not on the current key is encrypted again with it. Each connection or
+    webhook is saved in a transaction of its own. One that someone else changes at the same moment is left to
+    the next start.
+  * Values that cannot be read are counted and named in the log. The service still starts: it reports them, and
+    the user can type them again.
+  * `GET /api/connections/encryption` and `GET /api/integrations/encryption` give the current key id, how many
+    older keys there are, and how many values are on the current key, on an older key, or unreadable (with up to
+    50 names). `POST …/encryption/re-encrypt` moves what is left now, and the audit trail records it
+    (`ENCRYPTION_REENCRYPT`). Both need the permission to monitor the system, which only administrators have by
+    default.
+  * A password that cannot be decrypted now says why and what to do: "The saved password of connection 'sales'
+    cannot be decrypted: it was saved with an encryption key this installation does not have. Edit the connection
+    and enter the password again, or add that key to DATAMINE_ENCRYPTION_OLD_KEYS and restart." Webhooks say the
+    same.
+* **UI**: Settings, System has an "Encryption keys" card. One row each for saved database passwords and for
+  webhook addresses and secrets shows the current key id and how many values are on the current key, on an older
+  key, and unreadable. "Re-encrypt now" appears when something is on an older key. Callouts appear when connection-
+  and migration-service use two different keys, for values saved with a key the installation does not have (named),
+  and for older keys that are no longer needed. The mock backend answers both endpoints, so the demo shows the card.
+* **Tests**:
+  * `SecretsEnvironmentPostProcessorTest` (19 tests):
+    * the order of the sources;
+    * a new key file, private and shared by the other services, and no key shared between two installations;
+    * 16 services starting at once that agree on one key file;
+    * an entry missing from the key file is added, and the rest are kept;
+    * 1.1's development values are refused wherever they come from, and so are values that are too short;
+    * older keys from every source, never the current one;
+    * a secret file or a key file that cannot be read, and a folder that cannot be written to;
+    * the log line, which never holds a value;
+    * two real Spring Boot starts: one that stops with the report, and one where the secrets are in place before
+      anything reads them.
+  * `SecretCipherTest` (9 tests): key ids, older keys after a key change, 1.1 values with every key and with the
+    development key (which never encrypts), and a value on a key the installation does not have.
+  * `EncryptionApiTest` in connection- and migration-service (4 tests): values under the development key, an older
+    key and a lost key. The tests check the status and the re-encryption, and that a user without the permission
+    gets 403 and a call without a token gets 401.
+  * The `UpgradeTest`s: the 1.0.1 and 1.1.0 rows of connection-service now hold a password and an `sslpassword`
+    encrypted with 1.1's development key by 1.1's own cipher (from the `v1.1.0` tag). Migration-service's 1.1.0
+    rows gained a webhook. After the start, the values are on the new key and read back as they were.
+  * `ConnectionApiTest` and `NotificationApiTest` expect the new format.
+  * `ui-e2e.mjs` checks the card: passwords and webhooks on one current key, none unreadable (79 checks).
+* **Verified** (this machine, with the sample PostgreSQL 18):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 279 tests (29 new), none skipped. Spotless
+    passes. UI: Prettier, the production and mock builds, and the demo build Render makes.
+  * The data of the stack that Phase 15 upgraded from 1.1.0: 18 connections, saved in 1.0 and 1.1, with passwords
+    encrypted with 1.1's development key. The six services were rebuilt and started on it.
+    * At the first start, the gateway, which was up first, made the key file (`rw-------`, three entries), and every
+      service logged that it read its secrets there. connection-service logged "Moved the saved passwords of 18
+      connections to the current encryption key (key id …)".
+    * Both status endpoints: everything on the current key and nothing unreadable. A re-encryption moved nothing,
+      and a call without a token got 401.
+    * The suites: `smoke.mjs --expect-data` (18 connections and 168 migrations), `queries.mjs` (19 checks),
+      `cross-engine.mjs` (142,300 rows, compared equal), `incremental.mjs`, `schedules.mjs` (25 checks),
+      `notifications.mjs` (31 checks; its webhooks were saved under the new key), and `ui-e2e.mjs` (79 checks, with
+      only the three expected console errors).
+    * A key change as SETUP.md describes it, after adding a webhook. The key moved to `encryption-old-keys`, a new
+      one from `openssl rand -base64 32` went in its place, and the stack restarted. At that start, 19 passwords
+      and the webhook's address and secret moved to the new key; Settings, System showed one older key and
+      "Everything is on the current key".
+    * Then the old key was removed and the stack restarted again. Nothing was unreadable, a connection saved
+      before the upgrade still connected to the sample PostgreSQL, and the webhook's test reached its address.
+      Every stored password began with `v2:` and the new key id.
+    * "Re-encrypt now" in a real browser against this stack, with the page told by the test that two passwords
+      were on an older key. It posted to connection-service only, and the card and the message showed the answer.
+  * Two starts of the built jars that were refused: auth-service with 1.1's development JWT secret, and the gateway
+    with one of 18 characters. Both stopped with the report (exit code 1) and made no key file.
+  * CI: Phase 15's Docker job failed because Maven could not be downloaded from Maven Central (a network error,
+    four tries; the address answers again). This push changes `compose.yml` and the Dockerfile, so that job runs
+    again.
+* **Decisions**:
+  * A key file made at the first start, rather than keys the user must set: nothing to do, and two installations
+    never share a key. Variables and `_FILE` still win, for those who keep secrets elsewhere. The key file sits
+    next to the data it protects, so a backup of the data folder includes it; Docker keeps it in a volume of its
+    own, so a `docker compose down -v` that deletes the data deletes the keys too.
+  * The development values are refused, not just reported. 1.1 logged a warning that was easy to miss, and anyone
+    with those values could sign tokens with any permission or read saved passwords.
+  * A key id in every value rather than trying each key in turn: re-encryption knows what to move, the status can
+    count values per key, and a value under a lost key says so instead of failing as wrong data. The id is a hash
+    of the key, and tells no more about it than the encrypted values do.
+  * Values move at start, one at a time, and a value that cannot be read never stops the service: a lost key must
+    not lock everyone out of the connections that still work.
+  * 1.1's development key stays in the code, to decrypt only, so that an upgrade needs no step. The first start
+    moves those values to the installation's own key.

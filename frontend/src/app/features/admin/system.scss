@@ -235,3 +235,41 @@
   background: var(--surface-hover);
   min-width: 0;
 }
+
+.keys {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  .section-title {
+    margin-bottom: 0;
+  }
+  p {
+    margin: 0;
+  }
+  .callout {
+    margin: 0;
+  }
+}
+
+.key-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.key-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

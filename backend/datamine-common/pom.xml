@@ -13,6 +13,11 @@
     <description>Shared servlet-service plumbing: JWT resource-server security, permissions, problem-detail errors, token relay, audit client</description>
 
     <dependencies>
+        <!-- The secrets: from the environment, from files, or from the installation's key file (made on the first start) -->
+        <dependency>
+            <groupId>com.datamine</groupId>
+            <artifactId>datamine-keys</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>

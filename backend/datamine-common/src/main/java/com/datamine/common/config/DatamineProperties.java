@@ -6,15 +6,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Settings shared by every DataMine servlet service ({@code datamine.*}). The defaults in
- * {@code datamine-common.yml} are for local development only: set {@code DATAMINE_JWT_SECRET} and
- * {@code DATAMINE_INTERNAL_KEY} anywhere else.
+ * Settings shared by every DataMine servlet service ({@code datamine.*}). The JWT secret and the internal key are set
+ * by the datamine-keys module before the application starts ({@code DATAMINE_JWT_SECRET},
+ * {@code DATAMINE_INTERNAL_KEY}, their {@code _FILE} forms, or the installation's key file).
  */
 @ConfigurationProperties(prefix = "datamine")
 public class DatamineProperties {
-
-    /** Values that mark the built-in development secrets, used to warn at startup. */
-    public static final String DEV_MARKER = "dev-only";
 
     private final Security security = new Security();
     private final Audit audit = new Audit();

@@ -30,7 +30,7 @@ import java.util.Map;
         })
 class GatewayApiTest {
 
-    private static final String SECRET = "dev-only-jwt-secret-change-me-0123456789abcdef";
+    private static final String SECRET = "test-only-jwt-secret-for-the-automated-tests";
 
     @LocalServerPort
     int port;

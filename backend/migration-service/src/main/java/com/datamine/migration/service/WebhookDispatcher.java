@@ -191,8 +191,9 @@ public class WebhookDispatcher implements SmartLifecycle {
             result = new WebhookSender.Result(
                     false,
                     null,
-                    "The webhook's address or secret cannot be read: DATAMINE_ENCRYPTION_KEY changed since it was"
-                            + " saved. Edit the webhook, enter its address again and make a new secret",
+                    "The webhook's address or secret cannot be read: it was saved with an encryption key this"
+                            + " installation does not have. Edit the webhook, enter its address again and make a new"
+                            + " secret",
                     0,
                     false,
                     null);

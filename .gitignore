@@ -17,6 +17,10 @@ tests/output/
 .env
 !.env.example
 *.local.yml
+# DataMine's key file and its lock, wherever DATAMINE_KEY_FILE or a backup puts them
+datamine.keys
+datamine.keys.lock
+.datamine.keys-*.tmp
 
 # ---- IDEs and OS files
 .idea/

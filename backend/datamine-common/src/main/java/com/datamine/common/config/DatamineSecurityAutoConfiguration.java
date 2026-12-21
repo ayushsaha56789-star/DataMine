@@ -6,8 +6,6 @@ import com.datamine.common.security.ProblemSecurityHandlers;
 import com.datamine.common.security.RunAsTokenFilter;
 import com.datamine.common.web.ProblemWriter;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -44,8 +42,6 @@ import tools.jackson.databind.ObjectMapper;
 @EnableConfigurationProperties(DatamineProperties.class)
 public class DatamineSecurityAutoConfiguration {
 
-    private static final Logger log = LoggerFactory.getLogger(DatamineSecurityAutoConfiguration.class);
-
     private static final String[] ALWAYS_PUBLIC = {
         "/actuator/health",
         "/actuator/health/**",
@@ -66,9 +62,6 @@ public class DatamineSecurityAutoConfiguration {
     @ConditionalOnMissingBean
     public JwtDecoder jwtDecoder(DatamineProperties properties) {
         DatamineProperties.Security security = properties.getSecurity();
-        if (security.getJwtSecret() != null && security.getJwtSecret().contains(DatamineProperties.DEV_MARKER)) {
-            log.warn("Using the built-in development JWT secret. Set DATAMINE_JWT_SECRET outside local development.");
-        }
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(JwtClaims.signingKey(security.getJwtSecret()))
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
@@ -96,10 +89,6 @@ public class DatamineSecurityAutoConfiguration {
             ProblemWriter problemWriter)
             throws Exception {
         DatamineProperties.Security security = properties.getSecurity();
-        if (security.getInternalKey() != null && security.getInternalKey().contains(DatamineProperties.DEV_MARKER)) {
-            log.warn(
-                    "Using the built-in development internal key. Set DATAMINE_INTERNAL_KEY outside local development.");
-        }
         ProblemSecurityHandlers handlers = new ProblemSecurityHandlers(problemWriter);
         String[] publicPaths = security.getPublicPaths().toArray(String[]::new);
 

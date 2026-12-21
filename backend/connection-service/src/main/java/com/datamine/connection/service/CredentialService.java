@@ -175,8 +175,9 @@ public class CredentialService {
         try {
             return cipher.decrypt(stored, context);
         } catch (UnreadableSecretException e) {
-            throw ApiException.conflict("The saved password of connection '" + p.getName() + "' cannot be decrypted"
-                    + " (was DATAMINE_ENCRYPTION_KEY changed?). Edit the connection and enter the password again.");
+            throw ApiException.conflict("The saved password of connection '" + p.getName() + "' cannot be decrypted:"
+                    + " it was saved with an encryption key this installation does not have. Edit the connection and"
+                    + " enter the password again, or add that key to DATAMINE_ENCRYPTION_OLD_KEYS and restart.");
         }
     }
 
@@ -184,11 +185,11 @@ public class CredentialService {
         return ApiException.invalid(Map.of("properties", "Enter a value for " + key));
     }
 
-    private static String passwordContext(String connectionId) {
+    static String passwordContext(String connectionId) {
         return "connection:" + connectionId + ":password";
     }
 
-    private static String propertyContext(String connectionId, String key) {
+    static String propertyContext(String connectionId, String key) {
         return "connection:" + connectionId + ":property:" + key;
     }
 }

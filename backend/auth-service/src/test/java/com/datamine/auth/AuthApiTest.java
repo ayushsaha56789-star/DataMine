@@ -37,7 +37,7 @@ import java.util.UUID;
         })
 class AuthApiTest {
 
-    private static final String INTERNAL_KEY = "dev-only-internal-key-change-me";
+    private static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
 
     record Response(int status, JsonNode body, String contentType) {}

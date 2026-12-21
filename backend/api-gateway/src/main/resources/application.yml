@@ -38,10 +38,16 @@ spring:
               predicates:
                 - Path=/api/migrations/**,/api/notifications/**,/api/integrations/**
 
-# Must match the services (see datamine-common.yml). DEVELOPMENT DEFAULT ONLY: set DATAMINE_JWT_SECRET elsewhere.
 datamine:
+  keys:
+    # The secrets this service uses. Each comes from its environment variable (DATAMINE_JWT_SECRET, DATAMINE_INTERNAL_KEY,
+    # DATAMINE_ENCRYPTION_KEY), from the file named by that variable with _FILE added, or else from the installation's key
+    # file (DATAMINE_KEY_FILE, by default datamine.keys in DATAMINE_DATA_DIR), which the first service to start makes
+    # with random values. DataMine 1.1's development values and values that are too short stop the service.
+    # The gateway checks sign-in tokens with the JWT secret, which must be the services' own (the same variable, or
+    # the same key file).
+    needed: jwt-secret
   security:
-    jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
     issuer: datamine
   gateway:
     cors-allowed-origins: ${DATAMINE_CORS_ORIGINS:http://localhost:4200,http://127.0.0.1:4200}

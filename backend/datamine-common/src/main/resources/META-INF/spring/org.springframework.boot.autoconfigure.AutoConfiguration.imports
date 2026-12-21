@@ -2,3 +2,4 @@ com.datamine.common.config.DatamineSecurityAutoConfiguration
 com.datamine.common.config.DatamineWebAutoConfiguration
 com.datamine.common.config.DatamineClientAutoConfiguration
 com.datamine.common.config.DatamineDataAutoConfiguration
+com.datamine.common.config.DatamineEncryptionAutoConfiguration

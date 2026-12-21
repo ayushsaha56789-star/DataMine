@@ -5,3 +5,6 @@
 **/*.iml
 Dockerfile
 .dockerignore
+**/datamine.keys
+**/datamine.keys.lock
+**/.datamine.keys-*.tmp

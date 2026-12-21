@@ -2,6 +2,7 @@ package com.datamine.connection;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.datamine.common.crypto.SecretCipher;
 import com.datamine.common.security.Permission;
 import com.datamine.connection.ApiClient.Response;
 
@@ -42,6 +43,9 @@ class ConnectionApiTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    SecretCipher cipher;
 
     ApiClient api;
     String admin;
@@ -88,8 +92,9 @@ class ConnectionApiTest {
                 "select prop_value from connection_property where connection_id = ? and prop_key = 'sslpassword'",
                 String.class,
                 id);
-        assertThat(storedPassword).startsWith("v1:").doesNotContain("Pl@intext");
-        assertThat(storedProperty).startsWith("v1:").doesNotContain("Key-Pass");
+        // encrypted, with the id of the key that encrypted them
+        assertThat(storedPassword).startsWith("v2:" + cipher.keyId() + ":").doesNotContain("Pl@intext");
+        assertThat(storedProperty).startsWith("v2:" + cipher.keyId() + ":").doesNotContain("Key-Pass");
 
         // edit without re-entering secrets: the stored ciphertexts stay as they are
         body.put("password", "");

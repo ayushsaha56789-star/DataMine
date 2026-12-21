@@ -3,6 +3,7 @@ package com.datamine.connection;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
+import com.datamine.common.crypto.SecretCipher;
 import com.datamine.common.data.OldDatabase;
 import com.datamine.connection.domain.ConnectionProfile;
 import com.datamine.connection.domain.Environment;
@@ -13,6 +14,9 @@ import com.datamine.connection.domain.TestStatus;
 import com.datamine.connection.repository.ConnectionRepository;
 import com.datamine.connection.repository.QueryRunRepository;
 import com.datamine.connection.repository.SavedQueryRepository;
+import com.datamine.connection.service.ConnectionSecrets;
+import com.datamine.connection.service.CredentialService;
+import com.datamine.connection.service.ResolvedConnection;
 import com.datamine.dialect.DatabaseType;
 
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -67,7 +71,9 @@ class UpgradeTest {
                             String.class))
                     .containsExactly("0", "1", "1.1");
 
-            // the old rows, read through Hibernate
+            // the old rows, read through Hibernate. The password and the sslpassword property were saved with 1.1's
+            // development key; at start they were moved to this installation's key (one more version of the row).
+            String moved = "v2:" + app.getBean(SecretCipher.class).keyId() + ":";
             new TransactionTemplate(app.getBean(PlatformTransactionManager.class)).executeWithoutResult(tx -> {
                 List<ConnectionProfile> all =
                         app.getBean(ConnectionRepository.class).findAll();
@@ -78,11 +84,20 @@ class UpgradeTest {
                 assertThat(sales.getType()).isEqualTo(DatabaseType.POSTGRESQL);
                 assertThat(sales.getEnvironment()).isEqualTo(Environment.PROD);
                 assertThat(sales.getLastTestStatus()).isEqualTo(TestStatus.SUCCESS);
-                assertThat(sales.getPasswordSecret()).isEqualTo("not-an-encrypted-password");
-                assertThat(sales.getVersion()).isEqualTo(3);
+                assertThat(sales.getPasswordSecret()).startsWith(moved);
+                assertThat(sales.getVersion()).isEqualTo(4);
                 assertThat(sales.getTags()).containsExactlyInAnyOrder("sales", "reporting");
-                assertThat(sales.getProperties()).isEqualTo(Map.of("connectTimeout", "10"));
+                assertThat(sales.getProperties()).containsOnlyKeys("connectTimeout", "sslpassword");
+                assertThat(sales.getProperties().get("connectTimeout")).isEqualTo("10");
+                assertThat(sales.getProperties().get("sslpassword")).startsWith(moved);
             });
+            ResolvedConnection resolved = app.getBean(CredentialService.class).resolve(SALES);
+            assertThat(resolved.spec().password()).isEqualTo("fixture-password-of-sales");
+            assertThat(resolved.spec().properties())
+                    .isEqualTo(Map.of("connectTimeout", "10", "sslpassword", "fixture-ssl-passphrase"));
+            assertThat(app.getBean(ConnectionSecrets.class).status())
+                    .extracting(s -> s.current(), s -> s.older(), s -> s.unreadable())
+                    .containsExactly(1L, 0L, 0L);
 
             List<SavedQuery> saved = app.getBean(SavedQueryRepository.class).findAll();
             List<QueryRun> runs = app.getBean(QueryRunRepository.class).findAll();

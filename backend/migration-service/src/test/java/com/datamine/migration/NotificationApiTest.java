@@ -2,6 +2,7 @@ package com.datamine.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.datamine.common.crypto.SecretCipher;
 import com.datamine.common.security.Permission;
 import com.datamine.dialect.DatabaseType;
 import com.datamine.migration.ApiClient.Response;
@@ -97,6 +98,9 @@ class NotificationApiTest {
 
     @Autowired
     MovableClock clock;
+
+    @Autowired
+    SecretCipher cipher;
 
     @Autowired
     WebhookDispatcher dispatcher;
@@ -408,11 +412,11 @@ class NotificationApiTest {
         assertThat(created.get("secret").asString()).startsWith("whsec_").hasSize(49);
         Webhook stored = webhooks.findById(id).orElseThrow();
         assertThat(stored.getUrl())
-                .startsWith("v1:")
+                .startsWith("v2:" + cipher.keyId() + ":")
                 .doesNotContain("127.0.0.1")
                 .doesNotContain(path);
         assertThat(stored.getSecret())
-                .startsWith("v1:")
+                .startsWith("v2:" + cipher.keyId() + ":")
                 .isNotEqualTo(created.get("secret").asString());
 
         assertThat(api.call(

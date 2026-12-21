@@ -33,7 +33,8 @@ releases when the project started (December 2026).
 | Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists) |
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
-| JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets; HMAC-SHA256 webhook signatures |
+| JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures |
+| JDK `java.nio` file locks and `SecureRandom` | 21 | The key file: random secrets made at the first start, written once by whichever service gets the lock, readable by its owner only (POSIX) |
 | JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
 | JDBC (each engine's driver) | 21 | SQL workspace: a statement check with each engine's rules (`ReadOnlySql`, in-house), then a read-only transaction that is always rolled back, `setQueryTimeout`, `setMaxRows` and `Statement.cancel` to stop |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |
@@ -114,5 +115,7 @@ error messages).
 | `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway); `npm start` for UI work |
 
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value
-conversion, transforms) and `datamine-common` (security, errors, token relay, audit client, the AES-GCM cipher
-for secrets).
+conversion, transforms), `datamine-keys` (where each secret comes from: a setting, an environment variable, a
+`_FILE`, or the key file it makes; refuses development and short values before a service starts; used by every
+service and the gateway) and `datamine-common` (security, errors, token relay, audit client, the AES-GCM cipher
+for secrets with key ids, older keys and re-encryption).

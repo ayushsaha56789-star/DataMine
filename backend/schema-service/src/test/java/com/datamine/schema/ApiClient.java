@@ -22,11 +22,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-/** Calls the service over real HTTP with tokens signed like auth-service signs them (development secret). */
+/** Calls the service over real HTTP with tokens signed like auth-service signs them (the test secret in config/application.properties). */
 final class ApiClient {
 
-    static final String JWT_SECRET = "dev-only-jwt-secret-change-me-0123456789abcdef";
-    static final String INTERNAL_KEY = "dev-only-internal-key-change-me";
+    static final String JWT_SECRET = "test-only-jwt-secret-for-the-automated-tests";
+    static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
     private static final NimbusJwtEncoder ENCODER = NimbusJwtEncoder.withSecretKey(JwtClaims.signingKey(JWT_SECRET))
             .algorithm(MacAlgorithm.HS256)

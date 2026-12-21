@@ -1,13 +1,10 @@
 # Settings shared by every DataMine servlet service. Each service imports this file with
 #   spring.config.import: classpath:datamine-common.yml
 #
-# The two secrets below are DEVELOPMENT DEFAULTS ONLY (the services log a warning while they are in use).
-# Anywhere other than your own machine set DATAMINE_JWT_SECRET (32+ characters) and DATAMINE_INTERNAL_KEY,
-# with the same values for every service and the API gateway.
+# The JWT secret and the internal key are not set here: datamine-keys finds them (see datamine.keys.needed in each
+# service's application.yml) and refuses DataMine 1.1's development values.
 datamine:
   security:
-    jwt-secret: ${DATAMINE_JWT_SECRET:dev-only-jwt-secret-change-me-0123456789abcdef}
-    internal-key: ${DATAMINE_INTERNAL_KEY:dev-only-internal-key-change-me}
     issuer: datamine
   connections:
     # Empty: connection-service is found through Eureka. Set a URL to call a fixed address instead.

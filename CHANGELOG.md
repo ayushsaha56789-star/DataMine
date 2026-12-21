@@ -14,11 +14,43 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 * Back up DataMine's own data first: with the scripts, stop DataMine and copy the folder `.runtime/data`; with
   Docker, dump the four databases of `platform-db` ([docs/SETUP.md](docs/SETUP.md#upgrading)). Then `git pull`,
   and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or `docker compose up -d --build`.
+* **DataMine 1.1's development secrets are refused.** If your `.env` or environment still sets
+  `DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY` or `DATAMINE_ENCRYPTION_KEY` to a `dev-only-…` value, remove
+  it (or set a real one): a service with such a value stops and says so. With nothing set, the first service to
+  start makes random keys for this installation and keeps them in its key file, `datamine.keys` in the data folder
+  (`.runtime/data`, or the new `platform-keys` volume in Docker). Back it up with the data from now on.
+* Saved database passwords and webhooks stay readable: those encrypted with the development key move to the new
+  key at the first start, without anyone typing them again. Everyone signs in again once, as the JWT secret
+  changed.
 * Each service brings its own database up to date on its first start and records it there; your connections,
   migrations, users and history stay. Once upgraded, a database is not meant for an older version: to go back,
   restore the backup.
 * The setting `datamine.enum-upkeep.enabled` (1.1) is gone: the change it switched is now one of the numbered
   steps, run once.
+
+### Secrets (phase 16)
+
+* **No secret is shared between installations any more.** The JWT secret, the internal key and the encryption key
+  come from their environment variable, from a file it names (`DATAMINE_JWT_SECRET_FILE` and so on, for Docker
+  and Kubernetes secrets), or else from the installation's key file, which the first service to start makes with
+  random values (readable by its owner only) and the others read. The start scripts and Docker set it up: in
+  Docker it is the `platform-keys` volume, shared by the gateway and the four services.
+* **A service with a development or weak secret does not start.** 1.1's development values are refused, and so
+  are a JWT secret under 32 characters and an internal or encryption key under 16. The message says where the
+  value came from and what to do. Before, the services only logged a warning.
+* **The encryption key can change without losing anything.** Every encrypted value now records the key that
+  encrypted it (`v2:<key id>:…`). New values use the current key; the keys listed in
+  `DATAMINE_ENCRYPTION_OLD_KEYS` still decrypt; and the saved passwords, driver-property secrets, webhook
+  addresses and signing secrets on an older key move to the current one when connection- and migration-service
+  start. Values saved by 1.0 and 1.1 are read with every key, and with 1.1's development key last.
+* **Settings, System shows the encryption keys**: the current key's id, how many connections and webhooks are on
+  it or on an older one, which ones no key here can open, and a "Re-encrypt now" action (permission "Monitor
+  system", recorded in the audit trail). It also warns when connection- and migration-service use different
+  keys, and says when the older keys are no longer needed.
+* New tests: the key file (made once, shared, private, completed when an entry is missing, sixteen services
+  starting together agreeing on one set of keys), every source and its order, the refused values with their
+  messages (also through a real start), key rotation in the cipher, the encryption endpoints of both services,
+  and 1.0.1 and 1.1.0 databases whose passwords and webhooks were saved with the development key.
 
 ### Versioned database changes (phase 15)
 

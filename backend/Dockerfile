@@ -31,7 +31,7 @@ RUN test -n "$SERVICE" || { echo "Build with --build-arg SERVICE=<discovery-serv
       *) echo "Unknown service: $SERVICE"; exit 1 ;; \
     esac \
  && groupadd --system datamine && useradd --system --gid datamine --home-dir /app datamine \
- && mkdir -p /app/data && chown datamine:datamine /app/data \
+ && mkdir -p /app/data /app/keys && chown datamine:datamine /app/data /app/keys && chmod 700 /app/keys \
  && echo "$port" > /app/port \
  && printf '%s\n' '#!/bin/bash' \
       '# Healthy when the service answers /actuator/health with UP (bash only: no curl in the image).' \

@@ -3,6 +3,7 @@ package com.datamine.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
+import com.datamine.common.crypto.SecretCipher;
 import com.datamine.common.data.OldDatabase;
 import com.datamine.dialect.DatabaseType;
 import com.datamine.migration.domain.LoadMode;
@@ -13,9 +14,12 @@ import com.datamine.migration.domain.RunOutcome;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.domain.Validation;
+import com.datamine.migration.domain.Webhook;
 import com.datamine.migration.repository.MigrationLogRepository;
 import com.datamine.migration.repository.MigrationRepository;
 import com.datamine.migration.repository.MigrationRunRepository;
+import com.datamine.migration.repository.WebhookRepository;
+import com.datamine.migration.service.WebhookSecrets;
 
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -126,6 +130,27 @@ class UpgradeTest {
             assertThat(batch.getJobInstance("upgradeCheck", parameters).getInstanceId())
                     .isEqualTo(instance.getInstanceId());
             assertThat(execution.getId()).isPositive();
+
+            // 1.1's webhook, saved with 1.1's development key, was moved to this installation's key at start: its
+            // address and secret read as they were, and nothing is left on an older key
+            SecretCipher cipher = app.getBean(SecretCipher.class);
+            List<Webhook> webhooks = app.getBean(WebhookRepository.class).findAll();
+            if (from10) {
+                assertThat(webhooks).isEmpty();
+            } else {
+                assertThat(webhooks).hasSize(1);
+                Webhook w = webhooks.get(0);
+                assertThat(w.getUrl()).startsWith("v2:" + cipher.keyId() + ":");
+                assertThat(w.getSecret()).startsWith("v2:" + cipher.keyId() + ":");
+                assertThat(cipher.decrypt(w.getUrl(), w.getUid() + ":url"))
+                        .isEqualTo("https://hooks.example.com/datamine/fixture");
+                assertThat(cipher.decrypt(w.getSecret(), w.getUid() + ":secret"))
+                        .isEqualTo("fixture-signing-secret");
+                assertThat(w.getUrlHint()).isEqualTo("hooks.example.com");
+            }
+            assertThat(app.getBean(WebhookSecrets.class).status())
+                    .extracting(s -> s.current(), s -> s.older(), s -> s.unreadable())
+                    .containsExactly(from10 ? 0L : 1L, 0L, 0L);
         }
     }
 }

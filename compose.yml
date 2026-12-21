@@ -1,6 +1,6 @@
 # DataMine in Docker: the six services, the UI and a PostgreSQL for DataMine's own data.
 #
-#   cp .env.example .env            set real secrets in .env (optional on your own machine)
+#   cp .env.example .env            optional: your own settings (secrets are made on the first start)
 #   docker compose up -d --build    first start builds the images (about 5 minutes)
 #   open http://localhost:4200      sign in as admin / Admin@123
 #   docker compose ps | logs -f auth-service | down (keeps data) | down -v (deletes data)
@@ -16,8 +16,11 @@ x-service: &service
 
 x-service-env: &service-env
   EUREKA_URL: http://discovery-server:8761/eureka/
-  DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
-  DATAMINE_INTERNAL_KEY: ${DATAMINE_INTERNAL_KEY:-dev-only-internal-key-change-me}
+  # Secrets: when they are not set in .env, the services share the installation's own random keys, which the first
+  # one to start writes to the platform-keys volume. Back that volume up with platform-data (docs/SETUP.md).
+  DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-}
+  DATAMINE_INTERNAL_KEY: ${DATAMINE_INTERNAL_KEY:-}
+  DATAMINE_KEY_FILE: /app/keys/datamine.keys
   SPRING_PROFILES_ACTIVE: postgres
   DATAMINE_DB_USER: datamine
   DATAMINE_DB_PASSWORD: ${DATAMINE_DB_PASSWORD:-datamine}
@@ -66,6 +69,8 @@ services:
       DATAMINE_ADMIN_PASSWORD: ${DATAMINE_ADMIN_PASSWORD:-Admin@123}
       DATAMINE_TOKEN_TTL: ${DATAMINE_TOKEN_TTL:-8h}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    volumes:
+      - platform-keys:/app/keys
     depends_on: *after-platform
 
   connection-service:
@@ -76,8 +81,11 @@ services:
       <<: *service-env
       DATAMINE_HOST: connection-service
       DATAMINE_CONNECTION_DB_URL: jdbc:postgresql://platform-db:5432/datamine_connections
-      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-dev-only-encryption-key-change-me}
+      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-}
+      DATAMINE_ENCRYPTION_OLD_KEYS: ${DATAMINE_ENCRYPTION_OLD_KEYS:-}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    volumes:
+      - platform-keys:/app/keys
     depends_on: *after-platform
 
   schema-service:
@@ -89,6 +97,8 @@ services:
       DATAMINE_HOST: schema-service
       DATAMINE_SCHEMA_DB_URL: jdbc:postgresql://platform-db:5432/datamine_schema
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    volumes:
+      - platform-keys:/app/keys
     depends_on: *after-platform
 
   migration-service:
@@ -101,10 +111,13 @@ services:
       DATAMINE_MIGRATION_DB_URL: jdbc:postgresql://platform-db:5432/datamine_migrations
       DATAMINE_MIGRATION_MAX_JOBS: ${DATAMINE_MIGRATION_MAX_JOBS:-4}
       # webhook addresses and secrets are encrypted with the same key as saved database passwords
-      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-dev-only-encryption-key-change-me}
+      DATAMINE_ENCRYPTION_KEY: ${DATAMINE_ENCRYPTION_KEY:-}
+      DATAMINE_ENCRYPTION_OLD_KEYS: ${DATAMINE_ENCRYPTION_OLD_KEYS:-}
       DATAMINE_PUBLIC_URL: ${DATAMINE_PUBLIC_URL:-http://localhost:4200}
       DATAMINE_WEBHOOK_ALLOWED_HOSTS: ${DATAMINE_WEBHOOK_ALLOWED_HOSTS:-}
       JAVA_OPTS: -Xmx512m -XX:+UseSerialGC
+    volumes:
+      - platform-keys:/app/keys
     depends_on: *after-platform
 
   api-gateway:
@@ -114,9 +127,12 @@ services:
     environment:
       EUREKA_URL: http://discovery-server:8761/eureka/
       DATAMINE_HOST: api-gateway
-      DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
+      DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-}
+      DATAMINE_KEY_FILE: /app/keys/datamine.keys
       DATAMINE_CORS_ORIGINS: ${DATAMINE_CORS_ORIGINS:-http://localhost:4200,http://127.0.0.1:4200}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
+    volumes:
+      - platform-keys:/app/keys
     ports:
       - "${DATAMINE_GATEWAY_PORT:-8080}:8080"
     depends_on:
@@ -137,3 +153,5 @@ services:
 
 volumes:
   platform-data:
+  # The installation's keys (datamine.keys): without them saved passwords and webhooks cannot be read.
+  platform-keys:

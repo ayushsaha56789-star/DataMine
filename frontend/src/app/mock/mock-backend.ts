@@ -3105,6 +3105,50 @@ on('GET', '/system/health', ({ user }) => {
   };
 });
 
+// Encryption keys (Settings > System). The demo's values are all on its one key; registered before
+// /connections/:id so that "encryption" is not read as a connection id.
+const DEMO_KEY_ID = 'dEmO4kEy';
+const keyStatus = (items: number) => ({
+  keyId: DEMO_KEY_ID,
+  olderKeys: 0,
+  current: items,
+  older: 0,
+  unreadable: 0,
+  unreadableNames: [],
+});
+on('GET', '/connections/encryption', ({ user }) => {
+  need(user, 'SYSTEM_MONITOR');
+  return keyStatus(S.connections.length);
+});
+on('POST', '/connections/encryption/re-encrypt', ({ user }) => {
+  need(user, 'SYSTEM_MONITOR');
+  audit(
+    user.username,
+    'connection-service',
+    'ENCRYPTION_REENCRYPT',
+    'connections',
+    'SUCCESS',
+    `0 connections moved to key ${DEMO_KEY_ID}`,
+  );
+  return { moved: 0, status: keyStatus(S.connections.length) };
+});
+on('GET', '/integrations/encryption', ({ user }) => {
+  need(user, 'SYSTEM_MONITOR');
+  return keyStatus(webhooksList().length);
+});
+on('POST', '/integrations/encryption/re-encrypt', ({ user }) => {
+  need(user, 'SYSTEM_MONITOR');
+  audit(
+    user.username,
+    'migration-service',
+    'ENCRYPTION_REENCRYPT',
+    'webhooks',
+    'SUCCESS',
+    `0 webhooks moved to key ${DEMO_KEY_ID}`,
+  );
+  return { moved: 0, status: keyStatus(webhooksList().length) };
+});
+
 // Connections & explorer
 on('GET', '/connections/types', () => DEFAULT_CONNECTION_TYPES);
 on('GET', '/connections/stats', ({ user }) => {

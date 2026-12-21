@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phase 15 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 and 16 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -43,8 +43,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 12 | Data compare: source and target row by row | DONE | 24fc10c |
 | 13 | SQL workspace (read-only queries) | DONE | 22873dc |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
-| 15 | Versioned database changes (Flyway) | DONE | |
-| 16 | Secrets: own keys per installation, key rotation | PLANNED (1.2) | |
+| 15 | Versioned database changes (Flyway) | DONE | fffeb8c |
+| 16 | Secrets: own keys per installation, key rotation | DONE | |
 | 17 | UI unit and component tests | PLANNED (1.2) | |
 | 18 | Sessions: short-lived tokens, refresh, revocation | PLANNED (1.2) | |
 | 19 | Passwords and sign-in protection | PLANNED (1.2) | |
@@ -65,8 +65,9 @@ scheduling, notifications and data comparison come in release 1.1.
 | schema-service | 8083 | Type-mapping matrix, custom mapping rules, plan (compare + DDL), apply, history | mapping rules, sync runs |
 | migration-service | 8084 | Spring Batch jobs, transforms, progress, logs, stop/restart, validation, stats, preview | migrations, table tasks, logs, Batch metadata |
 
-Shared libraries: **datamine-dialect** (the engine built in Phase 1, no Spring) and **datamine-common**
-(security filter, permission model, error format, token relay, audit client).
+Shared libraries: **datamine-dialect** (the engine built in Phase 1, no Spring), **datamine-common**
+(security filter, permission model, error format, token relay, audit client, encryption) and, from Phase 16,
+**datamine-keys** (where each secret comes from, and the key file each installation makes).
 
 Design rules:
 
@@ -392,7 +393,7 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   with new ones; the backend's 250 tests; and the API and browser tests on a 1.1.0 stack upgraded in place (Docker
   in CI).
 
-**Phase 16 — Secrets (backlog 1.3).**
+**Phase 16 — Secrets (backlog 1.3; DONE, 21 December 2026; details in [PHASES.md](PHASES.md)).**
 * The JWT secret, the internal key and the encryption key come from environment variables, from files
   (`DATAMINE_*_FILE`, for Docker and Kubernetes secrets) or, when neither is set, from a key file with random
   values that the first service to start creates and the others share (the start scripts and Docker set this up).
@@ -402,7 +403,14 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   administrator's action. This covers saved database passwords, and the webhook addresses and secrets.
   Installations that used the development key move to their own on the upgrade, without typing anything again.
 * Done when: a start with a development or weak secret fails with a clear message, two installations never share
-  a key by default, and the encryption key can be changed without losing a saved password or webhook.
+  a key by default, and the encryption key can be changed without losing a saved password or webhook. Checked by:
+  `SecretsEnvironmentPostProcessorTest` (19 tests: each source and its order, refused values with Spring Boot's
+  report, 16 services starting at once that agree on one key file, a key file that cannot be read or written);
+  `SecretCipherTest` (rotation, key ids, 1.1 values); `EncryptionApiTest` in connection- and migration-service
+  (values under the development key, an older key and a lost key: status, re-encryption, permissions); the
+  `UpgradeTest`s, whose 1.0.1 and 1.1.0 rows are now encrypted with 1.1's development key and read back after the
+  move; the backend's 279 tests; and a 1.1.0 stack upgraded in place (18 saved passwords moved to its own key at
+  the first start), then the API and browser tests on it, and a key change as SETUP.md describes it.
 
 **Phase 17 — UI unit tests (backlog 4.1).**
 * Angular's unit-test builder with Vitest: the core services (sign-in, the API client, recent items, theme), the

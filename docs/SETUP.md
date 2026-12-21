@@ -9,8 +9,9 @@ Three ways to run it. Pick one:
 | [C. Docker Compose](#c-docker-compose) | A shared server, or no Java/Node on the machine | Docker with Compose v2 |
 
 Then add [sample databases](#sample-databases) to migrate between, [try it](#try-it-in-five-minutes), and
-[run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools). For a new
-version of DataMine, see [Upgrading](#upgrading).
+[run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools). Where DataMine's
+secrets come from and how to change its keys: [Secrets and keys](#secrets-and-keys). For a new version of
+DataMine, see [Upgrading](#upgrading).
 
 ## Install the tools
 
@@ -158,13 +159,13 @@ What runs where:
 | Eureka dashboard (registered services) | http://localhost:8761 |
 | Swagger UI per service | http://localhost:8081/swagger-ui.html (auth), 8082 (connections), 8083 (schema), 8084 (migrations) |
 
-Files: logs in `.runtime/logs`, process ids in `.runtime/pids`, DataMine's data (H2) in `.runtime/data`. Delete
-`.runtime/data` (while stopped) to start from scratch. `DATAMINE_RUNTIME_DIR` moves the whole folder.
+Files: logs in `.runtime/logs`, process ids in `.runtime/pids`, DataMine's data (H2) and its keys
+(`datamine.keys`) in `.runtime/data`. Delete `.runtime/data` (while stopped) to start from scratch.
+`DATAMINE_RUNTIME_DIR` moves the whole folder.
 
 **Settings.** Copy [.env.example](../.env.example) to `.env` and fill in what you need; the scripts and Docker
-Compose both read it. On your own machine nothing is required. Anywhere else set the three secrets
-(`DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY`, `DATAMINE_ENCRYPTION_KEY`). All settings:
-[README](../README.md#settings).
+Compose both read it. Nothing is required: DataMine makes its own secrets on the first start
+([Secrets and keys](#secrets-and-keys)). All settings: [README](../README.md#settings).
 
 **DataMine's own data on PostgreSQL** instead of H2 (for a shared setup): create four databases
 (`datamine_auth`, `datamine_connections`, `datamine_schema`, `datamine_migrations`), then start with
@@ -184,7 +185,7 @@ connection-service, schema-service, migration-service and api-gateway; and `cd f
 ## C. Docker Compose
 
 ```bash
-cp .env.example .env               # optional on your own machine; set real secrets on a server
+cp .env.example .env               # optional: your own settings
 docker compose up -d --build       # first time: builds six service images and the UI (about 5 minutes)
 docker compose ps                  # wait until everything is "healthy"
 ```
@@ -192,15 +193,16 @@ docker compose ps                  # wait until everything is "healthy"
 Open **http://localhost:4200**, sign in as **admin / Admin@123**.
 
 [compose.yml](../compose.yml) runs the six services, the UI (nginx, which also forwards `/api` to the gateway) and
-a PostgreSQL for DataMine's own data (volume `platform-data`). Published ports: 4200 (UI), 8080 (gateway), 8761
-(Eureka); change them in `.env`.
+a PostgreSQL for DataMine's own data (volume `platform-data`). The installation's keys are in the volume
+`platform-keys`, made on the first start and shared by the gateway and the services. Published ports: 4200 (UI),
+8080 (gateway), 8761 (Eureka); change them in `.env`.
 
 | Task | Command |
 |---|---|
 | Logs of one service | `docker compose logs -f migration-service` |
 | Update after `git pull` | `docker compose up -d --build` |
 | Stop (keep data) / start again | `docker compose down` / `docker compose up -d` |
-| Delete everything, data included | `docker compose down -v` |
+| Delete everything, data and keys included | `docker compose down -v` |
 
 **Reaching your databases from the containers.** Inside a container `localhost` is the container itself. For a
 database on the same machine use the host `host.docker.internal` (it works on Linux too: compose.yml maps it).
@@ -209,15 +211,54 @@ Databases elsewhere are reached by their usual name or address.
 **Linux:** if `docker` says "permission denied", add yourself to the docker group once:
 `sudo usermod -aG docker $USER`, then sign out and in again.
 
+## Secrets and keys
+
+DataMine has three secrets: the **JWT secret** signs sign-in tokens, the **internal key** lets the services call
+each other, and the **encryption key** encrypts saved database passwords and webhook addresses and secrets
+(AES-256-GCM). Every service and the gateway need the same values. For each one, the first of these wins:
+
+1. its environment variable: `DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY`, `DATAMINE_ENCRYPTION_KEY`;
+2. a file named by the same variable with `_FILE` added, such as `DATAMINE_JWT_SECRET_FILE=/run/secrets/jwt`
+   (Docker and Kubernetes secrets);
+3. the installation's **key file**, `datamine.keys` in the data folder (`.runtime/data` with the scripts, the
+   volume `platform-keys` in Docker; `DATAMINE_KEY_FILE` moves it). The first service to start makes it with
+   random values, readable by its owner only, and the others read it. So nothing needs to be set, and two
+   installations never share a key.
+
+DataMine 1.1's development values (`dev-only-…`) are refused, and so are a JWT secret under 32 characters and an
+internal or encryption key under 16: the service stops and its log says where the value came from and what to
+do. Each service logs where its secrets came from, never the values.
+
+**Keep the key file with the data.** Without its encryption key, saved passwords and webhooks cannot be read:
+back it up whenever you back up the data (see [Upgrading](#upgrading)), and keep the copy private.
+
+**Changing the encryption key.** Every encrypted value records the id of the key that encrypted it, so the key can
+change without losing anything:
+
+1. Make a new key: `openssl rand -base64 32`.
+2. In the key file, move the value of `encryption-key` to `encryption-old-keys` (separate several with commas) and
+   put the new key in `encryption-key`. With variables instead: set `DATAMINE_ENCRYPTION_KEY` to the new key and
+   `DATAMINE_ENCRYPTION_OLD_KEYS` to the old one (a key file's own key counts as an old key by itself).
+3. Restart DataMine. connection-service and migration-service move every saved value to the new key at start.
+4. Settings, System, "Encryption keys" shows how many connections and webhooks are on the current key and on an
+   older one; "Re-encrypt now" moves what is left. When nothing is on an older key, remove the old keys.
+
+A value saved with a key DataMine no longer has cannot be read: Settings, System names the connections and webhooks
+concerned. Add that key to the old keys and restart, or enter those passwords and addresses again.
+
+Changing the **JWT secret** (in the key file or the variable, then restart everything) signs everyone out.
+Changing the **internal key** needs a restart of every service.
+
 ## Upgrading
 
-First **back up DataMine's own data**. With the scripts: stop DataMine and copy the folder `.runtime/data`. With
-Docker, while it runs:
+First **back up DataMine's own data and its keys**. With the scripts: stop DataMine and copy the folder
+`.runtime/data` (the key file is in it). With Docker, while it runs:
 
 ```bash
 for db in auth connections schema migrations; do
   docker compose exec -T platform-db pg_dump -U datamine -Fc "datamine_$db" > "datamine_$db.dump"
 done
+docker compose exec -T auth-service cat /app/keys/datamine.keys > datamine.keys && chmod 600 datamine.keys
 ```
 
 Then `git pull`, and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or
@@ -232,6 +273,12 @@ leaves what it has. A service whose tables do not match its code does not start:
 To go back to an earlier version, restore the backup, with DataMine's services stopped: put the copied folder
 back, or for each database `docker compose exec -T platform-db pg_restore -U datamine --clean --if-exists -d
 datamine_<name> < datamine_<name>.dump`. A database a newer version has changed is not meant for an older one.
+The keys go back with `docker compose exec -T auth-service sh -c 'umask 077 && cat > /app/keys/datamine.keys'
+< datamine.keys`, then restart the services.
+
+**From 1.1 to 1.2.** 1.1's development secrets are refused: remove any `dev-only-…` value from `.env` or the
+environment (with nothing set, DataMine makes its own keys). Saved passwords and webhooks encrypted with the
+development key move to the new key at the first start, and everyone signs in again once.
 
 **Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
 migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
@@ -300,8 +347,10 @@ More in [tests/README.md](../tests/README.md).
 | "this Node.js cannot build the UI" | Install Node.js 24 LTS. An older Node can still serve a UI that was built elsewhere |
 | A page says a service is "not running or not registered yet" (503) | Right after a start the services register with Eureka for up to a minute; `start` waits for this. Later: `scripts/status.sh`, then the service's log in `.runtime/logs` |
 | Sign-in fails with "does not accept requests from ..." (403) | You opened the UI from an address the gateway does not know, through the development server (`npm start`). Use `scripts/start.sh` (no such limit), or add the address to `DATAMINE_CORS_ORIGINS` |
-| "Enter the password again" on a saved connection | `DATAMINE_ENCRYPTION_KEY` changed since it was saved: edit the connection and type the password |
-| A webhook's deliveries fail with "cannot be read" | `DATAMINE_ENCRYPTION_KEY` of migration-service changed since the webhook was saved: edit the webhook, enter its address again and make a new secret |
+| A service stops: "… is DataMine 1.1's development value" or "… is too short" | Remove that value from `.env` or the environment, so that DataMine uses its key file, or set a longer one (`openssl rand -base64 48`). The message says where the value came from |
+| "Enter the password again" on a saved connection | It was saved with an encryption key this installation does not have: add that key to `DATAMINE_ENCRYPTION_OLD_KEYS` and restart, or edit the connection and type the password ([Secrets and keys](#secrets-and-keys)) |
+| A webhook's deliveries fail with "cannot be read" | The same for a webhook: add the old key and restart, or edit the webhook, enter its address again and make a new secret |
+| Every request answers 401 after a restart, or Settings, System shows "Two different encryption keys" | The gateway and the services do not read the same secrets: give them the same `DATAMINE_DATA_DIR` or `DATAMINE_KEY_FILE` (the scripts do), or the same variables |
 | A webhook address is refused: "on a private or local network" | Webhooks may only reach public addresses. For a receiver inside your network, list its host or range in `DATAMINE_WEBHOOK_ALLOWED_HOSTS` (for example `hooks.corp.example,10.20.0.0/16`) and restart migration-service |
 | Links in Slack or Teams messages point to `localhost` | Set `DATAMINE_PUBLIC_URL` to the address people open DataMine at |
 | Docker: "permission denied ... docker.sock" (Linux) | `sudo usermod -aG docker $USER`, then sign out and in |
