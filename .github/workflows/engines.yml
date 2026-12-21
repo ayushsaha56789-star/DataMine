@@ -50,7 +50,9 @@ jobs:
         with:
           node-version: '24'
       - name: Start DataMine (backend only)
-        run: scripts/start.sh --no-ui
+        env:
+          NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
+        run: .github/scripts/noted.sh "start.sh" scripts/start.sh --no-ui
       - name: Wait until every sample is loaded
         run: |
           for s in postgres oracle sqlserver db2; do
@@ -95,7 +97,7 @@ jobs:
           done
           docker logs datamine-sample-sqlserver-seed 2>&1 | tail -n 15 | note "SQL Server sample load"
           docker exec datamine-sample-db2 cat /tmp/datamine-sample.log 2>/dev/null | grep -E "SQL[0-9]+[NW]|DB2[0-9]+|error" | tail -n 25 | note "Db2 sample load, problems"
-          grep -hE "ERROR|Exception" .runtime/logs/*.log 2>/dev/null | grep -v "dev-only" | tail -n 30 | note "DataMine errors"
+          grep -hE "ERROR|Exception" .runtime/logs/*.log 2>/dev/null | tail -n 30 | note "DataMine errors"
           scripts/stop.sh || true
       - name: Keep the logs
         if: failure()
