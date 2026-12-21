@@ -18,14 +18,14 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 0.2 | ✅ Run the Oracle, SQL Server and Db2 samples and the full 4 × 4 cross-engine test (done in 1.0.1) | P0 | M |
 | 0.3 | ✅ Run the PowerShell scripts on Windows, and the shell scripts on macOS (done in 1.0.1) | P0 | S |
 | 1.1 | ✅ Continuous integration (GitHub Actions) (done in 1.0.1) | P1 | S–M |
-| 1.2 | Versioned database changes with Flyway | P1 | M |
-| 1.3 | Secrets: refuse development values, secret files, key rotation | P1 | M |
-| 1.4 | Short-lived tokens with refresh and revocation | P1 | M–L |
-| 1.5 | First sign-in password change, password history | P1 | S |
-| 1.6 | Sign-in rate limiting instead of only account locks | P1 | S–M |
-| 1.7 | TLS everywhere and security headers | P1 | M |
-| 1.8 | Retention and backups (audit trail, migration logs, platform database) | P1 | S–M |
-| 1.9 | Observability: metrics, tracing, structured logs, alerts | P1 | M |
+| 1.2 | Versioned database changes with Flyway (planned in 1.2, phase 15) | P1 | M |
+| 1.3 | Secrets: refuse development values, secret files, key rotation (planned in 1.2, phase 16) | P1 | M |
+| 1.4 | Short-lived tokens with refresh and revocation (planned in 1.2, phase 18) | P1 | M–L |
+| 1.5 | First sign-in password change, password history (planned in 1.2, phase 19) | P1 | S |
+| 1.6 | Sign-in rate limiting instead of only account locks (planned in 1.2, phase 19) | P1 | S–M |
+| 1.7 | TLS everywhere and security headers (planned in 1.2, phase 20) | P1 | M |
+| 1.8 | Retention and backups (audit trail, migration logs, platform database) (planned in 1.2, phase 21) | P1 | S–M |
+| 1.9 | Observability: metrics, tracing, structured logs, alerts (planned in 1.2, phase 22) | P1 | M |
 | 2.1 | Highly available migration runner | P2 | L |
 | 2.2 | Faster copies: split big tables, native bulk loading | P2 | L |
 | 2.3 | Consistent reads for tables without a primary key | P2 | M |
@@ -40,7 +40,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 3.6 | More data types (intervals, arrays, spatial, user-defined) | P3 | M–L |
 | 3.7 | Change data capture: keep the target in sync after the first copy | P3 | XL |
 | 3.8 | More engines (MySQL / MariaDB first, then cloud warehouses) | P3 | L each |
-| 4.1 | UI unit and component tests | P1 | M |
+| 4.1 | UI unit and component tests (planned in 1.2, phase 17) | P1 | M |
 | 4.2 | Accessibility review and translations | P2 | M |
 | 4.3 | API contract checks and generated client types | P2 | S–M |
 | 4.4 | Load, soak and failure tests | P2 | M |
@@ -53,7 +53,8 @@ Suggested releases:
 * **1.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): productivity. 3.3 and 3.4, 2.4 as a row-by-row
   comparison, and new work: insert-or-update and incremental copies (a first step towards 3.7, done in phase 9),
   a read-only SQL workspace (done in phase 13), search, bulk actions, shortcuts and reports (done in phase 14).
-* **1.2**: 1.2 to 1.9 and 4.1 (ready for a shared environment).
+* **1.2** (in progress, see [PLAN.md](PLAN.md) section 5): 1.2 to 1.9 and 4.1, ready for a shared environment,
+  as phases 15 to 22.
 * **1.3**: the rest of section 2 and 4.2 to 4.5 (scale, reliability).
 * **2.0**: the rest of section 3, chosen by what users ask for.
 

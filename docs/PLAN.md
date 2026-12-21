@@ -1,9 +1,10 @@
 # DataMine — Project Plan
 
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
-Version 2.0, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
+Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
-productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. Decisions confirmed (section 8).
+productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
+environment (phases 15 to 22, section 5). Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -42,6 +43,14 @@ scheduling, notifications and data comparison come in release 1.1.
 | 12 | Data compare: source and target row by row | DONE | 24fc10c |
 | 13 | SQL workspace (read-only queries) | DONE | 22873dc |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
+| 15 | Versioned database changes (Flyway) | PLANNED (1.2) | |
+| 16 | Secrets: own keys per installation, key rotation | PLANNED (1.2) | |
+| 17 | UI unit and component tests | PLANNED (1.2) | |
+| 18 | Sessions: short-lived tokens, refresh, revocation | PLANNED (1.2) | |
+| 19 | Passwords and sign-in protection | PLANNED (1.2) | |
+| 20 | Encryption in transit and security headers | PLANNED (1.2) | |
+| 21 | Retention and backups | PLANNED (1.2) | |
+| 22 | Observability: metrics, traces, logs, alerts | PLANNED (1.2) | |
 
 ## 3. Architecture
 
@@ -347,6 +356,114 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
   checks, among them the report and its CSV, the palette's search and recent items, shortcuts, the connection
   filter and a bulk delete) and `MigrationBulkApiTest` (filters, a result per migration, resume, permissions,
   validation).
+
+### Release 1.2 — ready for a shared environment (phases 15 to 22, PLANNED)
+Make DataMine safe to run for a team on a shared server: its own database changes under version control, no
+well-known secrets, sessions that can be ended, passwords nobody else chose, encrypted traffic, bounded storage
+with backups, and the means to see what it is doing. This is the hardening backlog's P1 part (backlog 1.2 to 1.9
+and 4.1). Flyway comes first, because the later phases add tables and columns, each as a new numbered script.
+
+| Phase | Name | What users get |
+|---|---|---|
+| 15 | Versioned database changes | Every service's tables created and upgraded by numbered Flyway scripts (H2 and PostgreSQL) and checked against the code at start; databases made by 1.0 and 1.1 upgrade in place with their data |
+| 16 | Secrets | No well-known secrets: each installation gets its own keys on the first start (or takes them from environment variables or secret files), development keys are refused, and saved passwords and webhook secrets move to a new encryption key without being typed again |
+| 17 | UI unit tests | Unit and component tests for the UI's logic (Vitest), run in seconds locally and in CI |
+| 18 | Sessions | Sign-in tokens that last minutes, renewed through a cookie scripts cannot read; signing out, disabling a user or changing a password or role ends their sessions within a minute; a list of your sessions with "sign out everywhere" |
+| 19 | Passwords and sign-in protection | A new password at the first sign-in for accounts someone else set up (the first admin included), recent passwords refused, and sign-in attempts limited per address, so nobody can lock another user out by guessing |
+| 20 | Encryption in transit and security headers | HTTPS for the UI and the API (your certificate or a generated one), optional TLS between the services, and browser protection headers (Content-Security-Policy, HSTS and others) |
+| 21 | Retention and backups | Audit trail, logs and history kept for a set time and archived before deletion, and backup and restore for DataMine's own databases, practised in CI |
+| 22 | Observability | Metrics for Prometheus (DataMine's own included), one trace across the gateway and the services, JSON logs with the trace id, and an optional Grafana dashboard with alerts |
+
+**Phase 15 — Versioned database changes (backlog 1.2).**
+* Flyway in auth-, connection-, schema- and migration-service, with scripts for H2 (the default file databases)
+  and PostgreSQL (the `postgres` profile and Docker). `V1` creates the 1.1 tables, Spring Batch's included (from
+  Spring Batch's own scripts, instead of the service's `BatchSchema`); every later change is a new numbered script.
+* Databases made by Hibernate in 1.0 and 1.1 are brought to `V1` in place on the first start: what an older
+  version lacked is added, the history is recorded, and the data stays.
+* Hibernate only validates (`ddl-auto: validate`): a service whose tables do not match its code refuses to start
+  and names the table and the column.
+* Done when: a new database is built only by Flyway on H2 and on PostgreSQL, copies of real 1.0.1 and 1.1.0
+  databases upgrade without loss, a deliberate mismatch stops the service with a clear message, and the API,
+  browser and Docker tests pass on the new schema.
+
+**Phase 16 — Secrets (backlog 1.3).**
+* The JWT secret, the internal key and the encryption key come from environment variables, from files
+  (`DATAMINE_*_FILE`, for Docker and Kubernetes secrets) or, when neither is set, from a key file with random
+  values that the first service to start creates and the others share (the start scripts and Docker set this up).
+  The development values of 1.1 are refused, and so are keys that are too short.
+* Key rotation: every encrypted value records the key that encrypted it. A new key encrypts; older keys, listed
+  in `DATAMINE_ENCRYPTION_OLD_KEYS`, still decrypt; values are re-encrypted with the new key at start and by an
+  administrator's action. This covers saved database passwords, and the webhook addresses and secrets.
+  Installations that used the development key move to their own on the upgrade, without typing anything again.
+* Done when: a start with a development or weak secret fails with a clear message, two installations never share
+  a key by default, and the encryption key can be changed without losing a saved password or webhook.
+
+**Phase 17 — UI unit tests (backlog 4.1).**
+* Angular's unit-test builder with Vitest: the core services (sign-in, the API client, recent items, theme), the
+  formatting helpers, `db-meta.ts` (JDBC URLs), `sql-text.ts` (statements and tokens), the password rules, and
+  the components with logic (the transform editor, the migration and connection forms, the command palette),
+  with the demo backend as the test double where a component needs data.
+* A step in CI's UI job. From here on, each phase adds unit tests for its own UI logic.
+* Done when: the core UI logic is covered and the tests run in seconds, locally and in CI.
+
+**Phase 18 — Sessions (backlog 1.4).**
+* Access tokens valid for 15 minutes and kept in memory only, not in `localStorage`. A refresh token in an
+  `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS) renews them; it is replaced on every use, and an old
+  one used again ends that session (a sign of theft). Tabs share one renewal, so several open tabs do not trip it.
+* Revocation: each user has a token version, raised when they sign out everywhere, are disabled or deleted, or
+  their password, roles or a role's permissions change. The gateway checks it, cached for at most 30 seconds.
+* Profile → Sessions: where you are signed in (browser, address, last use), to sign out one session or all;
+  administrators can end a user's sessions.
+* API clients and the tests keep working: sign-in still returns the access token, and the test client renews it.
+* Done when: disabling a user or changing their role takes effect within a minute, no long-lived credential is
+  readable from JavaScript, and the browser test renews a session, signs out everywhere and sees the old
+  session refused.
+
+**Phase 19 — Passwords and sign-in protection (backlog 1.5 and 1.6).**
+* Accounts whose password someone else chose (created or reset by an administrator, and the first admin while it
+  has the default password) must choose a new one at the next sign-in; until then only that page works, and the
+  API refuses everything else.
+* The last five passwords cannot be used again.
+* Sign-in requests are limited per client address at the gateway, and other requests per user; the answer is
+  `429` with `Retry-After`. Instead of locking an account for everyone after five wrong passwords, sign-in slows
+  down for that account from that address only, with growing delays, and repeated failures go into the audit
+  trail.
+* Done when: no account works with a password someone else chose, a script hammering the sign-in gets `429`
+  quickly, and a user is not locked out by someone else's guesses.
+
+**Phase 20 — Encryption in transit and security headers (backlog 1.7).**
+* HTTPS at the edge: the UI container (nginx) serves HTTPS with your certificate, or one it generates on the
+  first start, and sends HTTP on to HTTPS; the local start scripts can do the same.
+* Optional TLS between the services (Spring Boot SSL bundles and a private certificate authority made by a
+  script), so the internal key and database credentials never cross a network in clear.
+* Headers for the browser: Content-Security-Policy (scripts only from DataMine itself), Strict-Transport-Security
+  over HTTPS, Referrer-Policy, Permissions-Policy, frame-ancestors and X-Content-Type-Options, on the UI and the
+  API.
+* Done when: with TLS on, no credential or token crosses a network unencrypted (checked in Docker in CI), and a
+  security-header check of the UI and the API passes in CI.
+
+**Phase 21 — Retention and backups (backlog 1.8).**
+* Retention, set on the System page or in settings: for example the audit trail 365 days, migration logs 90,
+  finished Spring Batch records 30, webhook deliveries 30. A nightly clean-up in each service first writes what it
+  removes to a compressed archive (JSON lines).
+* Backups of DataMine's own databases: scripts for both systems (an online H2 backup, no stop needed, and
+  `pg_dump` for PostgreSQL), a scheduled backup service in Docker that keeps a set number of copies, and restore
+  steps in the setup guide.
+* Done when: storage stays bounded (old records are archived, then removed, in a test) and CI restores a backup
+  into an empty platform, on H2 and in Docker, and finds the data.
+
+**Phase 22 — Observability (backlog 1.9).**
+* Metrics for Prometheus on every service, with DataMine's own: rows copied per second, migrations by status,
+  failed runs, compare differences, schema applies, sign-in failures, webhook failures, queries run.
+* Tracing with Micrometer and OpenTelemetry: one trace from the gateway through the services, its id in every log
+  line and in error responses (the UI shows it as the reference), sent to any OTLP collector that is configured.
+* JSON logs when wanted (`DATAMINE_LOG_FORMAT=json`).
+* An optional `compose.observability.yml`: Prometheus, Grafana with a DataMine dashboard and alert rules (a
+  service down, a migration failed, the error rate), and Jaeger for traces.
+* Done when: a failed migration raises an alert and can be followed from the UI click to the database call, and
+  CI checks the metrics and the trace id.
+
+The release ends with version 1.2.0, its notes in `CHANGELOG.md` with upgrade steps, and the tag `v1.2.0`.
 
 Estimates are working time and assume no major surprises; each phase is committed and pushed when verified.
 

@@ -3,6 +3,12 @@
 What changed in each version of DataMine. The details of how each part was built and checked are in
 [docs/PHASES.md](docs/PHASES.md); what is still to come is in [docs/BACKLOG.md](docs/BACKLOG.md).
 
+## Unreleased (1.2.0, in progress)
+
+Release 1.2 makes DataMine ready for a shared environment: versioned database changes, its own secrets per
+installation, short sessions that can be ended, password rules, encrypted traffic, retention and backups, and
+metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
+
 ## 1.1.0 (18 December 2026)
 
 Makes everyday work faster, and lets DataMine keep data in step on its own: insert-or-update and incremental

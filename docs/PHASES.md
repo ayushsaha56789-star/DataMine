@@ -16,10 +16,19 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 1.0.1 | Release: checks on GitHub, all four engines in all 16 directions, Windows, macOS and Docker proven | ✅ Done |
 | 9 | Keep targets in sync: insert-or-update, incremental copies (release 1.1) | ✅ Done |
 | 10 | Schedules and run history (release 1.1) | ✅ Done |
-| 11 | Notifications: in the app and webhooks (release 1.1) | ⏳ Planned |
-| 12 | Data compare: source and target row by row (release 1.1) | ⏳ Planned |
-| 13 | SQL workspace, read-only (release 1.1) | ⏳ Planned |
-| 14 | Faster everyday work: search, bulk actions, shortcuts, reports (release 1.1) | ⏳ Planned |
+| 11 | Notifications: in the app and webhooks (release 1.1) | ✅ Done |
+| 12 | Data compare: source and target row by row (release 1.1) | ✅ Done |
+| 13 | SQL workspace, read-only (release 1.1) | ✅ Done |
+| 14 | Faster everyday work: search, bulk actions, shortcuts, reports (release 1.1) | ✅ Done |
+| 1.1.0 | Release: productivity (phases 9 to 14), tag `v1.1.0` | ✅ Done |
+| 15 | Versioned database changes with Flyway (release 1.2) | ⏳ Planned |
+| 16 | Secrets: own keys per installation, key rotation (release 1.2) | ⏳ Planned |
+| 17 | UI unit and component tests (release 1.2) | ⏳ Planned |
+| 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ⏳ Planned |
+| 19 | Passwords and sign-in protection (release 1.2) | ⏳ Planned |
+| 20 | Encryption in transit and security headers (release 1.2) | ⏳ Planned |
+| 21 | Retention and backups (release 1.2) | ⏳ Planned |
+| 22 | Observability: metrics, traces, logs, alerts (release 1.2) | ⏳ Planned |
 
 ---
 
