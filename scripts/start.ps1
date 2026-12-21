@@ -158,9 +158,10 @@ if ($withUi) {
 }
 
 Write-Title 'Ready'
+$first = if ($env:DATAMINE_ADMIN_PASSWORD) { 'with DATAMINE_ADMIN_PASSWORD' } else { 'with Admin@123, then choose your own' }
 if ($withUi) {
-    Write-Info "Open http://localhost:$UiPort and sign in as admin / Admin@123 (first start; change it afterwards)."
+    Write-Info "Open http://localhost:$UiPort and sign in as admin (the first time $first)."
 } else {
-    Write-Info 'API gateway: http://localhost:8080 (sign in with POST /api/auth/login as admin / Admin@123).'
+    Write-Info "API gateway: http://localhost:8080 (sign in as admin, the first time ${first}: docs/API.md)."
 }
 Write-Info 'Status: .\scripts\status.ps1   Stop: .\scripts\stop.ps1'

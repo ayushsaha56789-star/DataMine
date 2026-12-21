@@ -3,6 +3,7 @@ package com.datamine.common.security;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /** Claim names and signing key shared by the token issuer (auth-service) and every token consumer. */
 public final class JwtClaims {
@@ -31,6 +32,15 @@ public final class JwtClaims {
      * permissions, password, disabling) raise the version, and the gateway refuses tokens with an older one.
      */
     public static final String TOKEN_VERSION = "ver";
+    /**
+     * Set while the user's password is one someone else chose (an administrator, or the built-in default). Such a
+     * token works only for changing it ({@link #PASSWORD_CHANGE_PATHS}); every other request is refused.
+     */
+    public static final String MUST_CHANGE_PASSWORD = "chpw";
+
+    /** What a token with {@link #MUST_CHANGE_PASSWORD} may do: who am I, change the password, sign out. */
+    public static final List<String> PASSWORD_CHANGE_PATHS =
+            List.of("GET /api/auth/me", "POST /api/auth/change-password", "POST /api/auth/logout");
 
     /** HS256 needs a key of at least 256 bits. */
     public static final int MIN_SECRET_BYTES = 32;

@@ -79,7 +79,7 @@ class UpgradeTest {
                             "select \"version\" from \"flyway_schema_history\""
                                     + " where \"success\" and \"version\" is not null order by \"installed_rank\"",
                             String.class))
-                    .containsExactly("0", "1", "1.1", "2");
+                    .containsExactly("0", "1", "1.1", "2", "3");
 
             // the old rows, read through Hibernate
             UserRepository users = app.getBean(UserRepository.class);
@@ -96,6 +96,15 @@ class UpgradeTest {
             // 1.2's sessions: nobody is signed in yet, and every token version starts at 0
             assertThat(users.findAll()).extracting(UserAccount::getTokenVersion).containsOnly(0);
             assertThat(app.getBean(UserSessionRepository.class).count()).isZero();
+            // 1.2's passwords: nobody must change theirs yet (signing in with the built-in one will ask), no history,
+            // and no waits: the old lock is gone with its columns
+            assertThat(users.findAll())
+                    .extracting(UserAccount::isMustChangePassword)
+                    .containsOnly(false);
+            assertThat(jdbc.queryForObject("select count(*) from password_history", Integer.class))
+                    .isZero();
+            assertThat(jdbc.queryForObject("select count(*) from sign_in_failure", Integer.class))
+                    .isZero();
 
             RoleRepository roles = app.getBean(RoleRepository.class);
             // ADMIN gets every permission at each start: values 1.0's enum columns refused included

@@ -11,7 +11,9 @@ Conventions
 * Errors are RFC 7807 problem details:
   `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" } }`
   (`errors` only on validation failures). 401 = not signed in, token expired, or its session ended (renew it, below);
-  403 = missing permission.
+  403 = missing permission, or a password to choose first (below).
+* `429` = too many requests or sign-in attempts: wait the seconds in the `Retry-After` header (also
+  `retryAfterSeconds` in the body), then send it again. Nothing was done.
   The gateway answers 503 with a readable `detail` (e.g. "connection-service is not running ...") when the service
   behind a path is not running, and 404 for paths no service owns.
 * Paged lists take `?page=0&size=20` and return
@@ -40,7 +42,8 @@ Conventions
 Seeded roles: `ADMIN` (all, system role), `DATA_ENGINEER`, `OPERATOR`, `VIEWER`. A permission added by a new
 version can be given to a system role once, when auth-service starts (`QUERY_RUN` for `DATA_ENGINEER` in 1.1); if an
 administrator removes it afterwards, it stays removed.
-Seeded user: `admin` / `Admin@123` (change it after first login).
+Seeded user: `admin`, with the password `DATAMINE_ADMIN_PASSWORD` gave on the first start, or else the built-in
+`Admin@123`, which must be replaced at the first sign-in (below).
 
 ---
 
@@ -59,18 +62,49 @@ HTTPS).
 ```json
 { "id": 1, "username": "admin", "fullName": "Platform Admin", "email": "admin@datamine.local",
   "roles": ["ADMIN"], "permissions": ["DASHBOARD_VIEW", "..."],
-  "theme": "dark", "accent": "violet", "lastLoginAt": "...", "createdAt": "..." }
+  "theme": "dark", "accent": "violet", "lastLoginAt": "...", "createdAt": "...", "mustChangePassword": false }
 ```
 `theme` is `dark | light | system`; `accent` is a free string key chosen by the UI (e.g. `violet`, `lime`, `sunset`, `ocean`).
-Both are `null` until the user picks one.
+Both are `null` until the user picks one. `mustChangePassword`: the user must choose a password of their own first
+(below).
 
 Sign-in rules
 * The username is case-insensitive (stored in lower case).
 * Wrong username or password → `401` with `detail` "Invalid username or password" (the same answer for both).
-* 5 wrong passwords in a row lock the account for 15 minutes → `401` "Too many failed sign-in attempts. Try again in N minutes."
-  An administrator's password reset unlocks it at once.
+* Wrong passwords slow sign-in down for that user name **from that address only** (1.2; no account is locked any
+  more). The first 3 in a row are free; then the next attempt waits 1 second, the one after 2, then 4, 8 and so
+  on, up to 15 minutes (`DATAMINE_SIGN_IN_FREE_TRIES`, `DATAMINE_SIGN_IN_WAIT_MAX`). An attempt before the wait is
+  over is refused without looking at the password: `429` "Too many wrong passwords. Wait N seconds before trying
+  again." with `Retry-After`. The right password ends the waits at that address, an administrator's new password
+  ends them at every address, and a day without a wrong one forgets them. From other addresses the user signs in
+  as usual, so nobody can lock someone else out. Names no account has are slowed down the same way.
+* The gateway also limits sign-in attempts per address: [Limits](#limits-at-the-gateway-12).
 * A disabled account → `401` "This account is disabled. Ask an administrator to enable it." (only after a correct password).
-* Every attempt is written to the audit trail (`action` `LOGIN`, `outcome` `SUCCESS | FAILURE`).
+* Every attempt is written to the audit trail (`action` `LOGIN`, `outcome` `SUCCESS | FAILURE`), except those
+  refused while waiting. A failure after the first says how many came in a row from that address and how long the
+  next one waits: "Wrong password; 5 in a row from this address; the next attempt waits 4 seconds".
+
+### Passwords someone else chose (1.2)
+
+When an administrator creates a user or sets their password, and when someone signs in with the built-in password
+`Admin@123`, the user must choose a password of their own before anything else. The sign-in answers as usual, with
+`"mustChangePassword": true` in the profile and the claim `chpw` in the token, but the token works only for
+`GET /api/auth/me`, `POST /api/auth/change-password` and `POST /api/auth/logout` (renewing works too). Everything
+else answers `403`: "Choose a new password first: until then, your sign-in works only for changing the password."
+After the change, renew the token: the next one has no `chpw`.
+
+### Limits at the gateway (1.2)
+
+* `POST /api/auth/login`: 20 attempts a minute per client address (`DATAMINE_SIGN_IN_LIMIT`), whatever the answer.
+  Above that: `429` "Too many sign-in attempts from your address. Wait N seconds before trying again."
+* Every other request under `/api/`: 1200 a minute per signed-in user, or per address before signing in
+  (`DATAMINE_REQUEST_LIMIT`). Above that: `429` "Too many requests. Wait N seconds before trying again."
+* That many may come at once, then one more as each share of the minute passes. `0` turns a limit off. Preflight
+  requests (`OPTIONS`) are not counted. Each gateway counts its own, in memory.
+* The client address is the one the proxy in front of the gateway reports in `X-Forwarded-For` (the UI's nginx, or
+  `scripts/serve-ui.mjs`), believed only from this machine and private networks; `DATAMINE_PROXY_HOPS` says how
+  many proxies add to it (1; 2 with a load balancer in front, 0 with none). The services get that address too, for
+  the audit trail, the sessions list and the waits above.
 
 ### Sessions and tokens (1.2)
 
@@ -122,10 +156,14 @@ Ends one of your sessions (`404` for one that is not yours). Audited as `SESSION
 ### `PUT /api/auth/me` → `UserProfile`
 Request `{ "fullName": "...", "email": "...", "theme": "light", "accent": "lime" }`
 ### `POST /api/auth/change-password` → `204`
-Request `{ "currentPassword": "...", "newPassword": "..." }`. `400` when the current password is wrong or the new one
-breaks the password rule. Your other sessions end, and the current one must renew its token.
+Request `{ "currentPassword": "...", "newPassword": "..." }`. `400` with the field in `errors`: `currentPassword`
+when it is wrong (which counts as a wrong password for the waits above), `newPassword` when it breaks the password
+rule, is the current one, is the built-in `Admin@123`, or is one of your last five ("You have used this password
+recently. Choose one that is not among your last 5."). Your other sessions end, and the current one must renew its
+token.
 
-Password rule (everywhere a password is set): 8 to 128 characters with at least one letter and one number.
+Password rule (everywhere a password is set): 8 to 128 characters with at least one letter and one number. A
+password you choose yourself must also differ from your last five (the current one and the four before it).
 
 ## Users — `USER_MANAGE`
 
@@ -133,23 +171,29 @@ Password rule (everywhere a password is set): 8 to 128 characters with at least 
 * `GET /api/users/{id}` → `UserDto`
 * `POST /api/users` → `201 UserDto` — `{ "username", "fullName", "email", "password", "roleIds": [1,2], "enabled": true }`
 * `PUT /api/users/{id}` → `UserDto` — `{ "fullName", "email", "roleIds": [..], "enabled": true }`
-* `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }` (the user's sessions end)
+* `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }` (below)
 * `DELETE /api/users/{id}/sessions` → `{ "ended": 2 }` — signs the user out everywhere (`USER_SESSIONS_END`)
 * `DELETE /api/users/{id}` → `204` (you cannot delete yourself or the last enabled admin)
 
 Rules: usernames are 3–50 characters (`a-z 0-9 . _ -`, stored in lower case) and unique (`409` when taken).
 `email` is optional. `roleIds` may be empty; unknown ids → `400`. You cannot disable yourself. At least one
 enabled user must keep the `ADMIN` role, so disabling, demoting or deleting the last one → `409`.
-`reset-password` also unlocks a locked account.
+A user you create, and one whose password you set with `reset-password`, must choose a password of their own at
+the next sign-in. `reset-password` also ends their sessions and the waits after their wrong passwords (audited as
+`USER_PASSWORD_RESET`: "New password set; must choose their own at the next sign-in; signed out of 2 sessions;
+sign-in no longer waits at 1 address"). The password you set is not checked against their earlier ones; the one it
+replaces joins them.
 
 `UserDto`
 ```json
-{ "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true, "locked": false,
+{ "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true,
+  "mustChangePassword": false, "slowedSignIns": 0,
   "roles": [{ "id": 2, "name": "DATA_ENGINEER", "color": "#22d3ee" }],
   "createdAt": "...", "lastLoginAt": null, "activeSessions": 1 }
 ```
-`locked` is true while the account is locked after too many wrong passwords; `activeSessions` counts the sessions
-that have not ended (browsers where the user is signed in).
+`mustChangePassword`: they must choose a password of their own at the next sign-in. `slowedSignIns`: at how many
+addresses signing in as them waits after wrong passwords (1.1's `locked` is gone). `activeSessions` counts the
+sessions that have not ended (browsers where the user is signed in).
 
 ## Roles & permissions
 

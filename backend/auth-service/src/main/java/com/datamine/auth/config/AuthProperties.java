@@ -14,9 +14,11 @@ import java.time.Duration;
  * @param refreshGrace    how long the refresh token before the current one still renews (a reply that was lost, two
  *                        tabs at once); used later, it ends the session as a sign of theft
  * @param cookieSecure    when the refresh cookie gets {@code Secure}: {@code auto} over HTTPS only
- * @param adminPassword   password of the {@code admin} user created on first start
- * @param maxFailedLogins wrong passwords in a row before the account is locked
- * @param lockDuration    how long a locked account stays locked
+ * @param adminPassword   password of the {@code admin} user created on first start; the built-in default must be
+ *                        changed at the first sign-in
+ * @param signInFreeTries wrong passwords in a row for one user name from one address before sign-in waits; after
+ *                        that the next attempt waits 1 second, then twice as long each time
+ * @param signInWaitMax   the longest wait between attempts
  */
 @ConfigurationProperties(prefix = "datamine.auth")
 public record AuthProperties(
@@ -25,9 +27,17 @@ public record AuthProperties(
         @DefaultValue("24h") Duration sessionMax,
         @DefaultValue("30s") Duration refreshGrace,
         @DefaultValue("auto") CookieSecure cookieSecure,
-        @DefaultValue("Admin@123") String adminPassword,
-        @DefaultValue("5") int maxFailedLogins,
-        @DefaultValue("15m") Duration lockDuration) {
+        @DefaultValue(AuthProperties.DEFAULT_ADMIN_PASSWORD) String adminPassword,
+        @DefaultValue("3") int signInFreeTries,
+        @DefaultValue("15m") Duration signInWaitMax) {
+
+    /** The first administrator's password when none is set: everyone knows it, so it must be changed. */
+    public static final String DEFAULT_ADMIN_PASSWORD = "Admin@123";
+
+    public AuthProperties {
+        // an empty DATAMINE_ADMIN_PASSWORD is not set, as in .env and Compose: no administrator without a password
+        if (adminPassword == null || adminPassword.isBlank()) adminPassword = DEFAULT_ADMIN_PASSWORD;
+    }
 
     public enum CookieSecure {
         AUTO,

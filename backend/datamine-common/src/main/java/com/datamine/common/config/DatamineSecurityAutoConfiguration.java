@@ -2,6 +2,7 @@ package com.datamine.common.config;
 
 import com.datamine.common.security.InternalKeyFilter;
 import com.datamine.common.security.JwtClaims;
+import com.datamine.common.security.PasswordChangeFilter;
 import com.datamine.common.security.ProblemSecurityHandlers;
 import com.datamine.common.security.RunAsTokenFilter;
 import com.datamine.common.web.ProblemWriter;
@@ -119,7 +120,8 @@ public class DatamineSecurityAutoConfiguration {
                 .addFilterBefore(
                         new InternalKeyFilter(security.getInternalKey(), problemWriter),
                         BearerTokenAuthenticationFilter.class)
-                .addFilterAfter(new RunAsTokenFilter(problemWriter), BearerTokenAuthenticationFilter.class);
+                .addFilterAfter(new RunAsTokenFilter(problemWriter), BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(new PasswordChangeFilter(problemWriter), RunAsTokenFilter.class);
         return http.build();
     }
 

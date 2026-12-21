@@ -15,7 +15,6 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -62,10 +61,12 @@ public class UserAccount {
             inverseJoinColumns = @JoinColumn(name = "role_id"))
     private Set<Role> roles = new HashSet<>();
 
+    /**
+     * Set while the password is one someone else chose (an administrator, or the built-in default): until the user
+     * chooses their own, their tokens work only for changing it.
+     */
     @Column(nullable = false)
-    private int failedLogins;
-
-    private Instant lockedUntil;
+    private boolean mustChangePassword;
 
     private Instant lastLoginAt;
 
@@ -114,32 +115,31 @@ public class UserAccount {
         return roles.stream().anyMatch(r -> r.getName().equals(roleName));
     }
 
-    public boolean isLocked(Instant now) {
-        return lockedUntil != null && lockedUntil.isAfter(now);
-    }
-
-    /** Counts a wrong password; returns true when this attempt locked the account. */
-    public boolean registerFailedLogin(Instant now, int maxFailedLogins, Duration lockDuration) {
-        failedLogins++;
-        if (failedLogins >= maxFailedLogins) {
-            failedLogins = 0;
-            lockedUntil = now.plus(lockDuration);
-            return true;
-        }
-        return false;
-    }
-
     public void registerSuccessfulLogin(Instant now) {
-        failedLogins = 0;
-        lockedUntil = null;
         lastLoginAt = now;
     }
 
+    /** A password the user chose themselves. */
     public void changePassword(String newHash, Instant now) {
         passwordHash = newHash;
         passwordChangedAt = now;
-        failedLogins = 0;
-        lockedUntil = null;
+        mustChangePassword = false;
+    }
+
+    /** A password someone else chose (an administrator): the user must choose their own at the next sign-in. */
+    public void setPasswordChosenByOthers(String newHash, Instant now) {
+        passwordHash = newHash;
+        passwordChangedAt = now;
+        mustChangePassword = true;
+    }
+
+    /** The current password is not the user's own choice (the built-in default, or set by an administrator). */
+    public void requirePasswordChange() {
+        mustChangePassword = true;
+    }
+
+    public boolean isMustChangePassword() {
+        return mustChangePassword;
     }
 
     /** Tokens issued until now stop working (at the gateway, within its cache time). */
@@ -210,10 +210,6 @@ public class UserAccount {
 
     public Set<Role> getRoles() {
         return roles;
-    }
-
-    public Instant getLockedUntil() {
-        return lockedUntil;
     }
 
     public Instant getLastLoginAt() {

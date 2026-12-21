@@ -57,6 +57,21 @@ class MigrationApiTest {
     }
 
     @Test
+    void aSignInThatMustChooseANewPasswordCannotUseTheApi() {
+        String token = ApiClient.mustChangePasswordToken("nina", Permission.MIGRATION_READ, Permission.MIGRATION_RUN);
+        for (HttpMethod method : new HttpMethod[] {HttpMethod.GET, HttpMethod.POST}) {
+            Response r = api.call(method, "/api/migrations", method == HttpMethod.POST ? Map.of() : null, token);
+            assertThat(r.status()).as(method.name()).isEqualTo(403);
+            assertThat(r.detail())
+                    .isEqualTo("Choose a new password first: until then, your sign-in works only for changing the"
+                            + " password.");
+        }
+        assertThat(api.call(HttpMethod.GET, "/api/migrations", null, ApiClient.token("nina", Permission.MIGRATION_READ))
+                        .status())
+                .isEqualTo(200);
+    }
+
+    @Test
     void theTransformCatalogueDescribesEveryTransform() {
         Response r = api.call(HttpMethod.GET, "/api/migrations/transforms", null, admin);
         assertThat(r.status()).isEqualTo(200);

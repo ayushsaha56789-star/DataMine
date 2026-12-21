@@ -144,7 +144,7 @@
             @if (passwordErrors()['newPassword']) {
               <span class="error-text">{{ passwordErrors()['newPassword'] }}</span>
             } @else {
-              <span class="help">8 to 128 characters with letters and numbers.</span>
+              <span class="help">8 to 128 characters with letters and numbers, and none of your last five.</span>
             }
           </div>
           <div class="field">

@@ -28,6 +28,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The first administrator's password (a test value). With the built-in one, DataMine asks for a new password at
+  # the first sign-in before anything else works, and the tests stop there.
+  DATAMINE_ADMIN_PASSWORD: test-only-ci-Admin-1
+
 jobs:
   matrix:
     name: Every direction between Oracle, SQL Server, PostgreSQL and Db2

@@ -199,6 +199,33 @@ describe('signing in', () => {
     expect(auth.token()).toBe('after the change');
   });
 
+  it('keeps the password of a sign-in that must choose a new one for the change page, once', () => {
+    const auth = start();
+    auth.login('priya', 'Given1234').subscribe();
+    http.expectOne('/api/auth/login').flush(tokenFor(profile('priya', [], { mustChangePassword: true })));
+    expect(auth.takeGivenPassword()).toBe('Given1234');
+    expect(auth.takeGivenPassword()).toBeNull();
+
+    // an ordinary sign-in keeps nothing
+    auth.login('maya', 'Secret123').subscribe();
+    http.expectOne('/api/auth/login').flush(tokenFor(profile('maya')));
+    expect(auth.takeGivenPassword()).toBeNull();
+  });
+
+  it('finishes a new password once the next token is in, with the profile that no longer asks for one', () => {
+    const auth = start();
+    signInWith(http, profile('priya', [], { mustChangePassword: true }));
+    let done = false;
+    auth.changePassword('Given1234', 'Mine@12345').subscribe(() => (done = true));
+    http.expectOne('/api/auth/change-password').flush(null, { status: 204, statusText: 'No Content' });
+    expect(done).toBe(false);
+
+    renewal().flush(tokenFor(profile('priya'), 900, 'own'));
+    expect(done).toBe(true);
+    expect(auth.token()).toBe('own');
+    expect(auth.user()?.mustChangePassword).toBe(false);
+  });
+
   it('saves a new theme or accent with the profile, once the choice settles', () => {
     vi.useFakeTimers();
     const auth = start();

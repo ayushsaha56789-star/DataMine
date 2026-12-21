@@ -15,12 +15,15 @@ import com.datamine.common.web.ApiException;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /** Sign-in and the signed-in user's own profile and password. */
@@ -33,9 +36,11 @@ public class AuthService {
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final SessionService sessions;
-    private final AuthProperties properties;
+    private final SignInThrottle throttle;
+    private final PasswordHistoryService history;
     private final AuditLogger audit;
     private final Clock clock;
+    private final TransactionTemplate transaction;
     /** Compared against when the user does not exist, so both cases take about the same time. */
     private final String dummyHash;
 
@@ -43,56 +48,64 @@ public class AuthService {
             UserRepository users,
             PasswordEncoder passwordEncoder,
             SessionService sessions,
-            AuthProperties properties,
+            SignInThrottle throttle,
+            PasswordHistoryService history,
             AuditLogger audit,
-            Clock clock) {
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.sessions = sessions;
-        this.properties = properties;
+        this.throttle = throttle;
+        this.history = history;
         this.audit = audit;
         this.clock = clock;
+        this.transaction = new TransactionTemplate(transactionManager);
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
     /**
-     * Signs in and starts a session. Failed attempts are saved too, so this transaction must not roll back on
-     * {@link ApiException}.
+     * Signs in and starts a session. The attempt is counted first ({@link SignInThrottle}), in a transaction of its
+     * own; refused with 429 while this name must wait at this address. The password is checked outside a transaction,
+     * so a wrong guess holds no database connection while it is audited (the audit trail has a transaction of its
+     * own); only the session starts in one.
      */
-    @Transactional(noRollbackFor = ApiException.class)
     public SessionService.Issued login(LoginRequest request, ClientInfo client) {
         String username = normalizeUsername(request.username());
         Instant now = clock.instant();
+        SignInThrottle.Attempt attempt = throttle.begin(username, client.address(), now);
         Optional<UserAccount> found = users.findByUsername(username);
-        if (found.isEmpty()) {
-            passwordEncoder.matches(request.password(), dummyHash);
-            audit.record(username, LOGIN, username, "Unknown user", AuditOutcome.FAILURE);
-            throw ApiException.unauthorized(INVALID_CREDENTIALS);
-        }
-        UserAccount user = found.get();
-        if (user.isLocked(now)) {
-            audit.record(username, LOGIN, username, "Account is locked", AuditOutcome.FAILURE);
-            throw ApiException.unauthorized(lockedMessage(user, now));
-        }
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            boolean lockedNow = user.registerFailedLogin(now, properties.maxFailedLogins(), properties.lockDuration());
+        boolean right = passwordEncoder.matches(
+                request.password(), found.map(UserAccount::getPasswordHash).orElse(dummyHash));
+        if (!right || found.isEmpty()) {
             audit.record(
                     username,
                     LOGIN,
                     username,
-                    lockedNow
-                            ? "Wrong password; account locked for " + minutes(properties.lockDuration())
-                            : "Wrong password",
+                    failure(found.isPresent() ? "Wrong password" : "Unknown user", attempt),
                     AuditOutcome.FAILURE);
-            throw ApiException.unauthorized(lockedNow ? lockedMessage(user, now) : INVALID_CREDENTIALS);
+            throw ApiException.unauthorized(INVALID_CREDENTIALS);
         }
-        if (!user.isEnabled()) {
+        throttle.succeeded(username, client.address());
+        if (!found.get().isEnabled()) {
             audit.record(username, LOGIN, username, "Account is disabled", AuditOutcome.FAILURE);
-            throw ApiException.unauthorized("This account is disabled. Ask an administrator to enable it.");
+            throw disabled();
         }
-        user.registerSuccessfulLogin(now);
-        SessionService.Issued issued = sessions.start(user, client);
-        audit.record(username, LOGIN, username, null, AuditOutcome.SUCCESS);
+        // everyone knows the built-in password: whoever still has it must choose their own first
+        boolean builtIn = AuthProperties.DEFAULT_ADMIN_PASSWORD.equals(request.password());
+        SessionService.Issued issued = transaction.execute(status -> {
+            UserAccount user = users.findById(found.get().getId()).orElseThrow(AuthService::invalidCredentials);
+            if (!user.isEnabled()) throw disabled();
+            if (builtIn) user.requirePasswordChange();
+            user.registerSuccessfulLogin(now);
+            return sessions.start(user, client);
+        });
+        audit.record(
+                username,
+                LOGIN,
+                username,
+                issued.body().user().mustChangePassword() ? "Must choose a new password first" : null,
+                AuditOutcome.SUCCESS);
         return issued;
     }
 
@@ -111,24 +124,45 @@ public class AuthService {
         return UserProfile.from(user);
     }
 
-    @Transactional
-    public void changePassword(ChangePasswordRequest request) {
-        UserAccount user = currentAccount();
-        if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
-            audit.failure("PASSWORD_CHANGE", user.getUsername(), "Current password was wrong");
-            throw ApiException.badRequest("Current password is incorrect");
+    /**
+     * The signed-in user chooses a new password. A wrong current password counts like a wrong one at sign-in
+     * ({@link SignInThrottle}), so a token in the wrong hands cannot be used to guess the password. The new one must
+     * meet the policy, and be none of the user's last few nor the built-in password.
+     */
+    public void changePassword(ChangePasswordRequest request, ClientInfo client) {
+        UserAccount current = currentAccount();
+        String username = current.getUsername();
+        Instant now = clock.instant();
+        SignInThrottle.Attempt attempt = throttle.begin(username, client.address(), now);
+        if (!passwordEncoder.matches(request.currentPassword(), current.getPasswordHash())) {
+            audit.failure("PASSWORD_CHANGE", username, failure("Current password was wrong", attempt));
+            throw ApiException.invalid(Map.of("currentPassword", "Your current password is not this one"));
         }
+        throttle.succeeded(username, client.address());
         if (request.currentPassword().equals(request.newPassword())) {
-            throw ApiException.badRequest("The new password must be different from the current one");
+            throw ApiException.invalid(
+                    Map.of("newPassword", "The new password must be different from the current one"));
         }
         PasswordPolicy.check(request.newPassword());
-        user.changePassword(passwordEncoder.encode(request.newPassword()), clock.instant());
-        // the other sessions end; this one stays, and renews its token (the version rose)
-        user.raiseTokenVersion();
-        int ended = sessions.endAllBut(user.getId(), CurrentUser.sessionId().orElse(null));
+        if (AuthProperties.DEFAULT_ADMIN_PASSWORD.equals(request.newPassword())) {
+            throw ApiException.invalid(Map.of(
+                    "newPassword",
+                    "This is DataMine's built-in password, which everyone can look up. Choose another."));
+        }
+        int ended = transaction.execute(status -> {
+            UserAccount user = users.findById(current.getId())
+                    .orElseThrow(
+                            () -> ApiException.unauthorized("Your account no longer exists. Please sign in again."));
+            history.refuseRecent(user, request.newPassword());
+            history.keepCurrent(user, now);
+            user.changePassword(passwordEncoder.encode(request.newPassword()), now);
+            // the other sessions end; this one stays, and renews its token (the version rose)
+            user.raiseTokenVersion();
+            return sessions.endAllBut(user.getId(), CurrentUser.sessionId().orElse(null));
+        });
         audit.success(
                 "PASSWORD_CHANGE",
-                user.getUsername(),
+                username,
                 ended == 0 ? null : "Signed out of " + ended + (ended == 1 ? " other session" : " other sessions"));
     }
 
@@ -142,14 +176,27 @@ public class AuthService {
         return user;
     }
 
-    private String lockedMessage(UserAccount user, Instant now) {
-        return "Too many failed sign-in attempts. Try again in " + minutes(Duration.between(now, user.getLockedUntil()))
-                + ".";
+    /** For the audit trail: why, how many in a row from this address, and the wait it brought. */
+    private static String failure(String reason, SignInThrottle.Attempt attempt) {
+        if (attempt.inARow() <= 1) return reason;
+        return reason + "; " + attempt.inARow() + " in a row from this address"
+                + (attempt.nextWait().isZero() ? "" : "; the next attempt waits " + describe(attempt.nextWait()));
     }
 
-    private static String minutes(Duration duration) {
-        long m = Math.max(1, (duration.toSeconds() + 59) / 60);
-        return m + (m == 1 ? " minute" : " minutes");
+    /** A wait for people to read, rounded up: "1 second", "40 seconds", "2 minutes". */
+    static String describe(Duration wait) {
+        long seconds = Math.max(1, (wait.toMillis() + 999) / 1000);
+        if (seconds < 60) return seconds + (seconds == 1 ? " second" : " seconds");
+        long minutes = (seconds + 59) / 60;
+        return minutes + (minutes == 1 ? " minute" : " minutes");
+    }
+
+    private static ApiException disabled() {
+        return ApiException.unauthorized("This account is disabled. Ask an administrator to enable it.");
+    }
+
+    private static ApiException invalidCredentials() {
+        return ApiException.unauthorized(INVALID_CREDENTIALS);
     }
 
     static String normalizeUsername(String username) {

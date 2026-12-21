@@ -1,7 +1,7 @@
 // Demo-mode fake backend (npm run start:mock). Answers every /api call in the browser with believable data:
 // sample databases, generated rows, schema plans, live-simulated migrations and the admin area.
 
-import { HttpErrorResponse, HttpInterceptorFn, HttpRequest, HttpResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders, HttpInterceptorFn, HttpRequest, HttpResponse } from '@angular/common/http';
 import { catchError, delay, from, mergeMap, Observable, of, throwError, timer } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { DEFAULT_CONNECTION_TYPES } from '../core/db-meta';
@@ -140,16 +140,24 @@ const TITLES: Record<number, string> = {
   502: 'Bad Gateway',
   504: 'Gateway Timeout',
 };
-function httpError(status: number, detail: string, errors?: Record<string, string>): HttpErrorResponse {
+function httpError(
+  status: number,
+  detail: string,
+  errors?: Record<string, string>,
+  retryAfterSeconds?: number,
+): HttpErrorResponse {
   return new HttpErrorResponse({
     status,
     statusText: TITLES[status] ?? 'Error',
-    error: { type: 'about:blank', title: TITLES[status] ?? 'Error', status, detail, errors },
+    headers: retryAfterSeconds ? new HttpHeaders({ 'Retry-After': String(retryAfterSeconds) }) : undefined,
+    error: { type: 'about:blank', title: TITLES[status] ?? 'Error', status, detail, errors, retryAfterSeconds },
   });
 }
-function fail(status: number, detail: string, errors?: Record<string, string>): Reply {
+function fail(status: number, detail: string, errors?: Record<string, string>, retryAfterSeconds?: number): Reply {
   saveState(S);
-  return timer(jitter() * demoLatency.scale).pipe(mergeMap(() => throwError(() => httpError(status, detail, errors))));
+  return timer(jitter() * demoLatency.scale).pipe(
+    mergeMap(() => throwError(() => httpError(status, detail, errors, retryAfterSeconds))),
+  );
 }
 class Problem extends Error {
   constructor(
@@ -161,6 +169,13 @@ class Problem extends Error {
   }
 }
 const invalid = (errors: Record<string, string>) => new Problem(400, 'Some fields are not valid', errors);
+
+/** DataMine's built-in first password: everyone can look it up, so nobody may choose it. */
+const BUILT_IN_PASSWORD = 'Admin@123';
+/** Wrong passwords in a row before signing in from there waits. */
+const SIGN_IN_FREE_TRIES = 3;
+/** What every service answers to a sign-in that must choose a new password first. */
+const CHOOSE_FIRST = 'Choose a new password first: until then, your sign-in works only for changing the password.';
 
 // ── Users & permissions ───────────────────────────────────────
 function permissionsOf(u: MockUser): string[] {
@@ -185,6 +200,7 @@ function profile(u: MockUser): UserProfile {
     accent: u.accent,
     lastLoginAt: u.lastLoginAt,
     createdAt: u.createdAt,
+    mustChangePassword: !!u.mustChangePassword,
   };
 }
 function userDto(u: MockUser) {
@@ -194,7 +210,8 @@ function userDto(u: MockUser) {
     fullName: u.fullName,
     email: u.email,
     enabled: u.enabled,
-    locked: u.lockedUntil > now(),
+    mustChangePassword: !!u.mustChangePassword,
+    slowedSignIns: (u.failed >= SIGN_IN_FREE_TRIES ? 1 : 0) + (u.slowedElsewhere ?? 0),
     roles: S.roles
       .filter((r) => u.roleIds.includes(r.id))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -2999,8 +3016,23 @@ on('PUT', '/auth/me', ({ user, body }) => {
   return profile(user);
 });
 on('POST', '/auth/change-password', ({ user, body }) => {
-  if (body['currentPassword'] !== user.password) throw invalid({ currentPassword: 'The current password is wrong' });
-  user.password = String(body['newPassword']);
+  const next = String(body['newPassword'] ?? '');
+  if (body['currentPassword'] !== user.password) {
+    throw invalid({ currentPassword: 'Your current password is not this one' });
+  }
+  if (next === user.password) throw invalid({ newPassword: 'The new password must be different from the current one' });
+  if (next.length < 8 || next.length > 128 || !/\p{L}/u.test(next) || !/\d/.test(next)) {
+    throw new Problem(400, 'Password must be 8 to 128 characters and contain a letter and a number');
+  }
+  if (next === BUILT_IN_PASSWORD) {
+    throw invalid({ newPassword: "This is DataMine's built-in password, which everyone can look up. Choose another." });
+  }
+  if ((user.history ?? []).includes(next)) {
+    throw invalid({ newPassword: 'You have used this password recently. Choose one that is not among your last 5.' });
+  }
+  user.history = [user.password, ...(user.history ?? [])].slice(0, 4);
+  user.password = next;
+  user.mustChangePassword = false;
   raiseTokenVersion(user);
   const ended = endSessions((x) => x.username === user.username && x.id !== mySession);
   audit(
@@ -3065,14 +3097,15 @@ on('POST', '/users', ({ user, body }) => {
     enabled: body['enabled'] !== false,
     roleIds: (body['roleIds'] as number[]) ?? [],
     failed: 0,
-    lockedUntil: 0,
+    // the administrator knows this password: the user chooses their own at the first sign-in
+    mustChangePassword: true,
     theme: null,
     accent: null,
     lastLoginAt: null,
     createdAt: iso(),
   };
   S.users.push(u);
-  audit(user.username, 'auth-service', 'USER_CREATE', username);
+  audit(user.username, 'auth-service', 'USER_CREATE', username, 'SUCCESS', 'Must choose a new password');
   return created(userDto(u));
 });
 on('PUT', '/users/:id', ({ user, m, body }) => {
@@ -3105,7 +3138,15 @@ on('POST', '/users/:id/reset-password', ({ user, m, body }) => {
   need(user, 'USER_MANAGE');
   const u = S.users.find((x) => x.id === Number(m[1]));
   if (!u) throw new Problem(404, 'No such user');
-  Object.assign(u, { password: String(body['newPassword']), failed: 0, lockedUntil: 0 });
+  const slowed = (u.failed >= SIGN_IN_FREE_TRIES ? 1 : 0) + (u.slowedElsewhere ?? 0);
+  Object.assign(u, {
+    history: [u.password, ...(u.history ?? [])].slice(0, 4),
+    password: String(body['newPassword']),
+    mustChangePassword: true,
+    failed: 0,
+    waitUntil: 0,
+    slowedElsewhere: 0,
+  });
   raiseTokenVersion(u);
   const ended = endSessions((x) => x.username === u.username);
   audit(
@@ -3114,7 +3155,9 @@ on('POST', '/users/:id/reset-password', ({ user, m, body }) => {
     'USER_PASSWORD_RESET',
     u.username,
     'SUCCESS',
-    `Signed out of ${sessionCount(ended)}`,
+    'New password set; must choose their own at the next sign-in' +
+      (ended ? `; signed out of ${sessionCount(ended)}` : '') +
+      (slowed ? `; sign-in no longer waits at ${slowed === 1 ? '1 address' : `${slowed} addresses`}` : ''),
   );
   return noContent();
 });
@@ -4594,20 +4637,34 @@ function login(body: Record<string, unknown>): Reply {
     .trim()
     .toLowerCase();
   const u = S.users.find((x) => x.username === username);
-  if (u && u.lockedUntil > now()) {
-    audit(username, 'auth-service', 'LOGIN', null, 'FAILURE', 'Locked');
+  // Unlike auth-service, signing in with the built-in password does not ask for a new one: the demo's admin has it,
+  // and every visitor would have to change it first. Users made or reset in the demo do have to.
+  // As auth-service: after a few wrong passwords, each attempt from here waits twice as long as the one before.
+  if (u && (u.waitUntil ?? 0) > now()) {
+    const seconds = Math.ceil(((u.waitUntil ?? 0) - now()) / 1000);
     return fail(
-      401,
-      `Too many failed sign-in attempts. Try again in ${Math.ceil((u.lockedUntil - now()) / 60000)} minutes.`,
+      429,
+      `Too many wrong passwords. Wait ${describeWait(seconds)} before trying again.`,
+      undefined,
+      seconds,
     );
   }
   if (!u || u.password !== body['password']) {
-    if (u && ++u.failed >= 5) u.lockedUntil = now() + 15 * 60000;
-    audit(username, 'auth-service', 'LOGIN', null, 'FAILURE', 'Invalid username or password');
+    let details = u ? 'Wrong password' : 'Unknown user';
+    if (u) {
+      u.failed = (u.failed ?? 0) + 1;
+      const wait = u.failed >= SIGN_IN_FREE_TRIES ? Math.min(2 ** (u.failed - SIGN_IN_FREE_TRIES), 900) : 0;
+      u.waitUntil = now() + wait * 1000;
+      if (u.failed > 1) {
+        details += `; ${u.failed} in a row from this address${wait ? `; the next attempt waits ${describeWait(wait)}` : ''}`;
+      }
+    }
+    audit(username, 'auth-service', 'LOGIN', null, 'FAILURE', details);
     return fail(401, 'Invalid username or password');
   }
-  if (!u.enabled) return fail(401, 'This account is disabled. Ask an administrator to enable it.');
   u.failed = 0;
+  u.waitUntil = 0;
+  if (!u.enabled) return fail(401, 'This account is disabled. Ask an administrator to enable it.');
   u.lastLoginAt = iso();
   const session: MockSession = {
     id: `demo-${nextId()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -4619,8 +4676,22 @@ function login(body: Record<string, unknown>): Reply {
   };
   sessionsList().push(session);
   cookie.set(session.id);
-  audit(username, 'auth-service', 'LOGIN', null);
+  audit(
+    username,
+    'auth-service',
+    'LOGIN',
+    null,
+    'SUCCESS',
+    u.mustChangePassword ? 'Must choose a new password first' : null,
+  );
   return tokenReply(u, session, 500);
+}
+
+/** "1 second", "40 seconds", "2 minutes": as auth-service words a wait. */
+function describeWait(seconds: number): string {
+  if (seconds < 60) return seconds === 1 ? '1 second' : `${seconds} seconds`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
 }
 
 /** A new token for the session of the "cookie", as long as the session and its user are on. */
@@ -4694,6 +4765,10 @@ export const mockBackend: HttpInterceptorFn = (req, next) => {
     const user = signedIn.user;
     me = user.username;
     mySession = signedIn.session;
+    // as every service: until the password is the user's own, only who-am-I and changing it
+    const own =
+      (req.method === 'GET' && path === '/auth/me') || (req.method === 'POST' && path === '/auth/change-password');
+    if (user.mustChangePassword && !own) return fail(403, CHOOSE_FIRST);
     for (const [method, re, handler] of routes) {
       const m = re.exec(path);
       if (m && method === req.method) {

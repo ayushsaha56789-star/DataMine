@@ -41,7 +41,8 @@ public final class AuthDtos {
             String theme,
             String accent,
             Instant lastLoginAt,
-            Instant createdAt) {
+            Instant createdAt,
+            boolean mustChangePassword) {
 
         public static UserProfile from(UserAccount user) {
             return new UserProfile(
@@ -57,7 +58,8 @@ public final class AuthDtos {
                     user.getTheme(),
                     user.getAccent(),
                     user.getLastLoginAt(),
-                    user.getCreatedAt());
+                    user.getCreatedAt(),
+                    user.isMustChangePassword());
         }
     }
 

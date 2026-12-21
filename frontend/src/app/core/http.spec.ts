@@ -3,8 +3,16 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRouteSnapshot, provideRouter, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
 import { profile, signInWith, tokenFor } from '../../testing/profiles';
+import { UserProfile } from './models';
 import { AuthService, silent } from './auth.service';
-import { authGuard, authInterceptor, guestGuard, permissionGuard } from './http';
+import {
+  authGuard,
+  authInterceptor,
+  guestGuard,
+  ownPasswordGuard,
+  passwordToChooseGuard,
+  permissionGuard,
+} from './http';
 import { ToastService } from './ui.services';
 
 describe('the sign-in interceptor', () => {
@@ -143,6 +151,23 @@ describe('the sign-in interceptor', () => {
     expect(toast.warn).toHaveBeenLastCalledWith('Check that', 'It is running');
   });
 
+  it('asks to slow down when DataMine says it is too often', () => {
+    start();
+    failing(429, { title: 'Too Many Requests', detail: 'Too many requests. Wait 12 seconds before trying again.' });
+    expect(toast.warn).toHaveBeenLastCalledWith('Slow down', 'Too many requests. Wait 12 seconds before trying again.');
+  });
+
+  it('sends a sign-in that must choose a new password to that page, and back afterwards', () => {
+    start();
+    failing(403, {
+      title: 'Forbidden',
+      detail: 'Choose a new password first: until then, your sign-in works only for changing the password.',
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(TestBed.inject(AuthService).user()?.mustChangePassword).toBe(true);
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(['/change-password'], { queryParams: undefined });
+  });
+
   it('leaves field errors to the form, and quiet requests to their caller', () => {
     start();
     failing(400, { title: 'Bad Request', errors: { name: 'Required' } });
@@ -158,9 +183,9 @@ describe('the page guards', () => {
   const run = <T>(guard: () => T) => TestBed.runInInjectionContext(guard);
   const path = (result: unknown) => TestBed.inject(Router).serializeUrl(result as UrlTree);
 
-  const start = (permissions: string[] | null) => {
+  const start = (permissions: string[] | null, more: Partial<UserProfile> = {}) => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
-    if (permissions) signInWith(TestBed.inject(HttpTestingController), profile('maya', permissions));
+    if (permissions) signInWith(TestBed.inject(HttpTestingController), profile('maya', permissions, more));
   };
 
   it('sends someone not signed in to the sign-in page, and back afterwards', () => {
@@ -183,6 +208,21 @@ describe('the page guards', () => {
     // several permissions: any one of them will do
     expect(run(() => permissionGuard('USER_MANAGE', 'CONNECTION_READ')(route, state('/connections')))).toBe(true);
     expect(path(run(() => permissionGuard('DASHBOARD_VIEW')(route, state('/'))))).toBe('/migrations');
+  });
+
+  it('keeps a sign-in that must choose a new password on that page until it has', () => {
+    start(['MIGRATION_READ'], { mustChangePassword: true });
+    expect(path(run(() => ownPasswordGuard(route, state('/migrations/7'))))).toBe(
+      '/change-password?returnUrl=%2Fmigrations%2F7',
+    );
+    expect(path(run(() => ownPasswordGuard(route, state('/'))))).toBe('/change-password');
+    expect(run(() => passwordToChooseGuard(route, state('/change-password')))).toBe(true);
+  });
+
+  it('lets everyone else past, and changes their password on the profile', () => {
+    start(['MIGRATION_READ']);
+    expect(run(() => ownPasswordGuard(route, state('/migrations')))).toBe(true);
+    expect(path(run(() => passwordToChooseGuard(route, state('/change-password'))))).toBe('/profile');
   });
 
   it('falls back to the profile, which everyone may see', () => {

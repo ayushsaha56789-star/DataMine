@@ -2,8 +2,8 @@
 // PostgreSQL: sign-in, a connection, the explorer, the SQL workspace, schema sync, a migration with transforms and its
 // preview, watching it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a
 // webhook, audit, system health and the encryption keys, sessions (a reload keeps the sign-in, which no script can
-// read; signing out everywhere else; signing out), and what a viewer may not see. 86 checks; screenshots go to
-// tests/output/ui.
+// read; signing out everywhere else; signing out), a new user choosing a password of their own, and what a viewer
+// may not see. 91 checks; screenshots go to tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
 //
@@ -521,6 +521,17 @@ await fill('#u-full', 'UI Test Viewer');
 await fill('#u-pass', 'Viewer123x');
 await click('Create user', 'button');
 check('a user is created', await waitText(`@${VIEWER}`, 10000));
+check(
+  '... who must choose a password of their own at the first sign-in',
+  await becomes(
+    (name) =>
+      [...document.querySelectorAll('tbody tr')].some(
+        (tr) => tr.textContent.includes(`@${name}`) && tr.querySelector('[data-test=must-change]'),
+      ),
+    5000,
+    VIEWER,
+  ),
+);
 await page.goto(`${BASE_URL}/admin/roles`, { waitUntil: 'networkidle2' });
 check('roles and the permission matrix load', await waitText('Permission matrix', 10000));
 await page.goto(`${BASE_URL}/admin/integrations`, { waitUntil: 'networkidle2' });
@@ -619,11 +630,27 @@ check(
   await becomes(() => location.pathname === '/login', 10000),
 );
 
-// 8. Roles: the viewer sees and may do less
+// 8. Roles: the viewer sees and may do less. An administrator chose their password, so first they choose their own.
 await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle2' });
 await page.type('#username', VIEWER);
 await page.type('#password', 'Viewer123x');
 await page.keyboard.press('Enter');
+check(
+  'the viewer must first choose a password of their own',
+  await becomes(() => location.pathname === '/change-password', 15000),
+);
+check('... asked only for the new one: the one they signed in with is known', !(await page.$('#cp-current')));
+await fill('#cp-next', 'Viewer123x');
+await fill('#cp-confirm', 'Viewer123x');
+await click('Save and continue', 'button[type=submit]');
+check(
+  '... and will not take the one the administrator chose',
+  await waitText('Choose a password other than the one you were given', 10000),
+);
+await shot('12a-choose-password');
+await fill('#cp-next', 'Viewer-own-123x');
+await fill('#cp-confirm', 'Viewer-own-123x');
+await click('Save and continue', 'button[type=submit]');
 check('the viewer signs in', await waitText('move some data', 15000));
 await sleep(1500);
 const nav = await page.evaluate(() => document.querySelector('.sidebar')?.innerText ?? '');

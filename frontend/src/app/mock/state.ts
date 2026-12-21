@@ -78,8 +78,16 @@ export interface MockUser {
   password: string;
   enabled: boolean;
   roleIds: number[];
+  /** Wrong passwords in a row from this browser. */
   failed: number;
-  lockedUntil: number;
+  /** Until when signing in from this browser waits after them (release 1.2; before, an account was locked). */
+  waitUntil?: number;
+  /** Other addresses where signing in as this user waits, as the users list counts them (demo data). */
+  slowedElsewhere?: number;
+  /** The password is one an administrator chose: the user must choose their own first (release 1.2). */
+  mustChangePassword?: boolean;
+  /** The passwords before the current one, the latest first: these cannot come back (release 1.2). */
+  history?: string[];
   theme: string | null;
   accent: string | null;
   lastLoginAt: string | null;
@@ -516,7 +524,6 @@ export function seed(): MockState {
     enabled: true,
     roleIds,
     failed: 0,
-    lockedUntil: 0,
     theme: null,
     accent: null,
     lastLoginAt: ago(Math.floor(Math.random() * 3 * DAY)),
@@ -528,8 +535,10 @@ export function seed(): MockState {
     user(2, 'maya', 'Maya Rao', [2]),
     user(3, 'omar', 'Omar Haddad', [3]),
     user(4, 'lena', 'Lena Weber', [4]),
-    user(5, 'priya', 'Priya Nair', [2, 5]),
-    user(6, 'sam', 'Sam Okafor', [3], { lockedUntil: Date.now() + 12 * MIN, failed: 5 }),
+    // an administrator set Priya a new password, to be replaced by one of Priya's own at the next sign-in
+    user(5, 'priya', 'Priya Nair', [2, 5], { mustChangePassword: true }),
+    // someone keeps guessing Sam's password, from two places: only those slow down, Sam signs in as usual
+    user(6, 'sam', 'Sam Okafor', [3], { slowedElsewhere: 2 }),
     user(7, 'old.intern', 'Former Intern', [4], { enabled: false, lastLoginAt: ago(40 * DAY) }),
   ];
 

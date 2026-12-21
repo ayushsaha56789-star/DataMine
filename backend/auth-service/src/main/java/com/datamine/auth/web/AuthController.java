@@ -93,11 +93,14 @@ public class AuthController {
         return authService.updateMe(request);
     }
 
-    /** The other sessions end; this one stays and must renew its token. */
+    /**
+     * The other sessions end; this one stays and must renew its token (also to lose the need to change the password,
+     * which the token carries).
+     */
     @PostMapping("/change-password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void changePassword(@Valid @RequestBody ChangePasswordRequest request) {
-        authService.changePassword(request);
+    public void changePassword(@Valid @RequestBody ChangePasswordRequest request, HttpServletRequest http) {
+        authService.changePassword(request, ClientInfo.of(http));
     }
 
     /** Where the signed-in user is signed in. */

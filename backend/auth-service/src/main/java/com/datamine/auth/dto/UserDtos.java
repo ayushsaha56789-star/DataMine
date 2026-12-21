@@ -24,9 +24,11 @@ public final class UserDtos {
     }
 
     /**
-     * @param locked         true while the account is locked after too many wrong passwords (a password reset unlocks
-     *                       it)
-     * @param activeSessions where the user is signed in now
+     * @param mustChangePassword the password is one someone else chose: the user must choose their own at the next
+     *                           sign-in
+     * @param slowedSignIns      addresses from which signing in as this user waits after wrong passwords (a new
+     *                           password set by an administrator clears them)
+     * @param activeSessions     where the user is signed in now
      */
     public record UserDto(
             Long id,
@@ -34,20 +36,22 @@ public final class UserDtos {
             String fullName,
             String email,
             boolean enabled,
-            boolean locked,
+            boolean mustChangePassword,
+            int slowedSignIns,
             List<RoleRef> roles,
             Instant createdAt,
             Instant lastLoginAt,
             long activeSessions) {
 
-        public static UserDto from(UserAccount user, Instant now, long activeSessions) {
+        public static UserDto from(UserAccount user, int slowedSignIns, long activeSessions) {
             return new UserDto(
                     user.getId(),
                     user.getUsername(),
                     user.getFullName(),
                     user.getEmail(),
                     user.isEnabled(),
-                    user.isLocked(now),
+                    user.isMustChangePassword(),
+                    slowedSignIns,
                     user.getRoles().stream()
                             .sorted(Comparator.comparing(Role::getName))
                             .map(RoleRef::from)

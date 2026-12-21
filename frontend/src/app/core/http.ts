@@ -44,8 +44,12 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
         } else if (!quiet) {
           if (err.status === 0) {
             toast.error('Cannot reach DataMine', 'Is the API gateway running on http://localhost:8080?');
+          } else if (err.status === 403 && problemMessage(err, '').startsWith(CHOOSE_FIRST)) {
+            auth.passwordChangeRequired();
           } else if (err.status === 403) {
             toast.error('Not allowed', problemMessage(err, 'You do not have permission for this action.'));
+          } else if (err.status === 429) {
+            toast.warn('Slow down', problemMessage(err, 'Too many requests. Wait a moment before trying again.'));
           } else if (err.status >= 500) {
             toast.error('Server error', problemMessage(err));
           } else if (err.status === 400 && hasFieldErrors(err)) {
@@ -59,6 +63,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     }),
   );
 };
+
+/** How every service starts its answer to a sign-in that must choose a new password first. */
+export const CHOOSE_FIRST = 'Choose a new password first';
 
 /** The request's path under the API ("/auth/login"), without its query. */
 function apiPath(req: HttpRequest<unknown>): string {
@@ -77,6 +84,21 @@ export const authGuard: CanActivateFn = (_route, state) => {
   return router.createUrlTree(['/login'], {
     queryParams: state.url && state.url !== '/' ? { returnUrl: state.url } : undefined,
   });
+};
+
+/** Until the password is the user's own, the change-password page only. */
+export const ownPasswordGuard: CanActivateFn = (_route, state) => {
+  const auth = inject(AuthService);
+  if (!auth.user()?.mustChangePassword) return true;
+  return inject(Router).createUrlTree(['/change-password'], {
+    queryParams: state.url && state.url !== '/' ? { returnUrl: state.url } : undefined,
+  });
+};
+
+/** The change-password page is for a sign-in that must choose a new password; anyone else changes it on Profile. */
+export const passwordToChooseGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  return auth.user()?.mustChangePassword ? true : inject(Router).createUrlTree(['/profile']);
 };
 
 export const guestGuard: CanActivateFn = () => {

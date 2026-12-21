@@ -30,7 +30,7 @@ releases when the project started (December 2026).
 | Jackson | 3.1.8 | JSON |
 | HikariCP | 7.1.0 | Connection pools (platform DB and source/target databases) |
 | springdoc-openapi | 3.2.1 | OpenAPI docs + Swagger UI per service |
-| Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists), and the gateway's answers about sign-in sessions (30 seconds) |
+| Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists), the gateway's answers about sign-in sessions (30 seconds), and the gateway's request limits (token buckets per address and per user) |
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures and session cookies (a session id and generation, signed: nothing secret is stored) |
@@ -112,8 +112,8 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | Service | Port | Responsibility |
 |---|---|---|
 | `discovery-server` | 8761 | Eureka registry |
-| `api-gateway` | 8080 | Routes `/api/**`, validates JWTs and checks their sign-in session, CORS, aggregated health |
-| `auth-service` | 8081 | Login, sessions (15-minute tokens, an HttpOnly cookie that renews them), users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
+| `api-gateway` | 8080 | Routes `/api/**`, validates JWTs and checks their sign-in session, limits sign-ins per address and requests per user, decides the client address, CORS, aggregated health |
+| `auth-service` | 8081 | Login, sessions (15-minute tokens, an HttpOnly cookie that renews them), passwords to choose and the last five, sign-in that slows down after wrong passwords, users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
 | `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history, notifications and webhooks, data compare |
@@ -122,5 +122,6 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value
 conversion, transforms), `datamine-keys` (where each secret comes from: a setting, an environment variable, a
 `_FILE`, or the key file it makes; refuses development and short values before a service starts; used by every
-service and the gateway) and `datamine-common` (security, errors, token relay, audit client, the AES-GCM cipher
-for secrets with key ids, older keys and re-encryption).
+service and the gateway) and `datamine-common` (security, including refusing a sign-in that must choose a
+password first, errors with `Retry-After`, token relay, audit client, the AES-GCM cipher for secrets with key ids,
+older keys and re-encryption).

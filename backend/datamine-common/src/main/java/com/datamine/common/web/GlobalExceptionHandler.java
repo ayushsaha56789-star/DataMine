@@ -38,9 +38,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     private static final URI ABOUT_BLANK = URI.create("about:blank");
 
     @ExceptionHandler(ApiException.class)
-    public ProblemDetail handleApi(ApiException ex, HttpServletRequest request) {
-        if (!ex.errors().isEmpty()) return validationProblem(ex.errors(), request.getRequestURI());
-        return problem(ex.status(), ex.getMessage(), request.getRequestURI());
+    public ResponseEntity<ProblemDetail> handleApi(ApiException ex, HttpServletRequest request) {
+        ProblemDetail body = ex.errors().isEmpty()
+                ? problem(ex.status(), ex.getMessage(), request.getRequestURI())
+                : validationProblem(ex.errors(), request.getRequestURI());
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(body.getStatus());
+        if (ex.retryAfter() != null) {
+            // whole seconds, rounded up: a client that waits this long is let in
+            long seconds = Math.max(1, (ex.retryAfter().toMillis() + 999) / 1000);
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(seconds));
+            body.setProperty("retryAfterSeconds", seconds);
+        }
+        return response.body(body);
     }
 
     @ExceptionHandler(AccessDeniedException.class)

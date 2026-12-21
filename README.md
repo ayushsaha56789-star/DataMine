@@ -56,7 +56,8 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 | **On your machine** (Java 21 + Node.js 24) | `scripts/start.sh` (Windows: `.\scripts\start.ps1`) | http://localhost:4200 |
 | **Docker** | `docker compose up -d --build` | http://localhost:4200 |
 
-Sign in as **admin / Admin@123**. Something to migrate: `scripts/sample-pg.sh start` (PostgreSQL, no Docker) or
+Sign in as **admin / Admin@123** and choose a password of your own (or set `DATAMINE_ADMIN_PASSWORD` before the
+first start). Something to migrate: `scripts/sample-pg.sh start` (PostgreSQL, no Docker) or
 `docker compose -f compose.samples.yml up -d` (PostgreSQL, Oracle, SQL Server, Db2 with the same sample data).
 New computer? [Install the tools](docs/SETUP.md#install-the-tools) has the exact commands for **Windows, macOS
 and Linux**. The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.md)**.
@@ -127,8 +128,9 @@ Swagger UI per service (click "Authorize" and paste a token): auth http://localh
 connections :8082, schema sync :8083, migrations :8084. Everything also goes through the gateway on :8080:
 
 ```bash
+# with your own password: the built-in Admin@123 only lets you choose one (POST /api/auth/change-password)
 TOKEN=$(curl -s -c session.txt -X POST http://localhost:8080/api/auth/login \
-     -H 'Content-Type: application/json' -d '{"username":"admin","password":"Admin@123"}' \
+     -H 'Content-Type: application/json' -d '{"username":"admin","password":"your-password-1"}' \
      | python3 -c 'import sys, json; print(json.load(sys.stdin)["accessToken"])')
 
 curl -s -X POST http://localhost:8080/api/connections -H "Authorization: Bearer $TOKEN" \
@@ -182,7 +184,10 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_WEBHOOK_ALLOWED_HOSTS` | migration-service: webhooks may only reach public addresses; these hosts, `*.domains`, addresses or CIDR ranges are allowed anyway (comma-separated) | empty |
 | `DATAMINE_MIGRATION_CONNECT_TIMEOUT` / `DATAMINE_MIGRATION_QUERY_TIMEOUT` | migration-service: opening a database / row counts and finishing statements | `15s` / `30m` |
 | `DATAMINE_MIGRATION_DB_POOL` | migration-service: connections to its own database (parallel tables each use one) | `40` |
-| `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |
+| `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only: the first administrator's password. The built-in one must be replaced at the first sign-in | `Admin@123` |
+| `DATAMINE_SIGN_IN_FREE_TRIES` / `DATAMINE_SIGN_IN_WAIT_MAX` | auth-service: wrong passwords in a row from one address before signing in as that user waits there (1, 2, 4… seconds) / the longest wait | `3` / `15m` |
+| `DATAMINE_SIGN_IN_LIMIT` / `DATAMINE_REQUEST_LIMIT` | gateway: sign-in attempts a minute per address / other requests a minute per user (per address before signing in); `0`: no limit | `20` / `1200` |
+| `DATAMINE_PROXY_HOPS` | gateway: proxies in front of it that report the browser's address in `X-Forwarded-For` (2 with a load balancer in front of DataMine's nginx, 0 with none) | `1` |
 | `DATAMINE_TOKEN_TTL` | auth-service: how long a sign-in token lasts; the UI renews it with the session cookie a minute before | `15m` |
 | `DATAMINE_SESSION_IDLE` / `DATAMINE_SESSION_MAX` | auth-service: a session ends this long after its last use / after signing in | `8h` / `24h` |
 | `DATAMINE_COOKIE_SECURE` | auth-service: the session cookie is `Secure` when the request came over HTTPS (`auto`), `always` or `never`. Behind HTTPS that ends before DataMine's own proxy, use `always` | `auto` |

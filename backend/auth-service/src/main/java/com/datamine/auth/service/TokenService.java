@@ -67,6 +67,9 @@ public class TokenService {
                         user.permissions().stream().map(Enum::name).sorted().toList())
                 .claim(JwtClaims.SESSION_ID, sessionId)
                 .claim(JwtClaims.TOKEN_VERSION, user.getTokenVersion())
+                .claims(c -> {
+                    if (user.isMustChangePassword()) c.put(JwtClaims.MUST_CHANGE_PASSWORD, true);
+                })
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();

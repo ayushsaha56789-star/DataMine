@@ -54,6 +54,8 @@ export interface UserProfile {
   accent: string | null;
   lastLoginAt: string | null;
   createdAt: string;
+  /** The password is one someone else chose: until the user chooses their own, nothing else works. */
+  mustChangePassword: boolean;
 }
 
 export interface LoginResponse {
@@ -100,8 +102,10 @@ export interface UserDto {
   fullName: string;
   email: string | null;
   enabled: boolean;
-  /** True while the account is locked after too many wrong passwords. */
-  locked: boolean;
+  /** The password is one an administrator chose: the user chooses their own at the next sign-in. */
+  mustChangePassword: boolean;
+  /** Addresses from which signing in as this user waits after wrong passwords (a new password clears them). */
+  slowedSignIns: number;
   roles: RoleRef[];
   createdAt: string;
   lastLoginAt: string | null;

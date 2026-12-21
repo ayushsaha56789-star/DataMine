@@ -35,6 +35,45 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
   give it the key file; if you set `DATAMINE_INTERNAL_KEY` yourself, set it for the gateway as well.
 * Behind HTTPS that ends before DataMine's own nginx, set `DATAMINE_COOKIE_SECURE=always`
   ([docs/SETUP.md](docs/SETUP.md#sign-in-sessions)).
+* **Passwords someone else chose must be replaced.** Signing in with the built-in `Admin@123` now asks for a new
+  password before anything else, and so will every password an administrator gives from now on (passwords people
+  have now stay as they are). A script that signs in as such a user chooses a password first
+  (`POST /api/auth/change-password`, then renews its token).
+* **No account is locked any more** after wrong passwords: sign-in waits at that address instead. 1.1's settings
+  `datamine.auth.max-failed-logins` and `lock-duration` are gone (see `DATAMINE_SIGN_IN_FREE_TRIES` and
+  `DATAMINE_SIGN_IN_WAIT_MAX`), and so is the `locked` field of users in the API.
+* **The gateway limits requests** and answers `429` with `Retry-After` above the limits: scripts wait that long and
+  send again. With a load balancer in front of DataMine's nginx, set `DATAMINE_PROXY_HOPS=2`, or everyone shares
+  the balancer's address ([docs/SETUP.md](docs/SETUP.md#passwords-and-sign-in-protection)).
+
+### Passwords and sign-in protection (phase 19)
+
+* **A password someone else chose must be replaced.** Someone an administrator creates, or whose password an
+  administrator sets, chooses a password of their own at the next sign-in, and so does anyone who signs in with the
+  built-in `Admin@123`. Until then DataMine shows only "Choose your password" (right after signing in it asks only
+  for the new one), and the API refuses everything else with 403 and the reason. The Users page marks them "New
+  password". `DATAMINE_ADMIN_PASSWORD` set before the first start still gives the first administrator a password of
+  your own.
+* **The last five passwords cannot be chosen again**, nor the built-in one.
+* **No more locked accounts.** 1.1 locked an account for everyone for 15 minutes after five wrong passwords, which
+  anyone who knew a user name could do again and again. Now wrong passwords slow down sign-in for that name from
+  that address only: three are free, then each attempt waits longer (1, 2, 4… seconds, up to 15 minutes;
+  `DATAMINE_SIGN_IN_FREE_TRIES`, `DATAMINE_SIGN_IN_WAIT_MAX`). The right password ends the waits there, and an
+  administrator's new password everywhere. Each failure is in the audit trail with how many came in a row and the
+  wait that follows; the Users page marks the user "Slowed", with the number of addresses.
+* **The gateway limits requests**: 20 sign-in attempts a minute per address, and 1200 requests a minute per user
+  (per address before signing in), with `429` and `Retry-After` above that (`DATAMINE_SIGN_IN_LIMIT`,
+  `DATAMINE_REQUEST_LIMIT`). The UI says "Slow down". The address is the browser's, as the proxy in front of the
+  gateway reports it (`DATAMINE_PROXY_HOPS`); an address a client writes itself is not believed.
+* API: `mustChangePassword` on the profile and on users, `slowedSignIns` on users, the token claim `chpw`, field
+  errors from `POST /api/auth/change-password`, and `Retry-After` with `retryAfterSeconds` on every `429`
+  ([docs/API.md](docs/API.md#passwords-someone-else-chose-12)).
+* The demo mode has a user who must choose a password (`priya`) and one whose sign-in waits elsewhere (`sam`).
+* New end-to-end test `tests/passwords.mjs` (about 15 seconds), in CI on Linux and in Docker. The browser test has
+  91 checks: a new user chooses a password of their own first. CI starts DataMine with a test administrator
+  password.
+* **Fixed: an empty `DATAMINE_ADMIN_PASSWORD`** (set, but blank, outside `.env` and Compose) made a first
+  administrator nobody could sign in as (since 1.0). It now counts as not set.
 
 ### Sign-in sessions (phase 18)
 

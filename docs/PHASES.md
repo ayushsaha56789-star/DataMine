@@ -23,9 +23,9 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 1.1.0 | Release: productivity (phases 9 to 14), tag `v1.1.0` | ✅ Done |
 | 15 | Versioned database changes with Flyway (release 1.2) | ✅ Done |
 | 16 | Secrets: own keys per installation, key rotation (release 1.2) | ✅ Done |
-| 17 | UI unit and component tests (release 1.2) | ⏳ Planned |
-| 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ⏳ Planned |
-| 19 | Passwords and sign-in protection (release 1.2) | ⏳ Planned |
+| 17 | UI unit and component tests (release 1.2) | ✅ Done |
+| 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ✅ Done |
+| 19 | Passwords and sign-in protection (release 1.2) | ✅ Done |
 | 20 | Encryption in transit and security headers (release 1.2) | ⏳ Planned |
 | 21 | Retention and backups (release 1.2) | ⏳ Planned |
 | 22 | Observability: metrics, traces, logs, alerts (release 1.2) | ⏳ Planned |
@@ -1586,3 +1586,155 @@ key file, as the services do.
     role should not send anyone to the sign-in page, a disabled user should.
   * When auth-service cannot answer, the gateway refuses (503) rather than trusting tokens it cannot check.
   * 1.1's tokens are refused: everyone signs in again once, as phase 16's own JWT secret already required.
+
+## Phase 19 — Passwords and sign-in protection (21 December 2026)
+The fifth phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.5 and 1.6): a password someone else
+chose must be replaced before anything else works, the last five passwords cannot be chosen again, and instead of
+locking an account for everyone after five wrong passwords, sign-in slows down for that name from that address
+only. The gateway limits sign-ins per address and requests per user. The user's side and the upgrade steps are in
+[CHANGELOG.md](../CHANGELOG.md); the settings, and which address counts, in
+[SETUP.md](SETUP.md#passwords-and-sign-in-protection); the endpoints in
+[API.md](API.md#passwords-someone-else-chose-12). New settings, none needed: `DATAMINE_SIGN_IN_FREE_TRIES`,
+`DATAMINE_SIGN_IN_WAIT_MAX`, `DATAMINE_SIGN_IN_LIMIT`, `DATAMINE_REQUEST_LIMIT` and `DATAMINE_PROXY_HOPS`.
+* **auth-service**:
+  * Flyway `V3__passwords` (H2 and PostgreSQL): `must_change_password` on users; the lock's `failed_logins` and
+    `locked_until` dropped; `password_history` (the hashes of a user's passwords before the current one, deleted
+    with the user) and `sign_in_failure` (wrong passwords in a row per user name as typed and client address, and
+    when the next attempt may come).
+  * A password to choose: set when an administrator creates a user or sets a password, and at a sign-in with the
+    built-in `Admin@123`, which also catches an account that had it before the upgrade. The first admin is flagged
+    at creation only when it gets the built-in password, and `DataSeeder` says so in its log. The token carries
+    `chpw`; the one-minute tokens for scheduled runs never do.
+  * `PasswordHistoryService`: a password a user chooses must differ from the current one and the four kept hashes;
+    each change keeps the current hash and trims to four. An administrator's reset keeps it too, but is not
+    checked against them: a refusal would tell the administrator which passwords the user had.
+  * `SignInThrottle`: each attempt is counted before the password is checked, in a transaction of its own with a
+    row lock (`PESSIMISTIC_WRITE`). The first for a name and address inserts its row; when two arrive at the same
+    moment, the duplicate key sends the second to count again under the lock. A right password deletes the row.
+    No wait for the first `sign-in-free-tries` (3), then 1 second, doubling, up to `sign-in-wait-max` (15m). An
+    attempt before its time is refused with `429` without comparing the password, and not audited. Rows quiet
+    for a day are purged; an administrator's reset forgets all of a user's.
+  * Signing in checks the password outside any transaction and starts the session in one (`TransactionTemplate`),
+    so a sign-in never holds two database connections at once (the audit trail writes in a transaction of its
+    own). Failures are audited with what happened: "Wrong password; 5 in a row from this address; the next attempt
+    waits 4 seconds" ("Unknown user" for a name no account has). A wrong current password in a password change
+    counts as a wrong password too.
+  * Changing a password answers with field errors (`currentPassword`, `newPassword`) and refuses, in this order,
+    the same password, the password rule, the built-in password, and the last five; then the other sessions end
+    and the token version rises, as in phase 18.
+  * Users: `mustChangePassword` and `slowedSignIns` (addresses with at least the free tries) instead of `locked`.
+    A reset is audited as "New password set; must choose their own at the next sign-in; signed out of 1 session;
+    sign-in no longer waits at 1 address", counting only addresses where signing in waited.
+* **datamine-common**: `PasswordChangeFilter`, after the run-as filter in every service: a token with `chpw` may
+  only `GET /api/auth/me`, `POST /api/auth/change-password` and `POST /api/auth/logout`; anything else is `403`
+  "Choose a new password first: until then, your sign-in works only for changing the password."
+  `ApiException.tooManyRequests(message, wait)`, and the error handler adds `Retry-After` (whole seconds, rounded
+  up, at least 1) and `retryAfterSeconds`.
+* **The gateway**:
+  * `ClientAddress`, a filter before security, decides the client's address: the request's peer, unless the peer
+    is this machine or a private network (loopback, site-local, link-local, `fc00::/7`) and `proxy-hops` is above
+    0; then the `X-Forwarded-For` entry that many from the end (the first, when there are fewer). Only IP
+    literals count (with a port or brackets, at most 64 characters); a name is never looked up. The gateway sends
+    that one address on as `X-Forwarded-For` (`x-forwarded.for-enabled: false`, so it adds nothing), so every
+    service sees the same one.
+  * `RateLimitFilter` with `RequestLimit`, token buckets in Caffeine (forgotten after two idle minutes, at most
+    100,000): `POST /api/auth/login` per address (`sign-in-limit`, 20 a minute), everything else under `/api/` per
+    signed-in user or else per address (`request-limit`, 1200 a minute). Preflights and other paths are not
+    counted; 0 turns a limit off. Above it: `429` problem details with `Retry-After` and `retryAfterSeconds`.
+  * A token with `chpw` gets no permissions. The rules let it reach `GET /api/auth/me` and
+    `POST /api/auth/change-password` (and the paths that need no token), and the refusal says the same as the
+    services.
+* **UI**:
+  * Signing in with a password to choose opens the new page "Choose your password" (`/change-password`), with a
+    safe return address. The password just typed stays in memory for that page, taken once, so it asks only for
+    the new one; after a reload it asks for both. After the change, `changePassword` waits for the renewed token,
+    so the next page sees a profile without the flag.
+  * Guards: `ownPasswordGuard` (the app's shell and the report page) sends a sign-in with the flag to that page;
+    `passwordToChooseGuard` sends everyone else from it to the profile. The interceptor sends a `403` "Choose a new
+    password first" there too (another tab), and shows "Slow down" for a `429`.
+  * Users: the chips "New password" and "Slowed" (the tooltip counts the addresses), "Reset password" always, and
+    the new-user and reset drawers say what happens next. The sign-in page's footer and the profile's password
+    help say the new rules.
+  * The demo backend has the rules, the history and the waits (with `429`), a user who must choose a password
+    (`priya`) and one slowed elsewhere (`sam`). The demo's own admin is not asked: the demo is public, and
+    everyone signs in as admin.
+* **Found and fixed on the way**:
+  * An empty `DATAMINE_ADMIN_PASSWORD` (set, but blank, outside `.env` and Compose) made a first administrator
+    nobody could sign in as, since signing in refuses a blank password (since 1.0). It now counts as not set.
+  * Copying a new password on the Users page threw where the browser has neither the Clipboard API nor the older
+    copy command (found by the Users page's test in jsdom); it now says nothing was copied.
+  * The status table at the top of this file still showed phases 17 and 18 as planned.
+  * Three traps the tests found while the code was written, worth knowing for later tests. `RestClient.create()`
+    picks Apache HttpClient 5 when it is on the class path, and its default retry strategy sends a request again
+    after a `429` or `503` with `Retry-After`, even a POST: the test saw the end of the wait instead of the
+    refusal, so `PasswordApiTest` uses the JDK's client. Spring Data's `save` merges an entity with an id of its
+    own, so two first failures at the same moment overwrote each other: `SignInFailure` implements `Persistable`,
+    and a new row is inserted. And the database keeps microseconds: the next attempt's time is truncated before it
+    is stored, or the rounding put it after "now" and refused one attempt too many.
+* **Tests**:
+  * auth-service: new `PasswordApiTest` (8 tests, client addresses made up in `X-Forwarded-For`): the forced change
+    and the renewal by cookie; the built-in password at sign-in; slowing down at one address only; names no
+    account has; 12 attempts at the same moment with the clock stopped (3 × `401`, 9 × `429`); wrong current
+    passwords; the last five; an administrator's reset. New `FirstStartTest`: the first admin with the built-in
+    password (from an empty setting), the log line and the forced change. `AuthApiTest`: the lock test is gone;
+    the admin's flag, the field error, run-as tokens without `chpw`. `SessionApiTest`: users choose their password
+    before the sessions list. `UpgradeTest`: databases of 1.0.1 and 1.1.0 upgrade to version 3.
+  * Gateway: new `ClientAddressTest` (19 cases), `RequestLimitTest` (2) and `RateLimitTest` (4: sign-ins per
+    address with `Retry-After` 20, requests per user with 12, per address before signing in, preflights and health
+    not counted); `GatewayApiTest` (16): the address the services get (values written before the proxy dropped, a
+    name instead of an address ignored), and a sign-in with a password to choose that reaches only that.
+  * migration-service: `MigrationApiTest` refuses a token with `chpw` in the service itself.
+  * UI: 162 tests in 20 files (152 in 19): `auth.service.spec.ts` +2 (the password kept for the page, once; the
+    change done only after the renewal), `http.spec.ts` +4 (`429`, the `403` that opens the page, the two guards),
+    new `change-password.spec.ts` (2), `users.spec.ts` +1 (the chips, and a reset that ends the waits),
+    `format.spec.ts` +1 (copying where nothing can).
+  * `tests/lib/common.mjs`: the API client chooses a password for users an administrator made (the given one plus
+    `-own`, used whenever the given one is used again), stops at once with the reason when the administrator still
+    has the built-in password, and waits when DataMine answers `429` (up to 30 seconds).
+  * New `tests/passwords.mjs`, 18 checks: a user an administrator made, refused everywhere until the change, then
+    working, with their other sessions ended; the last five; the waits of 1, 2 and 4 seconds at one address while
+    another signs in at once, the Users page, the audit trail and a reset; the gateway's `429` for a script
+    hammering the sign-in, not for another address, and an address written by the client not believed through the
+    UI's proxy. In CI on Linux and in Docker.
+  * `tests/ui-e2e.mjs`, 91 checks (87): the new user's "New password" chip; the viewer's first sign-in opens
+    "Choose your password", which asks only for the new one and refuses the one the administrator chose, then goes
+    on.
+* **CI and setup**: a test administrator password (`DATAMINE_ADMIN_PASSWORD`) in the jobs that start DataMine
+  (Linux, Docker, Windows, macOS and Engines; not the backend job, whose `FirstStartTest` needs the default); a
+  "Passwords and sign-in protection through the API" step on Linux and in Docker; the browser test steps say 91
+  checks. `compose.yml` passes the new settings, `.env.example` lists them, and the start scripts say what the
+  first sign-in asks.
+* **Phase 18's checks on GitHub**: for 3588695, Linux, Windows (PowerShell 5.1 and 7), Backend, Docker, macOS and
+  Engines passed. The UI job failed: a test found the demo as another test file had left it, which happens when
+  several files share a worker, as on CI's two cores. 45d1818 starts every test from the demo's first state, and
+  its run passed completely.
+* **Verified** (this machine):
+  * The backend's tests: 331, none failing (21 need database servers and were skipped), and Spotless.
+    `FirstStartTest` also with `DATAMINE_ADMIN_PASSWORD=from-the-environment-1` set while it ran. The UI's 162
+    tests, Prettier, and the production (446.69 kB initial) and demo builds.
+  * The stack of the earlier phases, on its own data: auth-service upgraded it from version 2 to 3 at start. Its
+    administrator still had the built-in password, so `smoke.mjs` stopped at once and said what to do. Signing in
+    as admin gave a sign-in for choosing a password only (`403` "Choose a new password first" from
+    migration-service); after the change everything worked. Then, against it: `smoke.mjs`; `passwords.mjs`, 18
+    checks in 10 seconds (waits of 1, 2 and 4 seconds; 20 hammering sign-ins let through, then `429`);
+    `sessions.mjs` in 62 seconds, its users choosing their passwords on the way; the browser test, 91 checks;
+    `cross-engine.mjs`, `incremental.mjs`, `schedules.mjs`, `notifications.mjs` and `queries.mjs` on PostgreSQL.
+  * The browser test's first run failed one check: it waited for DataMine's answer to the password the
+    administrator had chosen, but the page refuses that one itself, without asking ("Choose a password other than
+    the one you were given"). The check now expects the page's words.
+* **Decisions**:
+  * Waits per name and address instead of a lock per account: guessing from one place gets slow fast, and nobody
+    else's guesses keep a user out. What it does not stop alone, guesses spread over many addresses, the gateway's
+    limit per address and the audit trail help with.
+  * An attempt is counted before the password is compared, so parallel requests cannot all get in before the
+    count rises; one refused while waiting costs no password hashing and is not audited (a flood would fill the
+    audit trail).
+  * Token buckets in each gateway's memory instead of Spring Cloud Gateway's `RequestRateLimiter`, which needs
+    Redis: nothing new to run. With several gateways, each counts its own.
+  * `X-Forwarded-For` believed only from this machine and private networks, and only as far back as the proxies
+    DataMine knows of: a client on the internet cannot choose its address, nor one behind the UI's proxy. A program
+    that reaches the gateway or a service directly from a private network can, which is why SETUP asks to expose
+    the UI's address only. Phase 20's HTTPS at the edge is the place to stop publishing the gateway's port.
+  * The forced change is enforced by the gateway and every service, not only by the UI's pages.
+  * The test client chooses passwords for the users the tests make, but never for the administrator: changing an
+    installation's admin password unasked would lock its owner out.

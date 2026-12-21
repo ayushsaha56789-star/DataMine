@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phases 15 to 18 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 to 19 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -46,8 +46,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 15 | Versioned database changes (Flyway) | DONE | fffeb8c |
 | 16 | Secrets: own keys per installation, key rotation | DONE | f694dff |
 | 17 | UI unit and component tests | DONE | f426ccd |
-| 18 | Sessions: short-lived tokens, refresh, revocation | DONE | |
-| 19 | Passwords and sign-in protection | PLANNED (1.2) | |
+| 18 | Sessions: short-lived tokens, refresh, revocation | DONE | 3588695 |
+| 19 | Passwords and sign-in protection | DONE | |
 | 20 | Encryption in transit and security headers | PLANNED (1.2) | |
 | 21 | Retention and backups | PLANNED (1.2) | |
 | 22 | Observability: metrics, traces, logs, alerts | PLANNED (1.2) | |
@@ -449,7 +449,8 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   keeps the sign-in, nothing readable by a script, sign out everywhere else, sign out); and every other end-to-end
   test, on the earlier phases' data folder upgraded in place (its auth database from version 1.1 to 2 at start).
 
-**Phase 19 — Passwords and sign-in protection (backlog 1.5 and 1.6).**
+**Phase 19 — Passwords and sign-in protection (backlog 1.5 and 1.6; DONE, 21 December 2026; details in
+[PHASES.md](PHASES.md)).**
 * Accounts whose password someone else chose (created or reset by an administrator, and the first admin while it
   has the default password) must choose a new one at the next sign-in; until then only that page works, and the
   API refuses everything else.
@@ -459,7 +460,15 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   down for that account from that address only, with growing delays, and repeated failures go into the audit
   trail.
 * Done when: no account works with a password someone else chose, a script hammering the sign-in gets `429`
-  quickly, and a user is not locked out by someone else's guesses.
+  quickly, and a user is not locked out by someone else's guesses. Checked by: `PasswordApiTest` (8 tests: the
+  forced change, the built-in password, waits at one address only, names no account has, 12 attempts at the same
+  moment, wrong current passwords, the last five, a reset) and `FirstStartTest`; the gateway's `ClientAddressTest`,
+  `RequestLimitTest` and `RateLimitTest`, and a service refusing a token with a password to choose; the UI's 162
+  tests; the new `tests/passwords.mjs` against the real stack (18 checks in 10 seconds: waits of 1, 2 and 4
+  seconds at one address while another signs in at once, `429` after 20 hammering sign-ins, an address written by
+  the client not believed); the browser test's 91 checks (a new user chooses a password first); and every other
+  end-to-end test, on the earlier phases' data upgraded in place, whose administrator had to replace the built-in
+  password first.
 
 **Phase 20 — Encryption in transit and security headers (backlog 1.7).**
 * HTTPS at the edge: the UI container (nginx) serves HTTPS with your certificate, or one it generates on the
@@ -528,6 +537,6 @@ Server and Db2 samples can run here.
 | 1 | Platform database for the services | H2 files by default, nothing to install; `postgres` profile for shared or production use (built and verified in Phase 2) |
 | 2 | Text columns going to SQL Server | Always Unicode: NCHAR / NVARCHAR, NVARCHAR(MAX) above 4000 characters, also SQL Server → SQL Server, so a target with another collation never loses characters. The same "never fail later" rule for Db2: text from other engines gets character lengths, VARCHAR(n CODEUNITS32), so multi-byte text always fits (needs a Unicode Db2 database, the default since Db2 9.5) |
 | 3 | Tables that already exist on the target | Default "add missing columns"; "drop and recreate" only after an explicit confirmation (Phase 4) |
-| 4 | Default admin account | admin / Admin@123 for now; `DATAMINE_ADMIN_PASSWORD` sets another one before the first start. A forced password change can come later |
+| 4 | Default admin account | admin / Admin@123, which must be replaced at the first sign-in (since 1.2, phase 19); `DATAMINE_ADMIN_PASSWORD` sets another one before the first start |
 | 5 | Live tests for Oracle, SQL Server and Db2 | No test servers yet, so Phase 7 added Docker sample databases (Oracle Free, SQL Server, Db2 Community, PostgreSQL) and `tests/cross-engine.mjs`, which tests every pair that is running. Docker on this PC needs a one-time `sudo usermod -aG docker $USER` |
 | 6 | Windows support for scripts | PowerShell scripts alongside the Linux/macOS shell scripts (done in Phase 7) |

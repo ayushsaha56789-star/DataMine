@@ -257,8 +257,8 @@ class GatewayApiTest {
                 .header("X-Forwarded-Prefix", "/elsewhere")
                 .header("Forwarded", "for=198.51.100.1;proto=https")
                 .header("X-Internal-Key", INTERNAL_KEY)));
-        // the services' Tomcat reads the browser's address from the right, past the proxies it trusts
-        assertThat(field(seen, "x-forwarded-for")).isEqualTo("203.0.113.77,127.0.0.1");
+        // the address the proxy in front reported, and nothing else: the services believe the gateway
+        assertThat(field(seen, "x-forwarded-for")).isEqualTo("203.0.113.77");
         // as it came: "https,http" would be plain HTTP to Tomcat, and the session cookie would never be Secure
         assertThat(field(seen, "x-forwarded-proto")).isEqualTo("https");
         for (String gone : new String[] {
@@ -270,6 +270,45 @@ class GatewayApiTest {
         JsonNode direct = json(send(get("/api/schema/echo").header("Authorization", "Bearer " + token)));
         assertThat(field(direct, "x-forwarded-for")).isEqualTo("127.0.0.1");
         assertThat(direct.has("x-forwarded-proto")).isFalse();
+        // what a browser wrote into the header itself, before the proxy added the address it saw, does not count
+        JsonNode written = json(send(get("/api/schema/echo")
+                .header("Authorization", "Bearer " + token)
+                .header("X-Forwarded-For", "198.51.100.9, 203.0.113.77")));
+        assertThat(field(written, "x-forwarded-for")).isEqualTo("203.0.113.77");
+        // and something that is not an address leaves the one the request came from
+        JsonNode name = json(send(get("/api/schema/echo")
+                .header("Authorization", "Bearer " + token)
+                .header("X-Forwarded-For", "evil.example")));
+        assertThat(field(name, "x-forwarded-for")).isEqualTo("127.0.0.1");
+    }
+
+    @Test
+    void aSignInThatMustChooseANewPasswordReachesOnlyThat() throws Exception {
+        String sid = session(0);
+        String mustChange =
+                sign(List.of("SYSTEM_MONITOR", "SCHEMA_READ"), SECRET, Map.of("sid", sid, "ver", 0, "chpw", true));
+        for (String path : new String[] {"/api/system/health", "/api/schema/echo", "/api/users"}) {
+            HttpResponse<String> refused = send(get(path).header("Authorization", "Bearer " + mustChange));
+            assertThat(refused.statusCode()).as(path).isEqualTo(403);
+            assertThat(json(refused).get("detail").asString())
+                    .isEqualTo("Choose a new password first: until then, your sign-in works only for changing the"
+                            + " password.");
+        }
+        // who am I, and changing the password, pass on to auth-service (which is not running here)
+        HttpResponse<String> me = send(get("/api/auth/me").header("Authorization", "Bearer " + mustChange));
+        assertThat(me.statusCode()).isEqualTo(503);
+        assertThat(json(me).get("detail").asString()).startsWith("auth-service is not running");
+        HttpResponse<String> change =
+                send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/change-password"))
+                        .header("Authorization", "Bearer " + mustChange)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{}")));
+        assertThat(change.statusCode()).isEqualTo(503);
+
+        // the same sign-in once the password is the user's own
+        assertThat(send(get("/api/schema/echo").header("Authorization", "Bearer " + token(List.of(), sid, 0)))
+                        .statusCode())
+                .isEqualTo(200);
     }
 
     @Test
@@ -360,13 +399,13 @@ class GatewayApiTest {
                 .getTokenValue();
     }
 
-    /** A session the stand-in knows from now on. */
     /** A field's text, or null when it is missing. */
     private static String field(JsonNode node, String name) {
         JsonNode value = node.get(name);
         return value == null ? null : value.asString();
     }
 
+    /** A session the stand-in knows from now on. */
     private static String session(int tokenVersion) {
         String sid = UUID.randomUUID().toString();
         SESSIONS.put(sid, tokenVersion);

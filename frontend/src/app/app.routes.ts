@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard, permissionGuard } from './core/http';
+import { authGuard, guestGuard, ownPasswordGuard, passwordToChooseGuard, permissionGuard } from './core/http';
 
 /** Every page is lazy-loaded; the shell (sidebar + top bar) wraps all signed-in pages. */
 export const routes: Routes = [
@@ -10,15 +10,22 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.LoginPage),
   },
   {
+    // a password someone else chose is replaced before anything else: outside the shell, as signing in is
+    path: 'change-password',
+    canActivate: [authGuard, passwordToChooseGuard],
+    title: 'Choose your password · DataMine',
+    loadComponent: () => import('./features/auth/change-password').then((m) => m.ChangePasswordPage),
+  },
+  {
     // a page to print: outside the shell (no sidebar or top bar)
     path: 'migrations/:id/report',
-    canActivate: [authGuard, permissionGuard('MIGRATION_READ')],
+    canActivate: [authGuard, ownPasswordGuard, permissionGuard('MIGRATION_READ')],
     title: 'Migration report · DataMine',
     loadComponent: () => import('./features/migrations/migration-report').then((m) => m.MigrationReportPage),
   },
   {
     path: '',
-    canActivate: [authGuard],
+    canActivate: [authGuard, ownPasswordGuard],
     loadComponent: () => import('./layout/shell').then((m) => m.Shell),
     children: [
       {

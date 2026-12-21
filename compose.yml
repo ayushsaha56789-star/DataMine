@@ -2,7 +2,7 @@
 #
 #   cp .env.example .env            optional: your own settings (secrets are made on the first start)
 #   docker compose up -d --build    first start builds the images (about 5 minutes)
-#   open http://localhost:4200      sign in as admin / Admin@123
+#   open http://localhost:4200      sign in as admin / Admin@123, then choose a password of your own
 #   docker compose ps | logs -f auth-service | down (keeps data) | down -v (deletes data)
 #
 # Databases to migrate are reached from inside the containers: "localhost" is the container itself, so use
@@ -73,6 +73,10 @@ services:
       DATAMINE_SESSION_IDLE: ${DATAMINE_SESSION_IDLE:-8h}
       DATAMINE_SESSION_MAX: ${DATAMINE_SESSION_MAX:-24h}
       DATAMINE_COOKIE_SECURE: ${DATAMINE_COOKIE_SECURE:-auto}
+      # Wrong passwords: the first DATAMINE_SIGN_IN_FREE_TRIES in a row from one address are free, then each attempt
+      # from there waits longer, up to DATAMINE_SIGN_IN_WAIT_MAX. Other addresses are not slowed.
+      DATAMINE_SIGN_IN_FREE_TRIES: ${DATAMINE_SIGN_IN_FREE_TRIES:-3}
+      DATAMINE_SIGN_IN_WAIT_MAX: ${DATAMINE_SIGN_IN_WAIT_MAX:-15m}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
@@ -137,6 +141,11 @@ services:
       DATAMINE_INTERNAL_KEY: ${DATAMINE_INTERNAL_KEY:-}
       DATAMINE_KEY_FILE: /app/keys/datamine.keys
       DATAMINE_CORS_ORIGINS: ${DATAMINE_CORS_ORIGINS:-http://localhost:4200,http://127.0.0.1:4200}
+      # Limits a minute: sign-in attempts per address, other requests per user (0: none). The address is the one the
+      # UI's nginx reports; DATAMINE_PROXY_HOPS=2 with a load balancer in front of it as well.
+      DATAMINE_SIGN_IN_LIMIT: ${DATAMINE_SIGN_IN_LIMIT:-20}
+      DATAMINE_REQUEST_LIMIT: ${DATAMINE_REQUEST_LIMIT:-1200}
+      DATAMINE_PROXY_HOPS: ${DATAMINE_PROXY_HOPS:-1}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys

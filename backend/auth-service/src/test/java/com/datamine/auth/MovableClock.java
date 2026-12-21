@@ -10,6 +10,16 @@ import java.time.ZoneOffset;
 final class MovableClock extends Clock {
 
     private volatile Duration ahead = Duration.ZERO;
+    private volatile Instant stoppedAt;
+
+    /** Stops the clock where it is, until {@link #restart()}: what happens meanwhile happens at the same instant. */
+    void stop() {
+        stoppedAt = instant();
+    }
+
+    void restart() {
+        stoppedAt = null;
+    }
 
     void moveTo(Instant at) {
         Duration needed = Duration.between(Instant.now(), at);
@@ -22,7 +32,8 @@ final class MovableClock extends Clock {
 
     @Override
     public Instant instant() {
-        return Instant.now().plus(ahead);
+        Instant stopped = stoppedAt;
+        return stopped != null ? stopped : Instant.now().plus(ahead);
     }
 
     @Override

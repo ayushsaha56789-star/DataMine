@@ -33,9 +33,12 @@ import java.util.UUID;
         properties = {
             "eureka.client.enabled=false",
             "spring.datasource.url=jdbc:h2:mem:auth-test;DB_CLOSE_DELAY=-1",
-            "datamine.auth.max-failed-logins=3"
+            "datamine.auth.admin-password=" + AuthApiTest.ADMIN_PASSWORD
         })
 class AuthApiTest {
+
+    /** The first administrator's password, set as an installer would: not the built-in one, which must be changed. */
+    static final String ADMIN_PASSWORD = "test-only-Admin-1";
 
     private static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
     private static final ObjectMapper JSON = JsonMapper.builder().build();
@@ -57,18 +60,20 @@ class AuthApiTest {
     @BeforeEach
     void setUp() {
         http = RestClient.create("http://localhost:" + port);
-        adminToken = login("admin", "Admin@123");
+        adminToken = login("admin", ADMIN_PASSWORD);
     }
 
     @Test
     void loginReturnsTokenAndFullAdminProfile() {
-        Response r =
-                call(HttpMethod.POST, "/api/auth/login", Map.of("username", "ADMIN ", "password", "Admin@123"), null);
+        Response r = call(
+                HttpMethod.POST, "/api/auth/login", Map.of("username", "ADMIN ", "password", ADMIN_PASSWORD), null);
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.body().get("tokenType").asString()).isEqualTo("Bearer");
         assertThat(r.body().get("expiresIn").asLong()).isEqualTo(900);
         JsonNode user = r.body().get("user");
         assertThat(user.get("username").asString()).isEqualTo("admin");
+        // the installer chose this password: nothing to change
+        assertThat(user.get("mustChangePassword").asBoolean()).isFalse();
         assertThat(texts(user.get("roles"))).containsExactly("ADMIN");
         assertThat(texts(user.get("permissions")))
                 .hasSize(14)
@@ -125,46 +130,10 @@ class AuthApiTest {
     }
 
     @Test
-    void wrongPasswordsLockTheAccountUntilAnAdminResetsIt() {
-        String name = uniqueName("lock");
-        long id = createUser(name, "Secret123", roleId("VIEWER")).get("id").asLong();
-
-        assertThat(call(HttpMethod.POST, "/api/auth/login", credentials(name, "wrong-1"), null)
-                        .body()
-                        .get("detail")
-                        .asString())
-                .isEqualTo("Invalid username or password");
-        call(HttpMethod.POST, "/api/auth/login", credentials(name, "wrong-2"), null);
-        Response third = call(HttpMethod.POST, "/api/auth/login", credentials(name, "wrong-3"), null);
-        assertThat(third.status()).isEqualTo(401);
-        assertThat(third.body().get("detail").asString()).startsWith("Too many failed sign-in attempts");
-
-        Response locked = call(HttpMethod.POST, "/api/auth/login", credentials(name, "Secret123"), null);
-        assertThat(locked.status()).isEqualTo(401);
-        assertThat(call(HttpMethod.GET, "/api/users/" + id, null, adminToken)
-                        .body()
-                        .get("locked")
-                        .asBoolean())
-                .isTrue();
-
-        Response reset = call(
-                HttpMethod.POST,
-                "/api/users/" + id + "/reset-password",
-                Map.of("newPassword", "Fresh1234"),
-                adminToken);
-        assertThat(reset.status()).isEqualTo(204);
-        assertThat(login(name, "Fresh1234")).isNotBlank();
-
-        Response failures =
-                call(HttpMethod.GET, "/api/audit?action=LOGIN&outcome=FAILURE&username=" + name, null, adminToken);
-        assertThat(failures.body().get("totalElements").asLong()).isGreaterThanOrEqualTo(4);
-    }
-
-    @Test
     void permissionsAreEnforced() {
         String name = uniqueName("viewer");
         createUser(name, "Viewer123", roleId("VIEWER"));
-        String viewer = login(name, "Viewer123");
+        String viewer = signInAsNew(name, "Viewer123");
 
         Response users = call(HttpMethod.GET, "/api/users", null, viewer);
         assertThat(users.status()).isEqualTo(403);
@@ -310,7 +279,7 @@ class AuthApiTest {
     void profileAndPasswordChange() {
         String name = uniqueName("self");
         createUser(name, "Self12345", roleId("VIEWER"));
-        String token = login(name, "Self12345");
+        String token = signInAsNew(name, "Self12345");
 
         Response updated = call(
                 HttpMethod.PUT,
@@ -329,10 +298,12 @@ class AuthApiTest {
                 Map.of("currentPassword", "nope", "newPassword", "Next12345"),
                 token);
         assertThat(wrong.status()).isEqualTo(400);
+        assertThat(wrong.body().get("errors").get("currentPassword").asString())
+                .isEqualTo("Your current password is not this one");
         Response ok = call(
                 HttpMethod.POST,
                 "/api/auth/change-password",
-                Map.of("currentPassword", "Self12345", "newPassword", "Next12345"),
+                Map.of("currentPassword", ownPassword("Self12345"), "newPassword", "Next12345"),
                 token);
         assertThat(ok.status()).isEqualTo(204);
         assertThat(login(name, "Next12345")).isNotBlank();
@@ -396,6 +367,9 @@ class AuthApiTest {
         assertThat(claims.get("run_as").asString()).isEqualTo("schedule of migration 7 (Nightly)");
         assertThat(texts(claims.get("perms"))).containsExactly("CONNECTION_USE", "MIGRATION_RUN");
         assertThat(claims.get("exp").asLong() - claims.get("iat").asLong()).isEqualTo(60);
+        // the user has not chosen their own password yet (an administrator made the account), but the schedule's
+        // token is not for them to use: it does not carry that
+        assertThat(claims.has("chpw")).isFalse();
 
         Response outside = call(HttpMethod.GET, "/api/auth/me", null, token);
         assertThat(outside.status()).isEqualTo(401);
@@ -440,6 +414,25 @@ class AuthApiTest {
         Response r = call(HttpMethod.POST, "/api/auth/login", credentials(username, password), null);
         assertThat(r.status()).as("login %s: %s", username, r.body()).isEqualTo(200);
         return r.body().get("accessToken").asString();
+    }
+
+    /**
+     * The first sign-in of a user an administrator made: they choose their own password ({@link #ownPassword}) and
+     * sign in with it. Returns the token of that sign-in.
+     */
+    private String signInAsNew(String username, String password) {
+        String first = login(username, password);
+        Response changed = call(
+                HttpMethod.POST,
+                "/api/auth/change-password",
+                Map.of("currentPassword", password, "newPassword", ownPassword(password)),
+                first);
+        assertThat(changed.status()).as("change password: %s", changed.body()).isEqualTo(204);
+        return login(username, ownPassword(password));
+    }
+
+    private static String ownPassword(String given) {
+        return given + "-own";
     }
 
     private Response runAs(Map<String, Object> body, String internalKey) {

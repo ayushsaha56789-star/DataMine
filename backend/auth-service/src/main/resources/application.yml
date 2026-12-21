@@ -28,10 +28,13 @@ datamine:
     session-max: ${DATAMINE_SESSION_MAX:24h}
     # The refresh cookie's Secure flag: auto (when the browser came over HTTPS), always or never.
     cookie-secure: ${DATAMINE_COOKIE_SECURE:auto}
-    # Password of the "admin" user created on the very first start only.
+    # Password of the "admin" user created on the very first start only. The built-in default, which everyone knows,
+    # has to be changed at the first sign-in; a value set here is the installer's own choice.
     admin-password: ${DATAMINE_ADMIN_PASSWORD:Admin@123}
-    max-failed-logins: 5
-    lock-duration: 15m
+    # Wrong passwords for one user name from one address: after sign-in-free-tries in a row, the next attempt from
+    # that address waits 1 second, then twice as long each time, up to sign-in-wait-max. Others are not affected.
+    sign-in-free-tries: ${DATAMINE_SIGN_IN_FREE_TRIES:3}
+    sign-in-wait-max: ${DATAMINE_SIGN_IN_WAIT_MAX:15m}
   security:
     public-paths:
       - /api/auth/login

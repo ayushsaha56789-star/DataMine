@@ -25,14 +25,15 @@ spring:
             - RemoveRequestHeader=X-Forwarded-Port
             - RemoveRequestHeader=X-Forwarded-Prefix
             - RemoveRequestHeader=Forwarded
-          # The browser's address and protocol go on to the services, as the proxy in front (the UI's nginx, or
-          # scripts/serve-ui.mjs) reports them: X-Forwarded-For with the gateway's own hop added, and X-Forwarded-Proto
-          # as it came. The services' forwarded-header support (Tomcat's; it trusts loopback and private networks)
-          # reads them for the audit trail, the sessions list and the session cookie's Secure flag. Every hop is
-          # trusted here because the services decide: without this the gateway drops both headers, and with a
-          # narrower pattern it keeps only the addresses that match it, which leaves out the browser's own.
+          # The browser's address and protocol go on to the services: X-Forwarded-For with the address the gateway
+          # decided on (datamine.gateway.proxy-hops below; nothing added to it here), and X-Forwarded-Proto as the
+          # proxy in front (the UI's nginx, or scripts/serve-ui.mjs) reported it. The services' forwarded-header
+          # support (Tomcat's; it trusts loopback and private networks) reads them for the audit trail, the sessions
+          # list, the waits after wrong passwords and the session cookie's Secure flag. Every hop is trusted here:
+          # without this the gateway drops both headers.
           trusted-proxies: ".*"
           x-forwarded:
+            for-enabled: false
             # passed on as it came: the gateway's own "http" added after an "https" makes it plain HTTP to Tomcat
             proto-enabled: false
             host-enabled: false
@@ -75,6 +76,15 @@ datamine:
     # ended from another device or by an administrator, user disabled) and a token made too old by a change to its
     # user (roles, password) stop working within this time.
     session-check: 30s
+    # Proxies in front of the gateway that add the browser's address to X-Forwarded-For: 1 for the UI's nginx or
+    # scripts/serve-ui.mjs, 2 behind a load balancer and nginx, 0 with nothing in front (the address is then the one
+    # the request came from). The header is believed only from loopback and private networks.
+    proxy-hops: ${DATAMINE_PROXY_HOPS:1}
+    # Sign-in attempts a minute from one address, and other requests a minute per signed-in user (or per address
+    # before signing in). That many may come at once, then one more as each share of the minute passes; above it
+    # the answer is 429 with Retry-After. 0: no limit. Counted in the gateway's memory: each gateway counts its own.
+    sign-in-limit: ${DATAMINE_SIGN_IN_LIMIT:20}
+    request-limit: ${DATAMINE_REQUEST_LIMIT:1200}
 
 eureka:
   client:

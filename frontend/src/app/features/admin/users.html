@@ -5,7 +5,7 @@
       <span class="eyebrow"><dm-icon name="group" /> Administration</span>
       <h1>Users</h1>
       <p class="subtitle">
-        Who can sign in, and with which roles. Five wrong passwords lock an account for 15 minutes.
+        Who can sign in, and with which roles. A password you set is replaced by the user at their next sign-in.
       </p>
     </div>
     <div class="actions">
@@ -79,13 +79,35 @@
                 </div>
               </td>
               <td>
-                @if (u.locked) {
-                  <span class="chip danger"><dm-icon name="lock" [fill]="true" /> Locked</span>
-                } @else if (u.enabled) {
-                  <span class="chip success"><span class="dot success"></span> Active</span>
-                } @else {
-                  <span class="chip"><dm-icon name="block" /> Disabled</span>
-                }
+                <div class="row wrap gap-4">
+                  @if (u.enabled) {
+                    <span class="chip success"><span class="dot success"></span> Active</span>
+                  } @else {
+                    <span class="chip"><dm-icon name="block" /> Disabled</span>
+                  }
+                  @if (u.mustChangePassword) {
+                    <span
+                      class="chip warning"
+                      data-test="must-change"
+                      data-tip="Chooses their own password at the next sign-in"
+                    >
+                      <dm-icon name="key" /> New password
+                    </span>
+                  }
+                  @if (u.slowedSignIns) {
+                    <span
+                      class="chip danger"
+                      data-test="slowed"
+                      [attr.data-tip]="
+                        'Wrong passwords from ' +
+                        (u.slowedSignIns === 1 ? '1 address' : u.slowedSignIns + ' addresses') +
+                        ': signing in from there waits. A new password clears it.'
+                      "
+                    >
+                      <dm-icon name="hourglass_top" /> Slowed
+                    </span>
+                  }
+                </div>
               </td>
               <td class="small text-2">
                 {{ u.lastLoginAt ? (u.lastLoginAt | ago) : 'never' }}
@@ -100,13 +122,8 @@
                 <button class="icon-btn" (click)="openEdit(u)" aria-label="Edit user" data-tip="Edit">
                   <dm-icon name="edit" />
                 </button>
-                <button
-                  class="icon-btn"
-                  (click)="openReset(u)"
-                  aria-label="Reset password"
-                  [attr.data-tip]="u.locked ? 'Reset & unlock' : 'Reset password'"
-                >
-                  <dm-icon [name]="u.locked ? 'lock_open' : 'key'" />
+                <button class="icon-btn" (click)="openReset(u)" aria-label="Reset password" data-tip="Reset password">
+                  <dm-icon name="key" />
                 </button>
                 <button
                   class="icon-btn"
@@ -226,7 +243,9 @@
           @if (errors()['password']) {
             <span class="error-text">{{ errors()['password'] }}</span>
           } @else {
-            <span class="help">8 to 128 characters with letters and numbers.</span>
+            <span class="help">
+              8 to 128 characters with letters and numbers. The user chooses their own at the first sign-in.
+            </span>
           }
         </div>
       }
@@ -292,7 +311,7 @@
 @if (resetFor(); as u) {
   <dm-drawer
     [title]="'Reset password'"
-    [subtitle]="'For ' + u.username + (u.locked ? ' · also unlocks the account' : '')"
+    [subtitle]="'For ' + u.username + (u.slowedSignIns ? ' · also ends the waits after wrong passwords' : '')"
     icon="key"
     width="460px"
     (closed)="resetFor.set(null)"
@@ -310,7 +329,10 @@
         @if (resetError()) {
           <span class="error-text">{{ resetError() }}</span>
         } @else {
-          <span class="help">It is copied to your clipboard when you save. Share it over a safe channel.</span>
+          <span class="help">
+            It is copied to your clipboard when you save. Share it over a safe channel: {{ u.username }} signs in with
+            it once, then chooses their own. Their sessions end now.
+          </span>
         }
       </div>
     </div>

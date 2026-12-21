@@ -2,6 +2,8 @@ package com.datamine.gateway.config;
 
 import com.datamine.gateway.security.SessionCheck;
 import com.datamine.gateway.security.SessionCheckingJwtDecoder;
+import com.datamine.gateway.web.ClientAddress;
+import com.datamine.gateway.web.RateLimitFilter;
 
 import io.netty.channel.ChannelOption;
 import org.springframework.beans.factory.ObjectProvider;
@@ -12,9 +14,13 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -26,12 +32,14 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverterAdapter;
 import org.springframework.security.oauth2.server.resource.web.server.authentication.ServerBearerTokenAuthenticationConverter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.authentication.ServerAuthenticationConverter;
+import org.springframework.security.web.server.authorization.AuthorizationContext;
 import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
@@ -65,6 +73,16 @@ public class GatewaySecurityConfig {
     private static final String[] SIGN_IN_PATHS = {"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"};
 
     private static final String AUTH_SERVICE = "auth-service";
+
+    /**
+     * Set on a token whose user must choose a new password (datamine-common's JwtClaims.MUST_CHANGE_PASSWORD): it gets
+     * no permissions here, and works only for who-am-I and changing the password, as in the services.
+     */
+    static final String MUST_CHANGE_PASSWORD = "chpw";
+
+    static final String CHOOSE_FIRST =
+            "Choose a new password first: until then, your sign-in works only for changing the password.";
+    private static final String NO_PERMISSION = "You do not have permission to perform this action";
 
     @Bean
     public Problems problems(ObjectMapper objectMapper) {
@@ -116,13 +134,26 @@ public class GatewaySecurityConfig {
         return new SessionCheck(http, authService, security.internalKey(), gateway.sessionCheck());
     }
 
+    /** Decides the browser's address, for the limits here and for the services. */
+    @Bean
+    public ClientAddress clientAddress(GatewayProperties properties) {
+        return new ClientAddress(properties.proxyHops());
+    }
+
+    /** How often one client may sign in, and call the rest of the API. */
+    @Bean
+    public RateLimitFilter rateLimitFilter(GatewayProperties properties, Problems problems) {
+        return new RateLimitFilter(properties.signInLimit(), properties.requestLimit(), problems);
+    }
+
     @Bean
     public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, Problems problems) {
         JwtGrantedAuthoritiesConverter permissions = new JwtGrantedAuthoritiesConverter();
         permissions.setAuthoritiesClaimName("perms");
         permissions.setAuthorityPrefix("");
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(permissions);
+        converter.setJwtGrantedAuthoritiesConverter(
+                jwt -> mustChangePassword(jwt) ? List.<GrantedAuthority>of() : permissions.convert(jwt));
 
         ServerAuthenticationEntryPoint entryPoint = (exchange, ex) -> {
             exchange.getResponse().getHeaders().set("WWW-Authenticate", "Bearer");
@@ -133,8 +164,12 @@ public class GatewaySecurityConfig {
                             ? "Your session has expired or is not valid. Please sign in again."
                             : "Please sign in to continue");
         };
-        ServerAccessDeniedHandler deniedHandler = (exchange, ex) ->
-                problems.write(exchange, HttpStatus.FORBIDDEN, "You do not have permission to perform this action");
+        ServerAccessDeniedHandler deniedHandler = (exchange, ex) -> exchange.getPrincipal()
+                .map(user -> user instanceof JwtAuthenticationToken token && mustChangePassword(token.getToken())
+                        ? CHOOSE_FIRST
+                        : NO_PERMISSION)
+                .defaultIfEmpty(NO_PERMISSION)
+                .flatMap(detail -> problems.write(exchange, HttpStatus.FORBIDDEN, detail));
 
         // An expired token sent along to sign in, renew or sign out is ignored instead of refused
         ServerWebExchangeMatcher signIn = ServerWebExchangeMatchers.pathMatchers(SIGN_IN_PATHS);
@@ -154,10 +189,15 @@ public class GatewaySecurityConfig {
                         .permitAll()
                         .pathMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")
                         .permitAll()
+                        // all a sign-in that must choose a new password may do (signing out is open)
+                        .pathMatchers(HttpMethod.GET, "/api/auth/me")
+                        .authenticated()
+                        .pathMatchers(HttpMethod.POST, "/api/auth/change-password")
+                        .authenticated()
                         .pathMatchers("/api/system/**")
                         .hasAuthority("SYSTEM_MONITOR")
                         .pathMatchers("/api/**")
-                        .authenticated()
+                        .access(GatewaySecurityConfig::withOwnPassword)
                         .anyExchange()
                         .denyAll())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(
@@ -167,6 +207,20 @@ public class GatewaySecurityConfig {
                         .accessDeniedHandler(deniedHandler))
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .build();
+    }
+
+    /** Signed in, with a password of their own. */
+    private static Mono<AuthorizationResult> withOwnPassword(
+            Mono<Authentication> authentication, AuthorizationContext context) {
+        return authentication
+                .filter(Authentication::isAuthenticated)
+                .map(user -> (AuthorizationResult) new AuthorizationDecision(
+                        !(user instanceof JwtAuthenticationToken token && mustChangePassword(token.getToken()))))
+                .defaultIfEmpty(new AuthorizationDecision(false));
+    }
+
+    static boolean mustChangePassword(Jwt jwt) {
+        return Boolean.TRUE.equals(jwt.getClaimAsBoolean(MUST_CHANGE_PASSWORD));
     }
 
     @Bean

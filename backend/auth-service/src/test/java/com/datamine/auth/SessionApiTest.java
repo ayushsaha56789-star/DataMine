@@ -40,9 +40,12 @@ import java.util.UUID;
         properties = {
             "eureka.client.enabled=false",
             "spring.datasource.url=jdbc:h2:mem:session-test;DB_CLOSE_DELAY=-1",
-            "datamine.auth.session-purge-interval=1h"
+            "datamine.auth.session-purge-interval=1h",
+            "datamine.auth.admin-password=" + AuthApiTest.ADMIN_PASSWORD
         })
 class SessionApiTest {
+
+    private static final String ADMIN_PASSWORD = AuthApiTest.ADMIN_PASSWORD;
 
     private static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
     private static final String COOKIE = "datamine_session";
@@ -88,12 +91,13 @@ class SessionApiTest {
                 .requestFactory(new JdkClientHttpRequestFactory())
                 .baseUrl("http://localhost:" + port)
                 .build();
-        admin = signIn("admin", "Admin@123", "JUnit admin");
+        admin = signIn("admin", ADMIN_PASSWORD, "JUnit admin");
     }
 
     @Test
     void signingInSetsAPrivateCookieAndGivesAShortToken() {
-        Response r = call(HttpMethod.POST, "/api/auth/login", credentials("admin", "Admin@123"), null, null, "Firefox");
+        Response r =
+                call(HttpMethod.POST, "/api/auth/login", credentials("admin", ADMIN_PASSWORD), null, null, "Firefox");
 
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.body().get("expiresIn").asLong()).isEqualTo(900);
@@ -171,7 +175,7 @@ class SessionApiTest {
         String old = "expired.or.broken";
         Response renewed = call(HttpMethod.POST, "/api/auth/refresh", null, old, admin.cookie(), null);
         assertThat(renewed.status()).isEqualTo(200);
-        assertThat(call(HttpMethod.POST, "/api/auth/login", credentials("admin", "Admin@123"), old, null, null)
+        assertThat(call(HttpMethod.POST, "/api/auth/login", credentials("admin", ADMIN_PASSWORD), old, null, null)
                         .status())
                 .isEqualTo(200);
         assertThat(call(HttpMethod.POST, "/api/auth/logout", null, old, renewed.cookie(), null)
@@ -202,9 +206,10 @@ class SessionApiTest {
     void theSessionsListShowsWhereSomeoneIsSignedInAndEndsThem() {
         String name = uniqueName("ines");
         createUser(name, "Engineer@123", roleId("DATA_ENGINEER"));
-        Session laptop = signIn(name, "Engineer@123", "Laptop browser");
-        Session phone = signIn(name, "Engineer@123", "Phone browser");
-        Session tablet = signIn(name, "Engineer@123", "Tablet browser");
+        String password = chooseOwnPassword(name, "Engineer@123");
+        Session laptop = signIn(name, password, "Laptop browser");
+        Session phone = signIn(name, password, "Phone browser");
+        Session tablet = signIn(name, password, "Tablet browser");
 
         JsonNode list = call(HttpMethod.GET, "/api/auth/sessions", null, laptop.token(), null, null)
                 .body();
@@ -342,8 +347,8 @@ class SessionApiTest {
 
     @Test
     void sessionsEndWhenNothingRenewsThemAndAtTheirMaximumAge() {
-        Session idle = signIn("admin", "Admin@123", "Idle");
-        Session busy = signIn("admin", "Admin@123", "Busy");
+        Session idle = signIn("admin", ADMIN_PASSWORD, "Idle");
+        Session busy = signIn("admin", ADMIN_PASSWORD, "Busy");
 
         // renewed every few hours, the busy one goes on; the idle one ends 8 hours after it was last used
         clock.moveBy(Duration.ofHours(6));
@@ -369,9 +374,9 @@ class SessionApiTest {
 
     @Test
     void thePurgeDeletesSessionsThatEndedByAge() {
-        Session old = signIn("admin", "Admin@123", "Old");
+        Session old = signIn("admin", ADMIN_PASSWORD, "Old");
         clock.moveBy(Duration.ofHours(9));
-        Session fresh = signIn("admin", "Admin@123", "Fresh");
+        Session fresh = signIn("admin", ADMIN_PASSWORD, "Fresh");
 
         sessionService.purge();
 
@@ -385,6 +390,27 @@ class SessionApiTest {
         Response r = call(HttpMethod.POST, "/api/auth/login", credentials(username, password), null, null, userAgent);
         assertThat(r.status()).as("sign in %s: %s", username, r.body()).isEqualTo(200);
         return new Session(r.body().get("accessToken").asString(), r.cookie());
+    }
+
+    /**
+     * A user an administrator made signs in, chooses their own password and signs out again, as on their first day.
+     * Returns that password.
+     */
+    private String chooseOwnPassword(String username, String given) {
+        Session first = signIn(username, given, "First day");
+        String own = given + "-own";
+        Response changed = call(
+                HttpMethod.POST,
+                "/api/auth/change-password",
+                Map.of("currentPassword", given, "newPassword", own),
+                first.token(),
+                null,
+                null);
+        assertThat(changed.status()).as("change password: %s", changed.body()).isEqualTo(204);
+        assertThat(call(HttpMethod.POST, "/api/auth/logout", null, null, first.cookie(), null)
+                        .status())
+                .isEqualTo(204);
+        return own;
     }
 
     private Response refresh(String cookie) {

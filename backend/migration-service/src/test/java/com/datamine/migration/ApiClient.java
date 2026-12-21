@@ -89,6 +89,26 @@ final class ApiClient {
                 .getTokenValue();
     }
 
+    /** A token of a user who has not chosen their own password yet ({@link JwtClaims#MUST_CHANGE_PASSWORD}). */
+    static String mustChangePasswordToken(String username, Permission... permissions) {
+        Instant now = Instant.now();
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer("datamine")
+                .subject(username)
+                .issuedAt(now)
+                .expiresAt(now.plusSeconds(600))
+                .claim(JwtClaims.USER_ID, 8L)
+                .claim(JwtClaims.ROLES, List.of("OPERATOR"))
+                .claim(
+                        JwtClaims.PERMISSIONS,
+                        Arrays.stream(permissions).map(Enum::name).toList())
+                .claim(JwtClaims.MUST_CHANGE_PASSWORD, true)
+                .build();
+        return ENCODER.encode(JwtEncoderParameters.from(
+                        JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+    }
+
     static String admin() {
         return token("admin", Permission.values());
     }

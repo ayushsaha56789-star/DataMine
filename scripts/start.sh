@@ -164,9 +164,14 @@ if [ "$with_ui" = 1 ]; then
 fi
 
 title "Ready"
-if [ "$with_ui" = 1 ]; then
-  info "Open http://localhost:$UI_PORT and sign in as admin / Admin@123 (first start; change it afterwards)."
+if [ -n "${DATAMINE_ADMIN_PASSWORD:-}" ]; then
+  first="with DATAMINE_ADMIN_PASSWORD"
 else
-  info "API gateway: http://localhost:8080 (sign in with POST /api/auth/login as admin / Admin@123)."
+  first="with Admin@123, then choose your own"
+fi
+if [ "$with_ui" = 1 ]; then
+  info "Open http://localhost:$UI_PORT and sign in as admin (the first time $first)."
+else
+  info "API gateway: http://localhost:8080 (sign in as admin, the first time $first: docs/API.md)."
 fi
 info "Status: scripts/status.sh   Stop: scripts/stop.sh   Sample PostgreSQL: scripts/sample-pg.sh start"

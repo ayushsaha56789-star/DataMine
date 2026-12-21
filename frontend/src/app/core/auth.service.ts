@@ -1,7 +1,7 @@
 import { HttpClient, HttpContext, HttpContextToken, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, finalize, firstValueFrom, map, of, shareReplay, tap } from 'rxjs';
+import { Observable, catchError, finalize, firstValueFrom, map, of, shareReplay, switchMap, tap } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { LoginResponse, ProfileUpdate, ThemeMode, UserProfile } from './models';
 import { ThemeService } from './theme.service';
@@ -55,6 +55,11 @@ export class AuthService {
 
   /** The renewal on its way: every request that needs one waits for the same. */
   private renewal: Observable<string> | null = null;
+  /**
+   * The password of a sign-in that must choose a new one, so the change page need not ask for it again. Kept in
+   * memory until that page takes it, and forgotten on signing out.
+   */
+  private givenPassword: string | null = null;
   /** Counts sign-outs, so a renewal that answers after one is not taken. */
   private epoch = 0;
   private renewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,10 +117,33 @@ export class AuthService {
       .pipe(
         tap((res) => {
           this.accept(res);
+          this.givenPassword = res.user.mustChangePassword ? password : null;
           this.theme.applyFromProfile(res.user);
         }),
         map((res) => res.user),
       );
+  }
+
+  /** The password just signed in with, once, when it must be replaced (for the change page). */
+  takeGivenPassword(): string | null {
+    const given = this.givenPassword;
+    this.givenPassword = null;
+    return given;
+  }
+
+  /**
+   * The API says the password must be replaced first (an administrator set it while this page was open): the change
+   * page, and back here afterwards.
+   */
+  passwordChangeRequired(): void {
+    const u = this.user();
+    if (!u || !this.token()) return;
+    if (!u.mustChangePassword) this.user.set({ ...u, mustChangePassword: true });
+    const url = this.router.url;
+    if (url.startsWith('/change-password')) return;
+    this.router.navigate(['/change-password'], {
+      queryParams: url && url !== '/' && !url.startsWith('/login') ? { returnUrl: url } : undefined,
+    });
   }
 
   /**
@@ -161,11 +189,20 @@ export class AuthService {
     return this.http.put<UserProfile>(`${this.api}/auth/me`, update).pipe(tap((u) => this.user.set(u)));
   }
 
-  /** Other sessions end, and this one's token is too old from now on: the next one is fetched at once. */
+  /**
+   * Other sessions end, and this one's token is too old from now on: the next one is fetched before this completes,
+   * and with it the profile, which no longer asks for a new password.
+   */
   changePassword(currentPassword: string, newPassword: string): Observable<void> {
-    return this.http
-      .post<void>(`${this.api}/auth/change-password`, { currentPassword, newPassword })
-      .pipe(tap(() => this.renew().subscribe({ error: () => undefined })));
+    return this.http.post<void>(`${this.api}/auth/change-password`, { currentPassword, newPassword }).pipe(
+      switchMap(() =>
+        this.renew().pipe(
+          map(() => undefined),
+          // the next request renews again if this one could not
+          catchError(() => of(undefined)),
+        ),
+      ),
+    );
   }
 
   /** Signs out: the session ends on the server, and in every tab of this browser. */
@@ -187,6 +224,7 @@ export class AuthService {
 
   private forget(): void {
     this.epoch++;
+    this.givenPassword = null;
     localStorage.removeItem(SIGNED_IN_KEY);
     this.token.set(null);
     this.user.set(null);

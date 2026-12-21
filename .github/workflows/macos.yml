@@ -31,6 +31,9 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
   NPM_CONFIG_FUND: 'false'
   NPM_CONFIG_AUDIT: 'false'
+  # The first administrator's password (a test value). With the built-in one, DataMine asks for a new password at
+  # the first sign-in before anything else works, and the tests stop there.
+  DATAMINE_ADMIN_PASSWORD: test-only-ci-Admin-1
 
 jobs:
   macos:

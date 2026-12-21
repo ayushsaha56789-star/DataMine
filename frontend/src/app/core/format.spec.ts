@@ -4,6 +4,7 @@ import {
   cellText,
   clamp,
   compact,
+  copyText,
   duration,
   fieldErrors,
   initials,
@@ -163,5 +164,13 @@ describe('error messages', () => {
     expect(problemMessage(new Error('Boom'))).toBe('Boom');
     expect(problemMessage('?', 'Try again')).toBe('Try again');
     expect(fieldErrors(new Error('Boom'))).toEqual({});
+  });
+});
+
+describe('copying', () => {
+  it('says nothing was copied where the browser cannot copy, and leaves nothing behind', async () => {
+    // the test browser has neither the Clipboard API nor the older copy command
+    expect(await copyText('Secret@123')).toBe(false);
+    expect(document.querySelector('textarea')).toBeNull();
   });
 });

@@ -41,3 +41,37 @@ describe('signing someone out everywhere, on the Users page', () => {
     expect(button('maya').disabled).toBe(true);
   });
 });
+
+describe('passwords on the Users page', () => {
+  beforeEach(() => TestBed.configureTestingModule({ providers: demoBackend() }));
+
+  it('shows who must choose a new password and where signing in waits, and a reset does both', async () => {
+    await signIn('admin');
+    const fixture = TestBed.createComponent(UsersPage);
+    await settle(fixture);
+    const row = (username: string) =>
+      all(fixture, 'tbody tr').find((tr) => (tr.textContent ?? '').includes(`@${username}`))!;
+    const badge = (username: string, kind: string) => row(username).querySelector(`[data-test=${kind}]`);
+
+    expect(badge('priya', 'must-change')).not.toBeNull();
+    expect(badge('sam', 'slowed')?.getAttribute('data-tip')).toBe(
+      'Wrong passwords from 2 addresses: signing in from there waits. A new password clears it.',
+    );
+    expect(badge('maya', 'must-change')).toBeNull();
+    expect(badge('maya', 'slowed')).toBeNull();
+
+    row('sam').querySelector<HTMLButtonElement>('button[aria-label="Reset password"]')!.click();
+    await settle(fixture);
+    const drawer = document.querySelector('dm-drawer')!;
+    expect(drawer.textContent).toContain('also ends the waits after wrong passwords');
+    expect(drawer.textContent).toContain('then chooses their own');
+    [...drawer.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('Reset password'))!
+      .click();
+    await settle(fixture);
+    await settle(fixture);
+
+    expect(badge('sam', 'slowed')).toBeNull();
+    expect(badge('sam', 'must-change')).not.toBeNull();
+  });
+});

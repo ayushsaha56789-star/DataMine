@@ -21,8 +21,8 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 1.2 | ✅ Versioned database changes with Flyway (done in 1.2, phase 15) | P1 | M |
 | 1.3 | ✅ Secrets: refuse development values, secret files, key rotation (done in 1.2, phase 16) | P1 | M |
 | 1.4 | ✅ Short-lived tokens with refresh and revocation (done in 1.2, phase 18) | P1 | M–L |
-| 1.5 | First sign-in password change, password history (planned in 1.2, phase 19) | P1 | S |
-| 1.6 | Sign-in rate limiting instead of only account locks (planned in 1.2, phase 19) | P1 | S–M |
+| 1.5 | ✅ First sign-in password change, password history (done in 1.2, phase 19) | P1 | S |
+| 1.6 | ✅ Sign-in rate limiting instead of account locks (done in 1.2, phase 19) | P1 | S–M |
 | 1.7 | TLS everywhere and security headers (planned in 1.2, phase 20) | P1 | M |
 | 1.8 | Retention and backups (audit trail, migration logs, platform database) (planned in 1.2, phase 21) | P1 | S–M |
 | 1.9 | Observability: metrics, tracing, structured logs, alerts (planned in 1.2, phase 22) | P1 | M |
@@ -208,6 +208,13 @@ The UI shows only the change-password page until it is done. Optionally refuse t
 
 **Done when.** No account can work with a password that someone else chose.
 
+**Status: done in 1.2, phase 19.** A user an administrator created or reset, and anyone signing in with the
+built-in `Admin@123`, gets a sign-in that works only for choosing a password: the UI shows only that page, the
+token carries `chpw`, and the gateway and every service refuse everything else with 403 and the reason. The first
+admin is flagged only while it has the built-in password, so `DATAMINE_ADMIN_PASSWORD` still lets an installer
+choose it. A password people choose must differ from their last five (the current one and four kept hashes), and
+from the built-in one; an administrator's reset is not checked against them, so it reveals nothing about them.
+
 ### 1.6 Sign-in rate limiting — P1, S–M
 **Why.** After 5 wrong passwords an account is locked for 15 minutes. That stops guessing, but anyone who knows a
 user name can lock that user out again and again, and the gateway does not limit requests at all.
@@ -217,6 +224,17 @@ client address, looser for the rest per user. Replace the hard lock with growing
 and record repeated failures in the audit trail.
 
 **Done when.** A script hammering the sign-in gets `429` quickly, and real users are not locked out by someone else.
+
+**Status: done in 1.2, phase 19.** The lock is gone. Wrong passwords are counted per user name and client
+address: three are free, then the next attempt from there waits 1 second, then 2, 4… up to 15 minutes, refused
+with `429` and `Retry-After` without looking at the password; from other addresses the user signs in as usual.
+Each attempt is counted before the password is checked, under a row lock, so parallel guesses cannot slip past
+the count. The audit trail records each failure with how many came in a row; the Users page marks the user
+"Slowed"; an administrator's reset ends the waits. At the gateway, token buckets in memory (Caffeine) rather than
+Spring Cloud Gateway's `RequestRateLimiter`, which needs Redis: 20 sign-in attempts a minute per address and 1200
+requests a minute per user, both with `429` and `Retry-After`. The client address is the one DataMine's own proxy
+reports, believed only from this machine and private networks (`DATAMINE_PROXY_HOPS`). Limits are per gateway
+instance; with several gateways, a shared store would be the next step.
 
 ### 1.7 TLS everywhere and security headers — P1, M
 **Why.** Everything speaks plain HTTP: the browser to the UI and gateway, and the services to each other (including

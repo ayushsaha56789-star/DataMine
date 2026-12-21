@@ -11,6 +11,10 @@ const password = env('DATAMINE_SAMPLE_PASSWORD', 'DataMine2026');
 export const BASE_URL = env('DATAMINE_URL', 'http://localhost:4200').replace(/\/$/, '');
 export const API_URL = env('DATAMINE_API', `${BASE_URL}/api`).replace(/\/$/, '');
 export const ADMIN = { username: env('DATAMINE_USER', 'admin'), password: env('DATAMINE_ADMIN_PASSWORD', 'Admin@123') };
+/** The gateway itself, for the tests that need to talk to it without the UI's proxy (tests/passwords.mjs). */
+export const GATEWAY_URL = env('DATAMINE_GATEWAY', 'http://localhost:8080').replace(/\/$/, '');
+/** The first administrator's password when DATAMINE_ADMIN_PASSWORD was not set: it must be changed at first. */
+export const BUILT_IN_PASSWORD = 'Admin@123';
 
 /**
  * The sample databases as DataMine's services reach them. With the platform in Docker (compose.yml) the services
@@ -107,6 +111,18 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The session cookie auth-service sets at sign-in (HttpOnly, Path=/api/auth). */
 export const SESSION_COOKIE = 'datamine_session';
 
+/** The longest wait the client accepts when DataMine says to slow down (429): a test waits, a user would too. */
+const LONGEST_WAIT_S = 30;
+
+/**
+ * Passwords this run chose for users whose password an administrator set: user name → { given, own }. Signing in
+ * again with the given one uses the own one, so tests can go on using the password they created the user with.
+ */
+const ownPasswords = new Map();
+
+/** A password of one's own instead of the one an administrator set: the same rules, and different. */
+export const ownPassword = (given) => `${given}-own`;
+
 /**
  * A small client for the DataMine API. Like the UI, it keeps the session cookie of its sign-in, sends it to /auth/...
  * only (its Path), and renews its 15-minute token with it once when a request is refused with 401.
@@ -120,10 +136,30 @@ export class Api {
     this.renewal = null;
   }
 
-  async login(user = ADMIN) {
-    const r = await this.call('POST', '/auth/login', user, { auth: false });
+  /**
+   * Signs in. A user whose password an administrator set must choose their own before anything else works: unless
+   * `choose` is false, this client does it at once (ownPassword) and goes on with a renewed token, and signs in
+   * with that password whenever the given one is used again. The first administrator with the built-in password
+   * stops the test instead: someone has to choose that password.
+   */
+  async login(user = ADMIN, { choose = true } = {}) {
+    const known = ownPasswords.get(user.username);
+    const password = known?.given === user.password ? known.own : user.password;
+    const r = await this.call('POST', '/auth/login', { username: user.username, password }, { auth: false });
     this.token = r.accessToken;
-    return r;
+    if (!r.user?.mustChangePassword || !choose) return r;
+    if (password === BUILT_IN_PASSWORD) {
+      throw new Error(
+        `${user.username} still has DataMine's built-in password, which must be changed before anything else works. ` +
+          `Sign in at ${BASE_URL} and choose one, then run the tests with DATAMINE_ADMIN_PASSWORD set to it ` +
+          '(or start a new DataMine with DATAMINE_ADMIN_PASSWORD set: tests/README.md).',
+      );
+    }
+    const own = ownPassword(password);
+    await this.post('/auth/change-password', { currentPassword: password, newPassword: own });
+    ownPasswords.set(user.username, { given: user.password, own });
+    const renewed = await this.renew();
+    return { ...r, ...renewed };
   }
 
   /** A new token from the session cookie; calls that need one at the same time share it. */
@@ -155,6 +191,11 @@ export class Api {
         if (e.status === 401 && auth && this.token && this.session && !renewed) {
           renewed = true;
           await this.renew();
+          continue;
+        }
+        // Too many requests or sign-ins at once: refused before anything ran, so wait as asked and send it again
+        if (e.status === 429 && e.retryAfter <= LONGEST_WAIT_S && attempt < 5) {
+          await sleep(e.retryAfter * 1000);
           continue;
         }
         const starting = e.status === 503 && /not registered|no instances|not running/i.test(e.message);
@@ -192,6 +233,7 @@ export class Api {
       const fields = data?.errors ? ` ${JSON.stringify(data.errors)}` : '';
       const err = new Error(`${method} ${url} → ${res.status}: ${detail}${fields}`);
       err.status = res.status;
+      err.retryAfter = Number(res.headers.get('retry-after') ?? NaN);
       throw err;
     }
     return data;

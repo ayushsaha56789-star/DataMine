@@ -16,6 +16,7 @@ export function profile(username: string, permissions: string[] = [], more: Part
     accent: 'violet',
     lastLoginAt: null,
     createdAt: '2026-12-01T09:00:00Z',
+    mustChangePassword: false,
     ...more,
   };
 }

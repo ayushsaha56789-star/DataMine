@@ -60,11 +60,17 @@ export class LoginPage {
     this.busy.set(true);
     this.error.set(null);
     this.auth.login(this.username.trim(), this.password).subscribe({
-      next: () => {
+      next: (user) => {
         this.busy.set(false);
         const back = this.route.snapshot.queryParamMap.get('returnUrl');
+        const safeBack = back && back.startsWith('/') && !back.startsWith('//') ? back : null;
+        if (user.mustChangePassword) {
+          // someone else chose this password: the user chooses their own first, then goes where they were going
+          this.router.navigate(['/change-password'], { queryParams: safeBack ? { returnUrl: safeBack } : undefined });
+          return;
+        }
         const landing = LANDING.find((l) => this.auth.can(l.perm)) ?? LANDING[LANDING.length - 1];
-        this.router.navigateByUrl(back && back.startsWith('/') && !back.startsWith('//') ? back : landing.path);
+        this.router.navigateByUrl(safeBack ?? landing.path);
       },
       error: (err) => {
         this.busy.set(false);

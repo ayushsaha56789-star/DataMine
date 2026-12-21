@@ -126,8 +126,9 @@ npm run start:mock          # http://localhost:4200, sign in as admin / Admin@12
 
 The UI runs against a fake backend inside the browser: sample Oracle, SQL Server, PostgreSQL and Db2 databases,
 a migration that runs live for a few minutes, and every admin screen. Other users show how roles change the app:
-`maya` (data engineer), `omar` (operator), `lena` (viewer), password `Demo@1234`. Nothing is sent anywhere;
-closing the tab forgets the changes.
+`maya` (data engineer), `omar` (operator), `lena` (viewer), password `Demo@1234`. Signing in as `priya` (same
+password) shows the page that asks for a password of one's own, as after an administrator set one. Nothing is sent
+anywhere; closing the tab forgets the changes.
 
 ## B. On your machine with the scripts
 
@@ -144,7 +145,8 @@ files.
 | `scripts/check.sh` | `.\scripts\check.ps1` | Checks the machine |
 | `scripts/sample-pg.sh` | (use Docker) | A sample PostgreSQL without Docker, see [below](#sample-databases) |
 
-Open **http://localhost:4200** and sign in as **admin / Admin@123** (change the password on the Profile page).
+Open **http://localhost:4200** and sign in as **admin / Admin@123**: DataMine then asks for a password of your own.
+To choose it beforehand, set `DATAMINE_ADMIN_PASSWORD` in `.env` before the first start.
 
 Options of `start`: `--no-ui` (backend only), `--dev-ui` (UI with live reload, for UI work), `--build` (build
 again first). On Windows: `-NoUi`, `-DevUi`, `-Build`. If Windows refuses to run scripts:
@@ -190,7 +192,8 @@ docker compose up -d --build       # first time: builds six service images and t
 docker compose ps                  # wait until everything is "healthy"
 ```
 
-Open **http://localhost:4200**, sign in as **admin / Admin@123**.
+Open **http://localhost:4200**, sign in as **admin / Admin@123** and choose a password of your own (or set
+`DATAMINE_ADMIN_PASSWORD` in `.env` before the first start).
 
 [compose.yml](../compose.yml) runs the six services, the UI (nginx, which also forwards `/api` to the gateway) and
 a PostgreSQL for DataMine's own data (volume `platform-data`). The installation's keys are in the volume
@@ -281,6 +284,41 @@ When HTTPS ends at a proxy or load balancer in front of DataMine's own nginx, se
 Over plain HTTP from another machine, leave it at `auto`: browsers drop a `Secure` cookie that comes over HTTP, and
 every reload would sign you out.
 
+## Passwords and sign-in protection
+
+**Passwords someone else chose** must be replaced at the next sign-in: the first administrator's built-in
+`Admin@123`, and every password an administrator gives (a new user, "Reset password"). Until then DataMine shows
+only "Choose your password", and the API refuses everything else. The Users page marks those users "New password".
+To give the first administrator a password of your own from the start, set `DATAMINE_ADMIN_PASSWORD` before the
+first start. A password you choose yourself must differ from your last five.
+
+**Wrong passwords slow sign-in down** for that user name from that address only: the first 3 in a row are free,
+then each attempt waits longer (1, 2, 4… seconds, up to 15 minutes). The right password ends the waits, and so
+does a new password from an administrator; while they last, the Users page marks the user "Slowed". Nobody is
+locked out by someone else's guesses: from other addresses the user signs in as usual. Each wrong password is in the
+audit trail, with how many came in a row.
+
+**The gateway limits** sign-in attempts per address and requests per user, a minute at a time. Above that the
+answer is `429` with the seconds to wait, and the UI says "Slow down".
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DATAMINE_ADMIN_PASSWORD` | `Admin@123` | The first administrator's password (first start only) |
+| `DATAMINE_SIGN_IN_FREE_TRIES` | `3` | Wrong passwords in a row from one address before sign-in waits |
+| `DATAMINE_SIGN_IN_WAIT_MAX` | `15m` | The longest wait |
+| `DATAMINE_SIGN_IN_LIMIT` | `20` | Sign-in attempts a minute per address at the gateway (`0`: no limit) |
+| `DATAMINE_REQUEST_LIMIT` | `1200` | Other requests a minute per user, or per address before signing in (`0`: no limit) |
+| `DATAMINE_PROXY_HOPS` | `1` | Proxies in front of the gateway that report the browser's address |
+
+**Which address.** The waits and limits go by the browser's address, as the proxy in front of the gateway reports
+it in `X-Forwarded-For`: the UI's nginx, or `scripts/serve-ui.mjs`. The gateway believes that only from this
+machine and private networks, and takes the address the outermost of the last `DATAMINE_PROXY_HOPS` proxies saw:
+with a load balancer in front of DataMine's nginx, set `2`; with nothing in front of the gateway, `0`. On a shared
+network, let people reach DataMine through the UI's address only: a program that reaches the gateway's port (8080)
+or a service's port directly from a private network can claim any address. In Docker,
+`DATAMINE_GATEWAY_PORT=127.0.0.1:8080` keeps the gateway's port for this machine (the UI's address serves `/api`
+too); with the scripts, close ports 8080–8084 and 8761 in the firewall.
+
 ## Upgrading
 
 First **back up DataMine's own data and its keys**. With the scripts: stop DataMine and copy the folder
@@ -315,6 +353,11 @@ minutes instead of 8 hours: scripts that call the API keep the session cookie an
 sessions](#sign-in-sessions)). If `.env` still sets `DATAMINE_TOKEN_TTL=8h` from 1.1, remove it: it works, but
 short tokens are the point. The gateway now needs the internal key too: the scripts and
 `compose.yml` give it the key file; if you set `DATAMINE_INTERNAL_KEY` yourself, give it to the gateway as well.
+Signing in with the built-in `Admin@123` now asks for a new password first, as do the passwords administrators
+give from now on. No account is locked after wrong passwords any more: sign-in waits at that address instead
+([Passwords and sign-in protection](#passwords-and-sign-in-protection)); 1.1's settings
+`datamine.auth.max-failed-logins` and `lock-duration` are gone. Scripts that call the API may get `429`: wait the
+`Retry-After` seconds and send again. With a load balancer in front of DataMine's nginx, set `DATAMINE_PROXY_HOPS=2`.
 
 **Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
 migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
@@ -366,10 +409,11 @@ first start and about 4 GB of memory.
 | What | How |
 |---|---|
 | Backend unit and integration tests (about 300) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
-| UI unit and component tests (152, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
+| UI unit and component tests (162, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
 | Backend tests against a real PostgreSQL too | set `DATAMINE_IT_PG_HOST`, `DATAMINE_IT_PG_PORT`, `DATAMINE_IT_PG_DB`, `DATAMINE_IT_PG_USER`, `DATAMINE_IT_PG_PASSWORD` (e.g. the sample: `localhost`, `55432`, `sample`, `datamine`, `DataMine2026`), then `./mvnw verify` |
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
 | Sign-in sessions through the API | `node tests/sessions.mjs` (DataMine running; about a minute) |
+| Passwords and sign-in protection | `node tests/passwords.mjs` (DataMine running; about 15 seconds) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |
 | Screenshot tour (demo mode) | `cd tests && npm run shots` |
 | Formatting | `cd backend && ./mvnw spotless:check`, `cd frontend && npm run format:check` |
@@ -391,6 +435,11 @@ More in [tests/README.md](../tests/README.md).
 | Every request answers 503 "auth-service refused the gateway's internal key" | The gateway and auth-service read different internal keys: give the gateway the same `DATAMINE_INTERNAL_KEY`, or the same key file, and restart it |
 | A reload signs you out | The browser does not keep the session cookie. `DATAMINE_COOKIE_SECURE=always` over plain HTTP: use `auto`. Or the UI reaches the API at another site: open the UI's own address, which passes `/api` to the gateway (the scripts, Docker and `npm start` do) |
 | "Your session has ended" | Someone signed you out (an administrator, your other sign-in, a new password), the session was unused for 8 hours or is a day old, or its cookie was used twice (see the audit trail: `SESSION_REUSE`). Sign in again |
+| After signing in, only "Choose your password" shows | Someone else chose your password (an administrator, or it is the built-in `Admin@123`): choose your own to go on. Forgot the one you were given? "Sign out instead", and ask an administrator for a new one |
+| "Too many wrong passwords. Wait …" | Wrong passwords were typed for that name from your address. Wait, or have an administrator set a new password (Users, "Reset password"), which ends the waits. Other addresses are not slowed |
+| "Too many sign-in attempts from your address" or "Too many requests" (429) | The gateway's limits a minute (`DATAMINE_SIGN_IN_LIMIT`, `DATAMINE_REQUEST_LIMIT`). When everyone seems to share one address, see the next row |
+| The audit trail shows one address for everyone (a proxy's), and their sign-ins wait together | A load balancer or proxy in front of DataMine's nginx: set `DATAMINE_PROXY_HOPS=2` on the gateway (one more for each proxy that adds to `X-Forwarded-For`), and restart it |
+| A test stops: "admin still has DataMine's built-in password" | Sign in once and choose a password, then run the tests with `DATAMINE_ADMIN_PASSWORD` set to it; or start a new DataMine with `DATAMINE_ADMIN_PASSWORD` set |
 | Every request answers 401 after a restart, or Settings, System shows "Two different encryption keys" | The gateway and the services do not read the same secrets: give them the same `DATAMINE_DATA_DIR` or `DATAMINE_KEY_FILE` (the scripts do), or the same variables |
 | A webhook address is refused: "on a private or local network" | Webhooks may only reach public addresses. For a receiver inside your network, list its host or range in `DATAMINE_WEBHOOK_ALLOWED_HOSTS` (for example `hooks.corp.example,10.20.0.0/16`) and restart migration-service |
 | Links in Slack or Teams messages point to `localhost` | Set `DATAMINE_PUBLIC_URL` to the address people open DataMine at |

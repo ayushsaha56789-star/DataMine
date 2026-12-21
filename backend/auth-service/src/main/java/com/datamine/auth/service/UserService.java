@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,6 +43,8 @@ public class UserService {
     private final RoleRepository roles;
     private final PasswordEncoder passwordEncoder;
     private final SessionService sessions;
+    private final PasswordHistoryService history;
+    private final SignInThrottle throttle;
     private final AuditLogger audit;
     private final Clock clock;
 
@@ -50,12 +53,16 @@ public class UserService {
             RoleRepository roles,
             PasswordEncoder passwordEncoder,
             SessionService sessions,
+            PasswordHistoryService history,
+            SignInThrottle throttle,
             AuditLogger audit,
             Clock clock) {
         this.users = users;
         this.roles = roles;
         this.passwordEncoder = passwordEncoder;
         this.sessions = sessions;
+        this.history = history;
+        this.throttle = throttle;
         this.audit = audit;
         this.clock = clock;
     }
@@ -68,7 +75,11 @@ public class UserService {
                 : users.search("%" + search.trim().toLowerCase(Locale.ROOT) + "%", pageable);
         Map<Long, Long> active = sessions.activeCounts(
                 result.getContent().stream().map(UserAccount::getId).toList());
-        return PageResponse.of(result, u -> UserDto.from(u, clock.instant(), active.getOrDefault(u.getId(), 0L)));
+        Map<String, Integer> slowed = throttle.slowedAddresses(
+                result.getContent().stream().map(UserAccount::getUsername).toList());
+        return PageResponse.of(
+                result,
+                u -> UserDto.from(u, slowed.getOrDefault(u.getUsername(), 0), active.getOrDefault(u.getId(), 0L)));
     }
 
     @Transactional(readOnly = true)
@@ -94,8 +105,12 @@ public class UserService {
                 AuthService.blankToNull(request.email()));
         user.setEnabled(request.enabled() == null || request.enabled());
         user.replaceRoles(resolveRoles(request.roleIds()));
+        // the administrator knows this password: the user chooses their own at the first sign-in
+        user.requirePasswordChange();
         users.saveAndFlush(user);
-        audit.success("USER_CREATE", username, "Roles: " + roleNames(user));
+        // a name that was tried before the account existed starts again from nothing
+        throttle.forget(username);
+        audit.success("USER_CREATE", username, "Roles: " + roleNames(user) + "; must choose a new password");
         return toDto(user);
     }
 
@@ -129,17 +144,27 @@ public class UserService {
         return toDto(user);
     }
 
+    /**
+     * Sets a new password for a user, which they must replace with their own at the next sign-in. Their sessions end,
+     * and sign-in no longer waits after their wrong passwords anywhere. The password history is not checked: the
+     * administrator must not learn which passwords the user had.
+     */
     @Transactional
     public void resetPassword(Long id, ResetPasswordRequest request) {
         UserAccount user = find(id);
         PasswordPolicy.check(request.newPassword());
-        user.changePassword(passwordEncoder.encode(request.newPassword()), clock.instant());
+        Instant now = clock.instant();
+        history.keepCurrent(user, now);
+        user.setPasswordChosenByOthers(passwordEncoder.encode(request.newPassword()), now);
         user.raiseTokenVersion();
         int ended = sessions.endAll(user.getId());
+        int slowed = throttle.forget(user.getUsername());
         audit.success(
                 "USER_PASSWORD_RESET",
                 user.getUsername(),
-                "Password reset and account unlocked" + (ended > 0 ? "; signed out of " + sessionCount(ended) : ""));
+                "New password set; must choose their own at the next sign-in"
+                        + (ended > 0 ? "; signed out of " + sessionCount(ended) : "")
+                        + (slowed > 0 ? "; sign-in no longer waits at " + addressCount(slowed) : ""));
     }
 
     /** Signs a user out everywhere: their sessions end, and their tokens stop working at the gateway. */
@@ -190,7 +215,8 @@ public class UserService {
 
     private UserDto toDto(UserAccount user) {
         Long active = sessions.activeCounts(List.of(user.getId())).getOrDefault(user.getId(), 0L);
-        return UserDto.from(user, clock.instant(), active);
+        int slowed = throttle.slowedAddresses(List.of(user.getUsername())).getOrDefault(user.getUsername(), 0);
+        return UserDto.from(user, slowed, active);
     }
 
     private static Set<Long> ids(Set<Role> roles) {
@@ -199,6 +225,10 @@ public class UserService {
 
     private static String sessionCount(int n) {
         return n + (n == 1 ? " session" : " sessions");
+    }
+
+    private static String addressCount(int n) {
+        return n + (n == 1 ? " address" : " addresses");
     }
 
     private static String roleNames(UserAccount user) {

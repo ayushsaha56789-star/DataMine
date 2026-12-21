@@ -68,8 +68,15 @@ public class DataSeeder implements ApplicationRunner {
                     "Platform Admin",
                     "admin@datamine.local");
             user.replaceRoles(java.util.List.of(admin));
+            boolean builtIn = AuthProperties.DEFAULT_ADMIN_PASSWORD.equals(properties.adminPassword());
+            if (builtIn) user.requirePasswordChange();
             users.save(user);
-            log.warn("Created the first user 'admin'. Change its password after signing in.");
+            if (builtIn) {
+                log.warn("Created the first user 'admin' with the built-in password: it must be changed at the first"
+                        + " sign-in. Set DATAMINE_ADMIN_PASSWORD before the first start to choose it yourself.");
+            } else {
+                log.info("Created the first user 'admin' with the password DATAMINE_ADMIN_PASSWORD gives.");
+            }
         }
     }
 

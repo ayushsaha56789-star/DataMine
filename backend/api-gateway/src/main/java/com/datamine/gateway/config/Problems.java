@@ -22,6 +22,11 @@ public class Problems {
     }
 
     public Mono<Void> write(ServerWebExchange exchange, HttpStatus status, String detail) {
+        return write(exchange, status, detail, Map.of());
+    }
+
+    /** With more properties after the standard ones, such as {@code retryAfterSeconds}. */
+    public Mono<Void> write(ServerWebExchange exchange, HttpStatus status, String detail, Map<String, Object> more) {
         ServerHttpResponse response = exchange.getResponse();
         if (response.isCommitted()) return Mono.empty();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -30,6 +35,7 @@ public class Problems {
         body.put("status", status.value());
         body.put("detail", detail);
         body.put("instance", exchange.getRequest().getPath().value());
+        body.putAll(more);
         byte[] bytes;
         try {
             bytes = objectMapper.writeValueAsBytes(body);

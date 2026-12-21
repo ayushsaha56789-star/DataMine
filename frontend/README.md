@@ -21,20 +21,24 @@ npm run format         # Prettier; npm run format:check only checks
 * **Real backend**: `scripts/start.sh` (Windows `scripts\start.ps1`) builds this app and serves the bundle on
   :4200 together with the six services (`scripts/serve-ui.mjs`, like nginx in Docker: `/api` goes to the gateway).
   For work on the UI, `scripts/start.sh --dev-ui`, or start the services with `--no-ui` and run `npm start` here
-  (live reload). Sign in as `admin` / `Admin@123` (or whatever `DATAMINE_ADMIN_PASSWORD` was on the first start).
+  (live reload). Sign in as `admin` / `Admin@123` and choose a password of your own (or use the one
+  `DATAMINE_ADMIN_PASSWORD` gave on the first start).
   With the development server, open the app at `http://localhost:4200` or `http://127.0.0.1:4200`: the gateway
   only accepts calls from the addresses in `DATAMINE_CORS_ORIGINS`.
 * **Docker**: [Dockerfile](Dockerfile) builds the bundle and serves it with nginx ([nginx.conf.template](nginx.conf.template)),
   which forwards `/api` to `DATAMINE_GATEWAY_URL`.
 * **Demo mode**: sign in as `admin` / `Admin@123`. Other demo users (`maya` data engineer, `omar` operator,
-  `lena` viewer, password `Demo@1234`) show how roles change the app. One migration runs live for about
-  six minutes; everything you change is kept until the browser tab is closed (sessionStorage).
+  `lena` viewer, password `Demo@1234`) show how roles change the app; `priya` (same password) must first choose a
+  password of their own, and the Users page shows where someone's wrong guesses slowed down `sam`'s sign-in. One
+  migration runs live for about six minutes; everything you change is kept until the browser tab is closed
+  (sessionStorage).
 
 ## Screens
 
 | Route | Screen | Permission |
 |---|---|---|
 | `/login` | Sign in | — |
+| `/change-password` | Choose your password: the only page for someone whose password an administrator set (or the built-in one), until they choose their own | — |
 | `/` | Overview: greeting with live data-flow scene, KPIs with mini charts, the live migration (per-table progress, speed, time left), a first-run checklist, rows per day, targets, recent migrations, engines and environments, activity timeline, services | `DASHBOARD_VIEW` |
 | `/connections` | Connection cards, create/edit drawer with live JDBC URL and "test before save" | `CONNECTION_READ` |
 | `/explorer` | Schemas → tables → columns, keys, indexes, sample rows, row count | `CONNECTION_USE` |
@@ -44,7 +48,7 @@ npm run format         # Prettier; npm run format:check only checks
 | `/migrations` | All migrations with live progress and filters | `MIGRATION_READ` |
 | `/migrations/new` | Wizard with the per-table transform editor and before/after preview | `MIGRATION_RUN` |
 | `/migrations/:id` | Live detail: progress ring, per-table status, job log, stop / resume / run again | `MIGRATION_READ` |
-| `/admin/users` · `/admin/roles` · `/admin/audit` · `/admin/system` | Users, roles & permission matrix, audit trail, service health | `USER_MANAGE` · `ROLE_MANAGE` · `AUDIT_READ` · `SYSTEM_MONITOR` |
+| `/admin/users` · `/admin/roles` · `/admin/audit` · `/admin/system` | Users (who must choose a new password, where wrong passwords slowed someone's sign-in), roles & permission matrix, audit trail, service health | `USER_MANAGE` · `ROLE_MANAGE` · `AUDIT_READ` · `SYSTEM_MONITOR` |
 | `/profile` | Name, email, theme and accent, password, own permissions, where you are signed in (sign out one or everywhere else) | — |
 
 Menu entries, buttons and routes follow the signed-in user's permissions; the services check them again.
