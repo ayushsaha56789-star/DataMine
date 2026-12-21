@@ -31,8 +31,9 @@ RUN test -n "$SERVICE" || { echo "Build with --build-arg SERVICE=<discovery-serv
       *) echo "Unknown service: $SERVICE"; exit 1 ;; \
     esac \
  && groupadd --system --gid 10001 datamine && useradd --system --gid datamine --home-dir /app datamine \
- && mkdir -p /app/data /app/keys /app/tls && chown datamine:datamine /app/data /app/keys /app/tls \
- && chmod 700 /app/keys && chmod 750 /app/tls \
+ && mkdir -p /app/data /app/keys /app/tls /app/archive \
+ && chown datamine:datamine /app/data /app/keys /app/tls /app/archive \
+ && chmod 700 /app/keys /app/archive && chmod 750 /app/tls \
  && echo "$port" > /app/port
 # The group has a fixed number (10001): the UI's nginx joins it (compose.yml, group_add) to read the edge
 # certificate's key in /app/tls, the platform-tls volume. The services' and the authority's keys stay the owner's.
@@ -42,6 +43,7 @@ WORKDIR /app
 USER datamine
 ENV DATAMINE_DATA_DIR=/app/data \
     DATAMINE_TLS_DIR=/app/tls \
+    DATAMINE_ARCHIVE_DIR=/app/archive \
     JAVA_OPTS="-XX:MaxRAMPercentage=70 -XX:+UseSerialGC"
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 CMD ["/app/healthcheck.sh"]
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

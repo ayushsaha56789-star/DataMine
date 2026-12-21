@@ -12,6 +12,7 @@ import {
   MigrationOptions,
   MigrationStatus,
   QueryHistoryEntry,
+  RetentionRun,
   RoleDto,
   RunRecord,
   ScheduleKind,
@@ -324,6 +325,8 @@ export interface MockState {
   /** SQL workspace: everyone's query history, newest first, and saved queries. */
   queryRuns?: MockQueryRun[];
   savedQueries?: MockSavedQuery[];
+  /** Each service's last clean-up when someone cleaned up in the demo (Settings > System). */
+  cleanups?: Partial<Record<string, RetentionRun>>;
   /** The newest release defaults the system roles have had (see upgrade). */
   defaultsVersion?: number;
   /** Rows migrated per day before the demo started (for the dashboard chart). */

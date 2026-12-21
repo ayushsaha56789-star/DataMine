@@ -36,6 +36,7 @@ releases when the project started (December 2026).
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures and session cookies (a session id and generation, signed: nothing secret is stored) |
 | JDK `java.nio` file locks and `SecureRandom` | 21 | The key file: random secrets made at the first start, written once by whichever service gets the lock, readable by its owner only (POSIX) |
 | JDK `java.security` (EC keys, `Signature`, `CertificateFactory`) and Spring Boot SSL bundles | 21 / 4.2.0 | The installation's own certificate authority and certificates (ECDSA P-256, SHA-256), written as DER by `datamine-keys` (the JDK reads certificates but has no public API to make one) and read by every service from PEM files: Tomcat and Netty serve HTTPS with them, and the service clients (JDK `HttpClient`, Reactor Netty) trust that authority only |
+| JDK `java.util.zip` (gzip) and Jackson | 21 / 3 | The archive of the clean-ups: what they remove, as gzip files of JSON lines, one record a line |
 | JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
 | JDBC (each engine's driver) | 21 | SQL workspace: a statement check with each engine's rules (`ReadOnlySql`, in-house), then a read-only transaction that is always rolled back, `setQueryTimeout`, `setMaxRows` and `Statement.cancel` to stop |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |
@@ -48,7 +49,7 @@ releases when the project started (December 2026).
 | Microsoft SQL Server 2016+ / Azure SQL | `com.microsoft.sqlserver:mssql-jdbc` 13.6.2.jre11 | Source / target |
 | PostgreSQL 12+ | `org.postgresql:postgresql` 42.7.14 | Source / target, and the platform DB in production |
 | IBM Db2 LUW 11.1+ | `com.ibm.db2:jcc` 12.1.5.0 | Source / target |
-| H2 | 2.5.252 | Zero-setup platform DB for local development |
+| H2 | 2.5.252 | Zero-setup platform DB for local development; its `SCRIPT` export makes the scripts' backups while DataMine runs |
 
 ## Frontend
 
@@ -86,7 +87,7 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | `eclipse-temurin` image | 21-jdk / 21-jre | Builds the backend; runs each service (non-root, healthcheck built in) |
 | `node` image | 24-alpine | Builds the UI |
 | `nginxinc/nginx-unprivileged` image | stable-alpine | Serves the UI as a non-root user, forwards `/api`; HTTPS (TLS 1.2 and 1.3, HTTP/2, plain HTTP redirected) with `DATAMINE_TLS=on`, and the security headers (Content-Security-Policy and others) |
-| `postgres` image | 17-alpine | DataMine's own database in Docker; the PostgreSQL sample |
+| `postgres` image | 17-alpine | DataMine's own database in Docker; the PostgreSQL sample; the backup service (`pg_dump`, `pg_restore`, `docker/backup/backup.sh`) |
 | `gvenzl/oracle-free` image | 23-slim (Oracle Database 23ai Free) | Oracle sample |
 | `mcr.microsoft.com/mssql/server` image | 2022-latest (Developer edition) | SQL Server sample |
 | `icr.io/db2_community/db2` image | 11.5.9.0 (Db2 Community Edition) | Db2 sample |

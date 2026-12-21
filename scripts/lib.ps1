@@ -21,6 +21,21 @@ $Services = @(
     @{ Name = 'api-gateway'; Port = 8080; Heap = '256m' }
 )
 
+# The services that keep data: each has its own H2 database, named after it, in the data folder.
+$DataServices = [ordered]@{
+    'auth-service'       = 'auth'
+    'connection-service' = 'connections'
+    'schema-service'     = 'schema'
+    'migration-service'  = 'migrations'
+}
+
+# Where backups go: DATAMINE_BACKUP_DIR, or backups in the repository (a relative path is taken from it).
+function Get-BackupDir {
+    $dir = if ($env:DATAMINE_BACKUP_DIR) { $env:DATAMINE_BACKUP_DIR } else { 'backups' }
+    if (-not [IO.Path]::IsPathRooted($dir)) { $dir = Join-Path $Root $dir }
+    return $dir
+}
+
 function Write-Ok([string]$Text) { Write-Host '  [ok]   ' -ForegroundColor Green -NoNewline; Write-Host $Text }
 function Write-Warn([string]$Text) { Write-Host '  [warn] ' -ForegroundColor Yellow -NoNewline; Write-Host $Text }
 function Write-Fail([string]$Text) { Write-Host '  [fail] ' -ForegroundColor Red -NoNewline; Write-Host $Text }

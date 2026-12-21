@@ -139,6 +139,8 @@ jobs:
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
       - name: SQL workspace through the API
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
+      - name: Clean-ups of old records through the API
+        run: .github/scripts/noted.sh "Retention" node tests/retention.mjs
       - name: Security headers of the UI and the API
         run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
       - name: Browser test (91 checks, under the UI's Content-Security-Policy)
@@ -162,6 +164,16 @@ jobs:
           DATAMINE_URL=https://localhost:4443 .github/scripts/noted.sh "HTTPS on localhost" node tests/headers.mjs
           DATAMINE_URL=https://datamine.test:4443 .github/scripts/noted.sh "Smoke test over HTTPS" node tests/smoke.mjs
           kill "$(cat .runtime/ui-https.pid)"
+      - name: A backup while DataMine runs, restored with DataMine stopped
+        run: |
+          .github/scripts/noted.sh "Marks before the backup" node tests/backup.mjs mark before
+          .github/scripts/noted.sh "backup.sh" scripts/backup.sh
+          .github/scripts/noted.sh "Marks after the backup" node tests/backup.mjs mark after
+          .github/scripts/noted.sh "stop.sh" scripts/stop.sh
+          .github/scripts/noted.sh "restore.sh" scripts/restore.sh latest
+          .github/scripts/noted.sh "start.sh after the restore" scripts/start.sh
+          .github/scripts/noted.sh "Restored" node tests/backup.mjs check before after
+          .github/scripts/noted.sh "Data after the restore" node tests/smoke.mjs --expect-data
       - name: Status and stop
         if: always()
         run: |
@@ -179,7 +191,7 @@ jobs:
           retention-days: 7
 
   docker:
-    name: Docker · platform in containers, then over HTTPS (nothing secret unencrypted), restart keeps data
+    name: Docker · platform in containers, a backup restored on a new machine, then over HTTPS (nothing secret unencrypted)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -229,6 +241,8 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
+      - name: Clean-ups of old records through the API (on PostgreSQL)
+        run: .github/scripts/noted.sh "Retention" node tests/retention.mjs
       - name: Security headers of the UI and the API
         run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
       - name: Over plain HTTP a recording of the traffic shows the secrets (so the check over HTTPS can tell)
@@ -247,15 +261,22 @@ jobs:
         run: |
           npm ci
           ../.github/scripts/noted.sh "Browser test" npm run ui
-      # HTTPS at the UI's address and between the services, with the certificates the services make: the UI at a
-      # name of its own (datamine.test, for Strict-Transport-Security), the gateway on this computer at localhost.
-      - name: A restart with HTTPS keeps the data
+      # A backup by the backup service, then a new machine: every volume gone (the databases, the keys, the
+      # certificates), the backup restored, and DataMine started again, now with HTTPS at the UI's address and between
+      # the services, with the certificates the services make: the UI at a name of its own (datamine.test, for
+      # Strict-Transport-Security), the gateway on this computer at localhost.
+      - name: A backup restored on a new machine, started with HTTPS
         env:
           DATAMINE_TLS: 'on'
           DATAMINE_INTERNAL_TLS: 'on'
           DATAMINE_TLS_HOSTS: localhost,127.0.0.1,datamine.test
         run: |
-          docker compose down
+          .github/scripts/noted.sh "Marks before the backup" node tests/backup.mjs mark before
+          .github/scripts/noted.sh "Backup" docker compose exec -T backup sh /datamine/backup.sh now
+          .github/scripts/noted.sh "Marks after the backup" node tests/backup.mjs mark after
+          docker compose down -v
+          .github/scripts/noted.sh "The database and the backup service" docker compose up -d --wait platform-db backup
+          .github/scripts/noted.sh "Restore" docker compose exec -T backup sh /datamine/backup.sh restore latest
           echo "127.0.0.1 datamine.test" | sudo tee -a /etc/hosts >/dev/null
           .github/scripts/noted.sh "docker compose up with HTTPS" docker compose up -d --wait --wait-timeout 600
           docker compose cp api-gateway:/app/tls/ca.crt datamine-ca.crt
@@ -264,9 +285,10 @@ jobs:
             echo "DATAMINE_URL=https://datamine.test:4200"
             echo "DATAMINE_GATEWAY=https://localhost:8080"
           } >> "$GITHUB_ENV"
-          NODE_EXTRA_CA_CERTS=$PWD/datamine-ca.crt DATAMINE_URL=https://datamine.test:4200 \
-            DATAMINE_GATEWAY=https://localhost:8080 \
-            .github/scripts/noted.sh "Data after the restart" node tests/smoke.mjs --expect-data
+          export NODE_EXTRA_CA_CERTS=$PWD/datamine-ca.crt DATAMINE_URL=https://datamine.test:4200 \
+            DATAMINE_GATEWAY=https://localhost:8080
+          .github/scripts/noted.sh "Restored" node tests/backup.mjs check before after
+          .github/scripts/noted.sh "Data after the restore" node tests/smoke.mjs --expect-data
       - name: Security headers and HTTPS
         run: .github/scripts/noted.sh "Headers over HTTPS" node tests/headers.mjs
       - name: Nothing secret crosses a network unencrypted
@@ -312,6 +334,8 @@ jobs:
       # The first administrator's password (a test value). With the built-in one, DataMine asks for a new password
       # at the first sign-in before anything else works, and the smoke test stops there.
       DATAMINE_ADMIN_PASSWORD: test-only-ci-Admin-1
+      # tests/backup.mjs saves a webhook (switched off) to this computer, which webhooks may only reach when allowed.
+      DATAMINE_WEBHOOK_ALLOWED_HOSTS: 127.0.0.1
     strategy:
       fail-fast: false
       matrix:
@@ -333,7 +357,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Check the machine
         run: .\scripts\check.ps1
-      - name: Start, smoke test, status, stop
+      - name: Start, smoke test, backup and restore, status, stop
         run: |
           # On failure, the last output lines and the service logs become annotations (job logs need a sign-in).
           function Note([string]$Title, [string]$Text) {
@@ -354,6 +378,24 @@ jobs:
           $code = $LASTEXITCODE
           Write-Output $smoke
           if ($code) { Note 'Smoke test' $smoke; Note-Logs }
+          # A backup while DataMine runs, restored with DataMine stopped; each part runs once the one before passed.
+          function Run([string]$Title, [scriptblock]$Block) {
+            if ($script:code) { return }
+            $global:LASTEXITCODE = 0
+            try { $out = & $Block *>&1 | Out-String -Width 200; $c = $LASTEXITCODE } catch { $out = "$_"; $c = 1 }
+            Write-Output $out
+            if ($c) { Note "$Title (exit $c)" $out; Note-Logs; $script:code = $c }
+          }
+          Run 'Marks before the backup' { node tests/backup.mjs mark before }
+          Run 'backup.ps1' { & .\scripts\backup.ps1 }
+          Run 'backup.ps1 -List' { & .\scripts\backup.ps1 -List }
+          Run 'Marks after the backup' { node tests/backup.mjs mark after }
+          # stop.ps1's exit code is that of its last program; restore.ps1 refuses if anything still runs
+          Run 'stop.ps1' { & .\scripts\stop.ps1; $global:LASTEXITCODE = 0 }
+          Run 'restore.ps1' { & .\scripts\restore.ps1 latest }
+          Run 'start.ps1 after the restore' { & .\scripts\start.ps1 }
+          Run 'Restored' { node tests/backup.mjs check before after }
+          Run 'Smoke test after the restore' { node tests/smoke.mjs }
           $stop = & .\scripts\stop.ps1 *>&1 | Out-String
           Write-Output $stop
           if ($LASTEXITCODE) { Note 'stop.ps1' $stop }

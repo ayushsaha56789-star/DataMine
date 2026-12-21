@@ -9,6 +9,24 @@ datamine:
   connections:
     # Empty: connection-service is found through Eureka. Set a URL to call a fixed address instead.
     service-url: ${DATAMINE_CONNECTION_SERVICE_URL:}
+  # How long each kind of record is kept (days: 365 or 365d; hours: 12h; or forever). Each night, and ten minutes
+  # after a start, every service writes what is older to a gzip file of JSON lines in the archive folder, then
+  # removes it. A service uses the settings of the records it keeps (see its RetentionRule beans).
+  retention:
+    at: "${DATAMINE_CLEANUP_AT:03:30}"
+    archive: ${DATAMINE_ARCHIVE:on}
+    archive-dir: ${DATAMINE_ARCHIVE_DIR:${DATAMINE_DATA_DIR:./.runtime/data}/archive}
+    keep:
+      audit: ${DATAMINE_KEEP_AUDIT:365d}
+      queries: ${DATAMINE_KEEP_QUERIES:90d}
+      runs: ${DATAMINE_KEEP_RUNS:365d}
+      logs: ${DATAMINE_KEEP_LOGS:90d}
+      batch: ${DATAMINE_KEEP_BATCH:30d}
+      deliveries: ${DATAMINE_KEEP_DELIVERIES:30d}
+      notifications: ${DATAMINE_KEEP_NOTIFICATIONS:90d}
+  # Where scripts/backup.sh has each service copy its H2 database (beside the data folder, not in it).
+  backup:
+    dir: ${DATAMINE_BACKUP_DIR:${DATAMINE_DATA_DIR:./.runtime/data}/../backups}
 
 eureka:
   client:

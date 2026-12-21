@@ -27,6 +27,9 @@ spring:
       isolation-level-for-create: read_committed
 
 datamine:
+  retention:
+    # How long records are kept, the archive and the time: datamine-common.yml. The System page reads this.
+    api: /api/migrations/retention
   keys:
     # The secrets this service uses. Each comes from its environment variable (DATAMINE_JWT_SECRET, DATAMINE_INTERNAL_KEY,
     # DATAMINE_ENCRYPTION_KEY), from the file named by that variable with _FILE added, or else from the installation's key

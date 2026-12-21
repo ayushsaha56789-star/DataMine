@@ -24,7 +24,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 1.5 | ✅ First sign-in password change, password history (done in 1.2, phase 19) | P1 | S |
 | 1.6 | ✅ Sign-in rate limiting instead of account locks (done in 1.2, phase 19) | P1 | S–M |
 | 1.7 | ✅ TLS everywhere and security headers (done in 1.2, phase 20) | P1 | M |
-| 1.8 | Retention and backups (audit trail, migration logs, platform database) (planned in 1.2, phase 21) | P1 | S–M |
+| 1.8 | ✅ Retention and backups (audit trail, migration logs, platform database) (done in 1.2, phase 21) | P1 | S–M |
 | 1.9 | Observability: metrics, tracing, structured logs, alerts (planned in 1.2, phase 22) | P1 | M |
 | 2.1 | Highly available migration runner | P2 | L |
 | 2.2 | Faster copies: split big tables, native bulk loading | P2 | L |
@@ -275,6 +275,17 @@ days) with a nightly clean-up job and an export (CSV/JSON) before deletion. A ba
 in compose (scheduled `pg_dump`), and a tested restore.
 
 **Done when.** Storage stays bounded and a restore from backup has been practised.
+
+**Status: done in 1.2, phase 21.** Each service cleans up its own records each night (`DATAMINE_CLEANUP_AT`) and
+10 minutes after it starts, by rules with a setting each (`DATAMINE_KEEP_AUDIT` 365 days, `_LOGS` 90, `_BATCH` 30,
+`_DELIVERIES` 30, and the SQL workspace history, sync and migration runs, and notifications), in batches, and
+writes what it removes to gzip files of JSON lines first (the export, as JSON only: one line a record keeps each
+table's columns, which CSV would flatten). Settings > System shows the rules and the last clean-up, with **Clean up
+now**. Backups: `scripts/backup.sh` and `backup.ps1` while DataMine runs (each service exports its H2 database as
+one moment saw it and loads it into a new file), `restore.sh`/`restore.ps1` with DataMine stopped, and in Docker a
+backup service (`pg_dump` each night, the key file and the archive, the newest 7 kept) whose `restore` also works on
+a new machine. The restore is practised in CI on every push, on Linux, macOS, Windows and in Docker with every volume
+deleted first. Sign-in sessions needed no rule: they already go when they end.
 
 ### 1.9 Observability — P1, M
 **Why.** Each service exposes health and info only. There are no metrics to graph, no trace across the gateway and

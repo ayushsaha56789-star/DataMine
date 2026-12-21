@@ -13,7 +13,14 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 
 * Back up DataMine's own data first: with the scripts, stop DataMine and copy the folder `.runtime/data`; with
   Docker, dump the four databases of `platform-db` ([docs/SETUP.md](docs/SETUP.md#upgrading)). Then `git pull`,
-  and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or `docker compose up -d --build`.
+  and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or `docker compose up -d --build`. From
+  1.2 on, `scripts/backup.sh` and Docker's backup service make backups while DataMine runs.
+* **Old records are archived, then removed**: from 10 minutes after the first start, and each night, the audit
+  trail older than a year, migration logs older than 90 days, Spring Batch records older than 30 days and the rest
+  of the list in [docs/SETUP.md](docs/SETUP.md#retention-and-archive). To keep everything, set those
+  `DATAMINE_KEEP_…` settings to `forever` before upgrading.
+* Docker has a new `backup` service, which writes to `./backups` (`DATAMINE_BACKUP_DIR`) each night, a
+  `platform-archive` volume for what the clean-ups removed, and its containers run in `TZ` (UTC when unset).
 * **DataMine 1.1's development secrets are refused.** If your `.env` or environment still sets
   `DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY` or `DATAMINE_ENCRYPTION_KEY` to a `dev-only-…` value, remove
   it (or set a real one): a service with such a value stops and says so. With nothing set, the first service to
@@ -55,6 +62,42 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
   DataMine passes it like the other files.
 * HTTPS is new and stays off until you turn it on ([docs/SETUP.md](docs/SETUP.md#encryption-in-transit)). With it
   on at a name, browsers keep to HTTPS for that name for a year: keep it on.
+
+### Retention, archive and backups (phase 21)
+
+* **Old records go, archived first.** Each service removes the records older than their setting allows, each
+  night at `DATAMINE_CLEANUP_AT` (03:30) and 10 minutes after it starts: the audit trail (`DATAMINE_KEEP_AUDIT`, 365
+  days), the SQL workspace's history (`_QUERIES`, 90), schema sync history with its statements and migration runs
+  with their data compares (`_RUNS`, 365; each migration keeps its last run), migration logs (`_LOGS`, 90), Spring
+  Batch's records of finished jobs no migration points to (`_BATCH`, 30), ended webhook deliveries
+  (`_DELIVERIES`, 30) and notifications (`_NOTIFICATIONS`, 90). Days, hours, minutes or `forever`. Before removing
+  them, a service writes them to a gzip file of JSON lines in its folder of the archive (`DATAMINE_ARCHIVE_DIR`;
+  Docker: the `platform-archive` volume), readable by its owner only. In batches, each in its own transaction, so
+  the service goes on working; one clean-up at a time; audited `RETENTION_CLEANUP`.
+* **Settings > System, Retention and archive**: each service's rules, how long each keeps, what the last clean-up
+  removed (a table's rows on hover), when the next runs, and **Clean up now** after a confirmation. API:
+  `GET /api/{auth,connections,schema,migrations}/retention` and `POST …/retention/run` (`SYSTEM_MONITOR`).
+* **Backups while DataMine runs.** `scripts/backup.sh` (Windows: `scripts\backup.ps1`) asks each service for a copy
+  of its database as one moment saw it: H2 writes every table out as SQL in one serializable transaction, so writes
+  go on meanwhile, and loads it into a new, closed database file. With the key file and a README, into
+  `backups/datamine-<date>-<time>`; the newest 7 are kept (`DATAMINE_BACKUP_KEEP`), and the archive is collected in
+  `backups/archive`. Not H2's `BACKUP TO` or a copy of the file: in a database with some history, H2 puts new changes
+  where a copy of the open file does not find them, and such a copy lacked the last minutes of work.
+* **Restore with one command**, DataMine stopped: `scripts/restore.sh latest` (or a folder; `restore.ps1`). The
+  backup's files are copied in first, and only then does what was there move aside, to
+  `before-restore-<date>-<time>` in the data folder, never deleted.
+* **Docker: a backup service.** `postgres:17-alpine` running `docker/backup/backup.sh`: each night at
+  `DATAMINE_BACKUP_AT` (02:30) `pg_dump` of the four databases, the key file and the archive, into `./backups`,
+  owned by whoever owns that folder. `docker compose exec backup sh /datamine/backup.sh now | list | restore
+  latest`. A restore makes each database anew and refuses while the services are connected; into a new key volume
+  (a new machine, or after `docker compose down -v`) it gives the key file the owner it had.
+* **Proved in CI, on Linux, macOS, Windows and Docker**: a record in each of the four databases, a backup, another
+  record, a restore, and the first is back while the second is not, and every saved password opens; in Docker every
+  volume is deleted before the restore, and DataMine comes back over HTTPS. New tests `tests/backup.mjs` and
+  `tests/retention.mjs` (each rule runs without an error, on PostgreSQL in Docker). Backend tests: the clean-up
+  engine on H2 and PostgreSQL (batches, children and grandchildren, composite keys, local-time columns, the archive,
+  one at a time), the backup (a write not yet committed is neither waited for nor copied; the copy opens with the
+  service's credentials), and migration-service's rules end to end; 5 UI tests.
 
 ### Encryption in transit and security headers (phase 20)
 

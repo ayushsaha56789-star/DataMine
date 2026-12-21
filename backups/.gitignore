@@ -1,0 +1,4 @@
+# DataMine's backups hold its data and its keys: they stay on this computer (and wherever you copy them), never in git
+*
+!.gitignore
+!README.md

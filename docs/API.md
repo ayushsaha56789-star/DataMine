@@ -1025,6 +1025,36 @@ every service is `UP`, otherwise `DOWN`.
 
 ---
 
+## Retention — auth, connection, schema and migration service, `SYSTEM_MONITOR`
+
+Each service that keeps records answers for its own: `/api/auth/retention`, `/api/connections/retention`,
+`/api/schema/retention`, `/api/migrations/retention` ([SETUP.md](SETUP.md#retention-and-archive)).
+
+`GET …/retention` → `RetentionStatus`
+```json
+{ "service": "migration-service", "at": "03:30", "zone": "UTC", "next": "2026-12-22T03:30:00Z",
+  "archive": true, "archiveFolder": "/app/archive/migration-service", "running": false,
+  "rules": [{ "name": "logs", "label": "Migration logs", "setting": "DATAMINE_KEEP_LOGS", "keep": "90 days",
+              "keepSeconds": 7776000 }],
+  "last": RetentionRun }
+```
+`at` and `next` are `null` when the nightly clean-up is off (`DATAMINE_CLEANUP_AT=off`), `keepSeconds` for a rule
+kept for ever, `archiveFolder` when nothing is archived, and `last` before the first clean-up since the service
+started.
+
+`POST …/retention/run` → `RetentionRun`: archives, then removes, at once, what is older than each rule allows.
+```json
+{ "started": "...", "ended": "...", "trigger": "admin", "by": "admin",
+  "results": [{ "rule": "logs", "label": "Migration logs", "keep": "90 days", "cutoff": "2026-09-23T10:00:00Z",
+                "removed": 2085, "tables": { "migration_log": 2085 },
+                "archive": "logs-20261221-100000.jsonl.gz", "error": null }] }
+```
+`trigger`: `schedule` (each night), `start` (10 minutes after the service started) or `admin`. A rule that fails has
+`error` and keeps what it removed until then; the other rules go on. `409` while a clean-up runs already. A clean-up
+that removed something is audited `RETENTION_CLEANUP`.
+
+---
+
 ## Internal endpoints (service to service)
 
 Paths under `/internal/**` are never routed by the gateway. Callers must send the shared key in `X-Internal-Key`
@@ -1032,6 +1062,11 @@ Paths under `/internal/**` are never routed by the gateway. Callers must send th
 their HTTPS port with Eureka and these calls, like the gateway's, go over HTTPS that trusts the installation's own
 certificate authority only.
 
+* `POST /internal/backup?name=datamine-20261221-023000` (auth, connection, schema and migration service, on H2) →
+  `{ "service", "database": "H2", "folder", "file": "auth.mv.db", "bytes" }`: a copy of the service's database as one
+  moment saw it, in `<DATAMINE_BACKUP_DIR>/<name>/`, while the service goes on working. `scripts/backup.sh` and
+  `backup.ps1` call it. A name other than letters, digits, `.`, `_` and `-` → `400`; on PostgreSQL → `409` (back it
+  up with its own tools). Audited `BACKUP`.
 * `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
   "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in
   `datamine-common`, in the background; a lost event never fails the user's action.

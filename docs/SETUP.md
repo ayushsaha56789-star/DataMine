@@ -10,8 +10,9 @@ Three ways to run it. Pick one:
 
 Then add [sample databases](#sample-databases) to migrate between, [try it](#try-it-in-five-minutes), and
 [run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools). Where DataMine's
-secrets come from and how to change its keys: [Secrets and keys](#secrets-and-keys). For a new version of
-DataMine, see [Upgrading](#upgrading).
+secrets come from and how to change its keys: [Secrets and keys](#secrets-and-keys). Backups and how long old
+records are kept: [Backups and restore](#backups-and-restore), [Retention and archive](#retention-and-archive). For a
+new version of DataMine, see [Upgrading](#upgrading).
 
 ## Install the tools
 
@@ -372,10 +373,94 @@ With HTTPS on, set `DATAMINE_PUBLIC_URL` to the `https://` address, for the link
 messages. Behind a load balancer of your own that ends HTTPS, leave `DATAMINE_TLS` off and set
 `DATAMINE_COOKIE_SECURE=always` and `DATAMINE_PROXY_HOPS=2`; the balancer sends Strict-Transport-Security.
 
+## Retention and archive
+
+Without limits DataMine's own databases only grow: every sign-in, query and copied table leaves a record. Each
+service therefore removes the records older than their setting allows, each night at 03:30 (`DATAMINE_CLEANUP_AT`;
+`off` for none) and 10 minutes after it starts, and writes them to an archive first.
+
+| Records | Setting | Kept | Service |
+|---|---|---|---|
+| The audit trail | `DATAMINE_KEEP_AUDIT` | 365 days | auth |
+| The SQL workspace's history (each query run) | `DATAMINE_KEEP_QUERIES` | 90 days | connection |
+| Schema sync history, with each sync's statements | `DATAMINE_KEEP_RUNS` | 365 days | schema |
+| Migration logs | `DATAMINE_KEEP_LOGS` | 90 days | migration |
+| Runs and data compares (each migration keeps its last run) | `DATAMINE_KEEP_RUNS` | 365 days | migration |
+| Spring Batch's records of finished jobs (not one a migration still points to) | `DATAMINE_KEEP_BATCH` | 30 days | migration |
+| Webhook deliveries that ended (delivered or failed) | `DATAMINE_KEEP_DELIVERIES` | 30 days | migration |
+| Notifications | `DATAMINE_KEEP_NOTIFICATIONS` | 90 days | migration |
+
+A value is days (`365` or `365d`), hours (`12h`), minutes (`30m`), or `forever`. Connections, migrations, schedules,
+saved queries, rules, users, roles and webhooks are never removed by a clean-up; sign-in sessions end by themselves
+([Sign-in sessions](#sign-in-sessions)). The time is the machine's time zone; in Docker the containers' `TZ` (UTC
+when unset).
+
+**The archive.** The removed records go to a gzip file of JSON lines, one record a line with its table
+(`{"table":"audit_event","row":{"id":1,…}}`), in `<archive>/<service>/<rule>-<date>-<time>.jsonl.gz`, which only
+DataMine's user may read. With the scripts the archive is `.runtime/data/archive` (`DATAMINE_ARCHIVE_DIR`), in Docker
+the `platform-archive` volume; backups collect it in `backups/archive`. Read one with `zcat file.jsonl.gz | head`, or
+any program that opens gzip files. `DATAMINE_ARCHIVE=off` removes without archiving.
+
+**Settings > System** shows each service's rules, how long each keeps, what the last clean-up removed and when the
+next one runs; **Clean up now** runs one at once (permission `SYSTEM_MONITOR`). A clean-up removes in batches (500
+records, 100 with their children), each in a transaction of its own, so the services go on working meanwhile; a
+service runs one clean-up at a time. Each one that removed something is in the audit trail (`RETENTION_CLEANUP`).
+
+## Backups and restore
+
+A backup is a folder `datamine-<date>-<time>` in `backups` (`DATAMINE_BACKUP_DIR`): DataMine's four databases, its key
+file `datamine.keys` and a `README.txt`. The newest 7 are kept (`DATAMINE_BACKUP_KEEP`). The key file decrypts the
+saved database passwords and webhooks: whoever has a backup has them, so keep backups where only you can read them
+(the folders are made readable by their owner only).
+
+**With the scripts**, while DataMine runs: `scripts/backup.sh` (Windows: `.\scripts\backup.ps1`). Each service
+writes a copy of its database as one moment saw it, so nothing stops and nobody waits, and the key file goes beside
+them. `scripts/backup.sh --list` (`-List`) shows the backups. Each night, with cron:
+`30 2 * * * /path/to/DataMine/scripts/backup.sh >> /tmp/datamine-backup.log 2>&1`; on Windows, with Task Scheduler:
+`schtasks /Create /TN "DataMine backup" /SC DAILY /ST 02:30 /TR "powershell -ExecutionPolicy Bypass -File
+C:\path\to\DataMine\scripts\backup.ps1"`.
+
+To restore, stop DataMine (`scripts/stop.sh`), then `scripts/restore.sh latest` or
+`scripts/restore.sh backups/datamine-20261221-023000` (Windows: `.\scripts\restore.ps1 latest`), and start it. The
+backup's files are copied in first; only then does what was in the data folder move to
+`.runtime/data/before-restore-<date>-<time>`, which is never deleted.
+
+**With Docker**, the `backup` service of `compose.yml` makes one each night at 02:30 (`DATAMINE_BACKUP_AT`, in `TZ`;
+`off` for none): `pg_dump` of the four databases, the key file, and the archive into `backups/archive`. The files
+belong to whoever owns `backups` (on Linux, the person who cloned DataMine). One now:
+`docker compose exec backup sh /datamine/backup.sh now`; the list: `… backup.sh list`.
+
+To restore on the same machine:
+
+```bash
+docker compose stop ui api-gateway auth-service connection-service schema-service migration-service
+docker compose exec backup sh /datamine/backup.sh restore latest      # or the backup's folder name
+docker compose up -d
+```
+
+On a new machine (DataMine cloned, the backup copied into `backups`), or after `docker compose down -v`:
+
+```bash
+docker compose up -d --wait platform-db backup
+docker compose exec backup sh /datamine/backup.sh restore latest
+docker compose up -d --wait
+```
+
+The restore makes each database anew (`dropdb`, `createdb`, `pg_restore`), so no table a later version added stays
+behind, and puts the key file back. On a new machine the services make new certificates for HTTPS: browsers must
+then trust the new `ca.crt` ([Encryption in transit](#encryption-in-transit)). A backup of an older version is brought
+up to date when the services start ([Upgrading](#upgrading)).
+
+Backups of the scripts (H2 files) and of Docker (PostgreSQL dumps) do not mix: each restores where it was made. CI
+makes a backup on every push, on Linux, macOS, Windows and in Docker (where every volume is deleted before the
+restore), and checks that what came before the backup is back and what came after is not. Try a restore yourself
+once, too.
+
 ## Upgrading
 
-First **back up DataMine's own data and its keys**. With the scripts: stop DataMine and copy the folder
-`.runtime/data` (the key file is in it). With Docker, while it runs:
+First **back up DataMine** ([Backups and restore](#backups-and-restore)): `scripts/backup.sh` (Windows:
+`.\scripts\backup.ps1`), or with Docker `docker compose exec backup sh /datamine/backup.sh now`. Before 1.2 there is
+neither: stop DataMine and copy the folder `.runtime/data` (the key file is in it), or with Docker, while it runs:
 
 ```bash
 for db in auth connections schema migrations; do
@@ -393,11 +478,12 @@ not run yet (Flyway), and records each one in the database's table `flyway_schem
 leaves what it has. A service whose tables do not match its code does not start: its log says "The tables of
 … do not match this version of DataMine", with the table and the column.
 
-To go back to an earlier version, restore the backup, with DataMine's services stopped: put the copied folder
-back, or for each database `docker compose exec -T platform-db pg_restore -U datamine --clean --if-exists -d
-datamine_<name> < datamine_<name>.dump`. A database a newer version has changed is not meant for an older one.
-The keys go back with `docker compose exec -T auth-service sh -c 'umask 077 && cat > /app/keys/datamine.keys'
-< datamine.keys`, then restart the services.
+To go back to an earlier version, restore the backup with DataMine's services stopped: `scripts/restore.sh`, the
+backup service's `restore`, or the copied folder put back. For the dumps above, for each database
+`docker compose exec -T platform-db pg_restore -U datamine --clean --if-exists -d datamine_<name> <
+datamine_<name>.dump`, and the keys with `docker compose exec -T auth-service sh -c 'umask 077 && cat >
+/app/keys/datamine.keys' < datamine.keys`, then restart the services. A database a newer version has changed is not
+meant for an older one.
 
 **From 1.1 to 1.2.** 1.1's development secrets are refused: remove any `dev-only-…` value from `.env` or the
 environment (with nothing set, DataMine makes its own keys). Saved passwords and webhooks encrypted with the
@@ -416,6 +502,11 @@ Docker now publishes the gateway (8080) and the service registry (8761) on this 
 `frontend/nginx/` (`default.conf` instead of a template), and the image's health check uses port 8081 inside the
 container. The UI's page now loads its theme from `theme.js`: a proxy of your own in front of DataMine must pass it
 like the other files. HTTPS is new and off until you turn it on ([Encryption in transit](#encryption-in-transit)).
+From 10 minutes after the first start, and then each night, records older than their settings allow are archived and
+removed: an audit trail older than a year, migration logs older than 90 days, and the rest of
+[Retention and archive](#retention-and-archive). To keep everything, set those `DATAMINE_KEEP_…` settings to
+`forever` before the upgrade. Docker has a new `backup` service, which writes to `./backups`, a `platform-archive`
+volume, and runs its containers in `TZ` (UTC when unset).
 
 **Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
 migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
@@ -467,12 +558,14 @@ first start and about 4 GB of memory.
 | What | How |
 |---|---|
 | Backend unit and integration tests (about 300) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
-| UI unit and component tests (162, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
+| UI unit and component tests (167, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
 | Backend tests against a real PostgreSQL too | set `DATAMINE_IT_PG_HOST`, `DATAMINE_IT_PG_PORT`, `DATAMINE_IT_PG_DB`, `DATAMINE_IT_PG_USER`, `DATAMINE_IT_PG_PASSWORD` (e.g. the sample: `localhost`, `55432`, `sample`, `datamine`, `DataMine2026`), then `./mvnw verify` |
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
 | Sign-in sessions through the API | `node tests/sessions.mjs` (DataMine running; about a minute) |
 | Passwords and sign-in protection | `node tests/passwords.mjs` (DataMine running; about 15 seconds) |
 | Security headers, and HTTPS when the address is `https://` | `node tests/headers.mjs` (DataMine running; a few seconds) |
+| The clean-ups of old records | `node tests/retention.mjs` (DataMine running; a few seconds) |
+| A backup and its restore | `node tests/backup.mjs mark before`, `scripts/backup.sh`, `… mark after`, stop, `scripts/restore.sh latest`, start, `… check before after` ([tests/README.md](../tests/README.md)) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |
 | Screenshot tour (demo mode) | `cd tests && npm run shots` |
 | Formatting | `cd backend && ./mvnw spotless:check`, `cd frontend && npm run format:check` |

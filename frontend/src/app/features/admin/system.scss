@@ -236,7 +236,8 @@
   min-width: 0;
 }
 
-.keys {
+.keys,
+.cleanup {
   display: flex;
   flex-direction: column;
   gap: 12px;

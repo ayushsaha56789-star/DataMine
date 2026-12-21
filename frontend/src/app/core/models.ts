@@ -1145,3 +1145,54 @@ export interface ReEncryption {
   moved: number;
   status: EncryptionStatus;
 }
+
+/** One kind of record a service removes when it is old enough (Settings > System). */
+export interface RetentionRule {
+  name: string;
+  label: string;
+  /** The environment variable that sets how long it is kept. */
+  setting: string;
+  /** For people: "365 days", "forever". */
+  keep: string;
+  /** The same in seconds; null when kept for ever. */
+  keepSeconds: number | null;
+}
+
+/** What one clean-up did for one rule. */
+export interface RetentionResult {
+  rule: string;
+  label: string;
+  keep: string;
+  /** Records from before this were removed; null when kept for ever. */
+  cutoff: string | null;
+  removed: number;
+  /** Rows removed from each table. */
+  tables: Record<string, number>;
+  /** The archive file, in the service's archive folder; null when nothing was archived. */
+  archive: string | null;
+  error: string | null;
+}
+
+export interface RetentionRun {
+  started: string;
+  ended: string;
+  /** schedule (each night), start (after the service starts) or admin (Clean up now). */
+  trigger: string;
+  by: string | null;
+  results: RetentionResult[];
+}
+
+/** A service's clean-ups: its rules, when it next runs and what it did last. */
+export interface RetentionStatus {
+  service: string;
+  /** The time of day of the nightly clean-up ("03:30"), or null when it is off. */
+  at: string | null;
+  zone: string;
+  next: string | null;
+  archive: boolean;
+  /** Where its archives go; null when nothing is archived. */
+  archiveFolder: string | null;
+  running: boolean;
+  rules: RetentionRule[];
+  last: RetentionRun | null;
+}

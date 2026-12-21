@@ -20,6 +20,8 @@ $ErrorActionPreference = 'Stop'
 Import-EnvFile
 New-Item -ItemType Directory -Force -Path $Logs, $Pids, (Join-Path $Runtime 'data') | Out-Null
 if (-not $env:DATAMINE_DATA_DIR) { $env:DATAMINE_DATA_DIR = Join-Path $Runtime 'data' }
+# where the services write their copies when .\scripts\backup.ps1 asks
+$env:DATAMINE_BACKUP_DIR = Get-BackupDir
 $withUi = -not $NoUi
 
 # Encryption in transit (docs\SETUP.md): DATAMINE_TLS=on makes the UI's address HTTPS. The services all run on this

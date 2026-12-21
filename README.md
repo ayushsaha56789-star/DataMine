@@ -35,7 +35,9 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
   schedules as you type, and keeps what you opened lately; keyboard shortcuts (`?` lists them); several
   migrations started, resumed, stopped or deleted at once; migrations filtered by engine and connection; and a
   migration report to print or save as PDF, with its tables as CSV.
-* **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
+* **Admin**: users, roles, a permission matrix, an audit trail and microservice health; old records archived, then
+  removed, on a schedule you set; backups while DataMine runs (the scripts, or a backup service in Docker) and a
+  restore with one command.
 * **Security**: short sign-in sessions you can end from anywhere, passwords of your own (not the last five), waits
   after wrong passwords instead of locked accounts, limits at the gateway, HTTPS at the UI's address and between the
   services (your certificate, or one from the installation's own certificate authority), and browser security
@@ -49,7 +51,7 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
 > [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
 > changes, own secrets per installation, UI unit tests, short sessions you can end from anywhere, password rules and
-> sign-in protection, and HTTPS with security headers, done; retention and backups, metrics and traces): see
+> sign-in protection, HTTPS with security headers, and retention and backups, done; metrics and traces next): see
 > [docs/PLAN.md](docs/PLAN.md). Later work is in the
 > [hardening backlog](docs/BACKLOG.md).
 
@@ -96,7 +98,7 @@ DataMine/
 │   ├── schema-service/          Schema compare & DDL             :8083
 │   └── migration-service/       Spring Batch migrations          :8084
 ├── frontend/                    Angular 22 app                   :4200
-├── scripts/                     start / stop / status / build / check (.sh and .ps1), sample-pg.sh, serve-ui.mjs
+├── scripts/                     start / stop / status / build / check / backup / restore (.sh and .ps1), sample-pg.sh, serve-ui.mjs
 │   └── docs/md2pdf.py           Regenerates the PDFs: python3 scripts/docs/md2pdf.py docs/PLAN.md docs/PLAN.pdf
 ├── samples/                     The sample database for each engine (+ Docker init scripts)
 ├── tests/                       End-to-end tests (cross-engine API, UI in Chrome, screenshot tour)
@@ -203,6 +205,9 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_INTERNAL_TLS` / `DATAMINE_INTERNAL_TLS_HOSTS` | Docker: the services answer each other over HTTPS only, checking certificates against the installation's authority / more names for the services' certificate | `off` / none |
 | `DATAMINE_TLS_DIR` | all services: where the certificates DataMine makes are kept | `tls` in `DATAMINE_DATA_DIR` |
 | `DATAMINE_DATA_DIR` | services using the H2 database, and the key file | `./.runtime/data` |
+| `DATAMINE_KEEP_AUDIT` / `_QUERIES` / `_RUNS` / `_LOGS` / `_BATCH` / `_DELIVERIES` / `_NOTIFICATIONS` | the services that keep each: how long the audit trail, SQL workspace history, sync and migration runs, migration logs, Spring Batch records, webhook deliveries and notifications are kept (days, `12h`, `30m` or `forever`); older ones are archived, then removed ([docs/SETUP.md](docs/SETUP.md#retention-and-archive)) | `365d` / `90d` / `365d` / `90d` / `30d` / `30d` / `90d` |
+| `DATAMINE_CLEANUP_AT` / `DATAMINE_ARCHIVE` / `DATAMINE_ARCHIVE_DIR` | auth, connection, schema and migration service: the time of the nightly clean-up (`off`: from Settings > System only) / archive removed records first / where | `03:30` / `on` / `archive` in `DATAMINE_DATA_DIR` |
+| `DATAMINE_BACKUP_DIR` / `DATAMINE_BACKUP_KEEP` / `DATAMINE_BACKUP_AT` | `scripts/backup.sh`, `backup.ps1` and Docker's backup service: where backups go / how many are kept / when the backup service makes one (`off`: never) ([docs/SETUP.md](docs/SETUP.md#backups-and-restore)) | `./backups` / `7` / `02:30` |
 | `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL` / `DATAMINE_MIGRATION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema / migration service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |
 | `DATAMINE_CORS_ORIGINS` | gateway | `http://localhost:4200,http://127.0.0.1:4200` |

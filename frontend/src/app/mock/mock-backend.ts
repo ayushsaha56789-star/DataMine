@@ -30,6 +30,8 @@ import {
   MigrationSummary,
   PreviewRequest,
   QueryOutcome,
+  RetentionRun,
+  RetentionStatus,
   RunOutcome,
   RunTrigger,
   Schedule,
@@ -3329,6 +3331,81 @@ on('POST', '/integrations/encryption/re-encrypt', ({ user }) => {
   );
   return { moved: 0, status: keyStatus(webhooksList().length) };
 });
+
+// Retention (Settings > System): each service's rules with the services' default settings. The demo's records are
+// all recent, so its clean-ups find nothing old enough to remove, and so, like the services, audit nothing.
+const RETENTION: Record<string, { service: string; rules: [name: string, label: string, days: number][] }> = {
+  auth: { service: 'auth-service', rules: [['audit', 'Audit trail', 365]] },
+  connections: { service: 'connection-service', rules: [['queries', 'SQL workspace history', 90]] },
+  schema: { service: 'schema-service', rules: [['runs', 'Schema sync history', 365]] },
+  migrations: {
+    service: 'migration-service',
+    rules: [
+      ['logs', 'Migration logs', 90],
+      ['runs', 'Run history and data compares', 365],
+      ['batch', 'Spring Batch records', 30],
+      ['deliveries', 'Webhook deliveries', 30],
+      ['notifications', 'Notifications', 90],
+    ],
+  },
+};
+const CLEANUP_AT = '03:30';
+const days = (n: number) => `${n} days`;
+/** Today's 03:30 here, or tomorrow's when it has passed (back = true: the last one that passed). */
+function cleanupTime(back: boolean): number {
+  const d = new Date();
+  d.setHours(3, 30, 0, 0);
+  if (!back && d.getTime() <= now()) d.setDate(d.getDate() + 1);
+  if (back && d.getTime() > now()) d.setDate(d.getDate() - 1);
+  return d.getTime();
+}
+function cleanup(of: string, trigger: string, by: string | null, at: number): RetentionRun {
+  return {
+    started: iso(at),
+    ended: iso(at + 180),
+    trigger,
+    by,
+    results: RETENTION[of].rules.map(([rule, label, n]) => ({
+      rule,
+      label,
+      keep: days(n),
+      cutoff: iso(at - n * DAY_MS),
+      removed: 0,
+      tables: {},
+      archive: null,
+      error: null,
+    })),
+  };
+}
+for (const of of Object.keys(RETENTION)) {
+  const { service, rules } = RETENTION[of];
+  on('GET', `/${of}/retention`, ({ user }): RetentionStatus => {
+    need(user, 'SYSTEM_MONITOR');
+    return {
+      service,
+      at: CLEANUP_AT,
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      next: iso(cleanupTime(false)),
+      archive: true,
+      archiveFolder: `/app/archive/${service}`,
+      running: false,
+      rules: rules.map(([name, label, n]) => ({
+        name,
+        label,
+        setting: `DATAMINE_KEEP_${name.toUpperCase()}`,
+        keep: days(n),
+        keepSeconds: n * 86_400,
+      })),
+      last: S.cleanups?.[of] ?? cleanup(of, 'schedule', null, cleanupTime(true)),
+    };
+  });
+  on('POST', `/${of}/retention/run`, ({ user }) => {
+    need(user, 'SYSTEM_MONITOR');
+    const run = cleanup(of, 'admin', user.username, now());
+    (S.cleanups ??= {})[of] = run;
+    return run;
+  });
+}
 
 // Connections & explorer
 on('GET', '/connections/types', () => DEFAULT_CONNECTION_TYPES);

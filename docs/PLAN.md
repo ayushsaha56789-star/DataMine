@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phases 15 to 20 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 to 21 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -48,8 +48,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 17 | UI unit and component tests | DONE | f426ccd |
 | 18 | Sessions: short-lived tokens, refresh, revocation | DONE | 3588695 |
 | 19 | Passwords and sign-in protection | DONE | cb48327 |
-| 20 | Encryption in transit and security headers | DONE | |
-| 21 | Retention and backups | PLANNED (1.2) | |
+| 20 | Encryption in transit and security headers | DONE | 8ab9705 |
+| 21 | Retention and backups | DONE | |
 | 22 | Observability: metrics, traces, logs, alerts | PLANNED (1.2) | |
 
 ## 3. Architecture
@@ -491,7 +491,7 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   test's 91 checks over HTTPS under the policy); and in CI, Docker over HTTPS with a recording of all the traffic
   that must hold no password, token, cookie or key.
 
-**Phase 21 — Retention and backups (backlog 1.8).**
+**Phase 21 — Retention and backups (backlog 1.8; DONE, 21 December 2026; details in [PHASES.md](PHASES.md)).**
 * Retention, set on the System page or in settings: for example the audit trail 365 days, migration logs 90,
   finished Spring Batch records 30, webhook deliveries 30. A nightly clean-up in each service first writes what it
   removes to a compressed archive (JSON lines).
@@ -499,7 +499,15 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   `pg_dump` for PostgreSQL), a scheduled backup service in Docker that keeps a set number of copies, and restore
   steps in the setup guide.
 * Done when: storage stays bounded (old records are archived, then removed, in a test) and CI restores a backup
-  into an empty platform, on H2 and in Docker, and finds the data.
+  into an empty platform, on H2 and in Docker, and finds the data. Checked by: `RetentionTest` (8 tests, on H2 and
+  PostgreSQL: batches, children and grandchildren, a composite key, local-time columns, the archive's content and
+  permissions, settings, one clean-up at a time), `H2BackupTest` (5: a copy as one moment saw it, an unfinished write
+  neither waited for nor copied, the service's credentials, the pool's connection handed back as it came, names),
+  migration-service's `RetentionApiTest` (every rule on real rows, the permission, `/internal/backup` and its key);
+  5 UI tests; the scripts and the Docker backup service's restore into a new key volume tried here; the whole stack
+  here, its clean-up through the gateway removing and archiving records in all four services, then a backup, a
+  restore and a migration on the restored data; and in CI the new `tests/backup.mjs` round trip on Linux, macOS,
+  Windows and Docker (every volume deleted first) and `tests/retention.mjs` on H2 and PostgreSQL.
 
 **Phase 22 — Observability (backlog 1.9).**
 * Metrics for Prometheus on every service, with DataMine's own: rows copied per second, migrations by status,

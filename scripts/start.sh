@@ -29,6 +29,9 @@ done
 load_env_file
 mkdir -p "$LOGS" "$PIDS" "$RUNTIME/data"
 export DATAMINE_DATA_DIR="${DATAMINE_DATA_DIR:-$RUNTIME/data}"
+# where each service copies its database when scripts/backup.sh asks
+DATAMINE_BACKUP_DIR="$(backup_dir)"
+export DATAMINE_BACKUP_DIR
 
 # Encryption in transit (docs/SETUP.md): DATAMINE_TLS=on makes the UI's address HTTPS. The services all run on this
 # computer and talk to each other over its loopback interface, which no network reaches: no TLS between them here.

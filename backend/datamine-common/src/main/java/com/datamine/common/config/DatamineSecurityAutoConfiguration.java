@@ -57,7 +57,9 @@ public class DatamineSecurityAutoConfiguration {
         "/v3/api-docs/**",
         "/swagger-ui/**",
         "/swagger-ui.html",
-        "/error"
+        "/error",
+        // scripts/backup.sh asks each service for a copy of its H2 database: the internal key filter checks it
+        "/internal/backup"
     };
 
     @Bean

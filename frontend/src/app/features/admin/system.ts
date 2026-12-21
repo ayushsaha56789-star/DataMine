@@ -1,11 +1,20 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
-import { forkJoin, map } from 'rxjs';
-import { EncryptedValues, SystemApi } from '../../core/api.services';
+import { catchError, forkJoin, map, of } from 'rxjs';
+import { EncryptedValues, RetentionService, SystemApi } from '../../core/api.services';
 import { silent } from '../../core/auth.service';
-import { problemMessage } from '../../core/format';
-import { EncryptionStatus, HealthStatus, ServiceHealth, SystemHealth } from '../../core/models';
-import { ToastService } from '../../core/ui.services';
-import { DateTimePipe } from '../../shared/directives';
+import { num, problemMessage } from '../../core/format';
+import {
+  EncryptionStatus,
+  HealthStatus,
+  RetentionResult,
+  RetentionRule,
+  RetentionRun,
+  RetentionStatus,
+  ServiceHealth,
+  SystemHealth,
+} from '../../core/models';
+import { ConfirmService, ToastService } from '../../core/ui.services';
+import { DateTimePipe, NumPipe } from '../../shared/directives';
 import { Icon } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
 
@@ -71,10 +80,38 @@ const KEY_ROWS: KeyRow[] = [
   { of: 'webhooks', label: 'Webhook addresses and secrets', icon: 'webhook', item: 'webhook' },
 ];
 
+/** The services that keep records, and so clean them up. */
+const CLEANUPS: { of: RetentionService; service: string }[] = [
+  { of: 'auth', service: 'auth-service' },
+  { of: 'connections', service: 'connection-service' },
+  { of: 'schema', service: 'schema-service' },
+  { of: 'migrations', service: 'migration-service' },
+];
+
+const RULE_ICONS: Record<string, string> = {
+  audit: 'policy',
+  queries: 'terminal',
+  runs: 'history',
+  logs: 'receipt_long',
+  batch: 'stacks',
+  deliveries: 'outbox',
+  notifications: 'notifications',
+};
+
+interface CleanupRow {
+  key: string;
+  /** The service, as this page names it. */
+  service: string;
+  rule: RetentionRule;
+  icon: string;
+  /** What the service's last clean-up did for this rule. */
+  last: RetentionResult | null;
+}
+
 /** Microservice health as the gateway sees it, refreshed every few seconds. */
 @Component({
   selector: 'dm-system',
-  imports: [PageArt, Icon, DateTimePipe],
+  imports: [PageArt, Icon, DateTimePipe, NumPipe],
   templateUrl: './system.html',
   styleUrl: './system.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,6 +119,7 @@ const KEY_ROWS: KeyRow[] = [
 export class SystemPage {
   private readonly api = inject(SystemApi);
   private readonly toast = inject(ToastService);
+  private readonly confirm = inject(ConfirmService);
 
   protected readonly health = signal<SystemHealth | null>(null);
   protected readonly error = signal<string | null>(null);
@@ -119,9 +157,54 @@ export class SystemPage {
     );
   });
 
+  protected readonly retention = signal<Partial<Record<RetentionService, RetentionStatus>>>({});
+  protected readonly retentionErrors = signal<{ service: string; error: string }[]>([]);
+  protected readonly cleaning = signal(false);
+  private readonly retentionStatuses = computed(() =>
+    CLEANUPS.map((c) => this.retention()[c.of]).filter((s): s is RetentionStatus => s !== undefined),
+  );
+  protected readonly cleanupRows = computed<CleanupRow[]>(() =>
+    CLEANUPS.flatMap((c) => {
+      const st = this.retention()[c.of];
+      return (st?.rules ?? []).map((rule) => ({
+        key: `${c.of}:${rule.name}`,
+        service: this.info(c.service).label,
+        rule,
+        icon: RULE_ICONS[rule.name] ?? 'auto_delete',
+        last: st?.last?.results.find((r) => r.rule === rule.name) ?? null,
+      }));
+    }),
+  );
+  /** When the services clean up: the same for all, as one installation's settings are; null before they answer. */
+  protected readonly schedule = computed(() => {
+    const all = this.retentionStatuses();
+    if (!all.length) return null;
+    const times = [...new Set(all.map((s) => (s.at ? `${s.at} (${s.zone})` : 'off')))];
+    const next = all.map((s) => s.next).filter((n): n is string => !!n);
+    return { times, next: next.length ? next.reduce((a, b) => (a < b ? a : b)) : null };
+  });
+  /** The archive folder, without each service's folder in it. */
+  protected readonly archiveFolders = computed(() => [
+    ...new Set(
+      this.retentionStatuses()
+        .map((s) => s.archiveFolder)
+        .filter((f): f is string => !!f)
+        .map((f) => f.replace(/[\\/][^\\/]+$/, '')),
+    ),
+  ]);
+  protected readonly cleanupRunning = computed(() => this.retentionStatuses().some((s) => s.running));
+  /** The newest clean-up of any service. */
+  protected readonly lastCleanup = computed(() =>
+    this.retentionStatuses()
+      .map((s) => s.last)
+      .filter((r): r is RetentionRun => r !== null)
+      .reduce<RetentionRun | null>((a, b) => (!a || b.ended > a.ended ? b : a), null),
+  );
+
   constructor() {
     this.refresh();
     this.loadKeys();
+    this.loadRetention();
     const t = setInterval(() => {
       if (document.hidden) return;
       const n = this.countdown() - 1;
@@ -151,6 +234,87 @@ export class SystemPage {
   protected refreshAll(): void {
     this.refresh();
     this.loadKeys();
+    this.loadRetention();
+  }
+
+  protected loadRetention(): void {
+    forkJoin(
+      CLEANUPS.map((c) =>
+        this.api.retention(c.of, { context: silent() }).pipe(
+          map((status) => ({ c, status, error: null })),
+          catchError((e) => of({ c, status: null, error: problemMessage(e, 'The service did not answer') })),
+        ),
+      ),
+    ).subscribe((all) => {
+      const statuses: Partial<Record<RetentionService, RetentionStatus>> = {};
+      for (const a of all) if (a.status) statuses[a.c.of] = a.status;
+      this.retention.set(statuses);
+      this.retentionErrors.set(
+        all.filter((a) => a.error).map((a) => ({ service: this.info(a.c.service).label, error: a.error! })),
+      );
+    });
+  }
+
+  /** Every service that answered archives, then removes, what is older than its settings allow. */
+  protected async cleanUp(): Promise<void> {
+    const ok = await this.confirm.ask({
+      title: 'Clean up now?',
+      message:
+        'Each service removes the records older than its settings allow (the list on this card), as it does ' +
+        'each night. ' +
+        (this.archiveFolders().length
+          ? 'They are written to the archive first.'
+          : 'They are not archived (DATAMINE_ARCHIVE is off).'),
+      confirmText: 'Clean up now',
+      danger: true,
+      icon: 'auto_delete',
+    });
+    if (!ok) return;
+    const due = CLEANUPS.filter((c) => this.retention()[c.of]);
+    this.cleaning.set(true);
+    forkJoin(
+      due.map((c) =>
+        this.api.cleanUp(c.of).pipe(
+          map((run) => ({ c, run, error: run.results.find((r) => r.error)?.error ?? null })),
+          catchError((e) => of({ c, run: null, error: problemMessage(e, 'The service did not answer') })),
+        ),
+      ),
+    ).subscribe((done) => {
+      this.cleaning.set(false);
+      const removed = done.reduce((n, d) => n + (d.run?.results.reduce((m, r) => m + r.removed, 0) ?? 0), 0);
+      const failed = done.filter((d) => d.error);
+      if (failed.length) {
+        this.toast.error(
+          'Not every clean-up finished',
+          failed.map((d) => `${this.info(d.c.service).label}: ${d.error}`).join(' · '),
+        );
+      } else {
+        this.toast.success(
+          'Cleaned up',
+          removed
+            ? `${num(removed)} old record${removed === 1 ? '' : 's'} removed`
+            : 'Nothing was older than its setting allows',
+        );
+      }
+      this.loadRetention();
+    });
+  }
+
+  /** How a clean-up started, for people. */
+  protected triggerText(run: RetentionRun): string {
+    return run.trigger === 'admin'
+      ? `by ${run.by ?? 'an administrator'}`
+      : run.trigger === 'start'
+        ? 'after a start'
+        : 'nightly';
+  }
+
+  /** Each table's rows, for a result's tooltip. */
+  protected tablesText(r: RetentionResult): string {
+    return Object.entries(r.tables)
+      .filter(([, n]) => n > 0)
+      .map(([t, n]) => `${t}: ${num(n)}`)
+      .join(', ');
   }
 
   protected loadKeys(): void {

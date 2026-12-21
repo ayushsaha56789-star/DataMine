@@ -1849,3 +1849,113 @@ the certificates, in [SETUP.md](SETUP.md#encryption-in-transit). New settings, n
     the name), and never for `localhost`, where it would force HTTPS on every program on the computer.
   * The gateway's and the registry's ports are published on 127.0.0.1 in Docker: the UI's address serves the API,
     and a client elsewhere could otherwise claim any browser address to the gateway.
+
+## Phase 21 — Retention and backups (21 December 2026)
+The seventh phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.8): old records archived, then removed,
+by each service on a schedule; backups of DataMine's own databases while it runs; and a restore with one command,
+practised in CI. The user's side and the upgrade notes are in [CHANGELOG.md](../CHANGELOG.md); the settings, the
+archive and the backup and restore steps in [SETUP.md](SETUP.md#retention-and-archive). New settings, none needed:
+`DATAMINE_KEEP_AUDIT`, `_QUERIES`, `_RUNS`, `_LOGS`, `_BATCH`, `_DELIVERIES`, `_NOTIFICATIONS`,
+`DATAMINE_CLEANUP_AT`, `DATAMINE_ARCHIVE`, `DATAMINE_ARCHIVE_DIR`, `DATAMINE_BACKUP_DIR`, `DATAMINE_BACKUP_KEEP`,
+`DATAMINE_BACKUP_AT`, and `TZ` in Docker.
+* **datamine-common, `retention`**: a clean-up engine the four services share; each says only what goes.
+  * `RetentionRule` and `Rows`: a rule's tables, each with its key, a `where` with the cutoff as `?`, whether its
+    times are local (`inLocalTime`, Spring Batch's), and children (and theirs) removed with it by a parent column.
+  * `Retention`: each rule in batches (500 rows, 100 with children; `fetch first … rows only`): the keys selected,
+    the children's rows then the parents' written to the archive, deleted (an `in` list, or a batch for a composite
+    key), the archive flushed, committed. A rule that fails stops with its error and the others go on. Nightly at
+    `datamine.retention.at` in the machine's zone, and once 10 minutes after the start; one clean-up at a time
+    (`409` for a second); `RETENTION_CLEANUP` in the audit trail when something was removed.
+  * `Archive`: `<archive>/<service>/<rule>-<date>-<time>.jsonl.gz` (`-2`, `-3`… when taken), opened when the first
+    row comes, folders and files the owner's only; times as ISO instants, text LOBs as text, bytes as Base64.
+  * `Keep` and `RetentionSettings`: `365`, `365d`, `12h`, `30m`, `forever` (or `off`, `never`, `0`); a value it does
+    not understand stops the service and says which setting and what to write. `RetentionController`: `GET` and
+    `POST /run` at each service's `datamine.retention.api` (`SYSTEM_MONITOR`).
+* **datamine-common, `backup`**: `H2Backup` and `POST /internal/backup?name=` (the internal key; no user token): H2
+  writes every table out as SQL (`SCRIPT`) in one serializable transaction, so writes go on and an unfinished one is
+  not copied, and the SQL is loaded into a new database file with the service's own user and password, closed, and
+  renamed `<db>.mv.db` into the backup's folder. On PostgreSQL `409`, naming the backup service.
+  `DatamineRetentionAutoConfiguration` makes both for any service with a database.
+* **The rules**: auth-service `audit`; connection-service `queries`; schema-service `runs` (sync runs with their
+  statements); migration-service `logs`, `runs` (runs and data compares with their tables, keeping each migration's
+  last run), `batch` (Spring Batch job instances whose executions all ended before the cutoff and that no migration
+  points to, with executions, parameters, contexts, steps and step contexts), `deliveries` (delivered or failed) and
+  `notifications`. No rule for sign-in sessions: they already go when they end.
+* **The UI**: Settings > System, **Retention and archive**: each service's rules with their setting and how long
+  each keeps, what the last clean-up removed (each table on hover) or why a rule stopped, the time of the next, the
+  archive folder, a service that does not answer, and **Clean up now** after a confirmation, with a message counting
+  what went. The demo answers with the default settings.
+* **Scripts**: `backup.sh` and `backup.ps1` (DataMine running: each service's copy, the key file, a README, the
+  archive collected in `backups/archive`, the newest `DATAMINE_BACKUP_KEEP` kept; `--list`/`-List`); `restore.sh`
+  and `restore.ps1` (DataMine stopped: a backup folder or `latest`, its files copied in as `.part` first, then what
+  was there moved aside to `before-restore-<date>-<time>` and the copies renamed into place). `start` gives the
+  services `DATAMINE_BACKUP_DIR`. The bash scripts use no `ls` output and quote every path (folders may have spaces).
+* **Docker**: the `backup` service (`postgres:17-alpine`, `docker/backup/backup.sh`, POSIX sh for BusyBox): `now`,
+  `list`, `restore`, and `schedule` (a backup each day at `DATAMINE_BACKUP_AT`, or `off`). A backup is built in a
+  hidden folder and renamed when whole, its files given to the owner of `./backups`; it records whose the key file
+  was (`keys.owner`). `restore` refuses while services are connected, makes each database anew (`dropdb`,
+  `createdb`, `pg_restore --exit-on-error`), and puts the key file back with the owner of the key volume, or, into a
+  new volume, the recorded one. The `platform-archive` volume (`/app/archive` in the image), `TZ` for the containers,
+  and the backup service's volumes mounted with `nocopy`.
+* **Tests**:
+  * `RetentionTest` (8, on H2 and on PostgreSQL): 1,200 rows in batches; children and grandchildren; a composite
+    key; local-time columns; kept for ever; the archive's lines and permissions; the audit; the status; a second run
+    that finds nothing; archive off; a rule that fails while the others go on; the settings and their messages; the
+    next time in Asia/Kolkata; a second clean-up refused while one runs.
+  * `H2BackupTest` (5): a copy while the database is open has what was committed (a BLOB and a sequence too) and not
+    a write still open, which it did not wait for; the copy opens with the service's user and password; a pool's
+    connection goes back with its isolation and auto-commit as they were; the database's name from its address;
+    names that would leave the folder refused; PostgreSQL answers `409`.
+  * migration-service's `RetentionApiTest` (2): every rule on real rows of a file database (what goes and what stays,
+    Spring Batch's rows by job), the permission, and `/internal/backup` without the key, with a wrong one, and with it.
+  * UI: 5 tests of the card (the demo's rules, a clean-up after the question, nothing when declined, counts and an
+    error, a service that does not answer).
+  * New `tests/retention.mjs` (each service's rules and settings, and a clean-up now without an error) and
+    `tests/backup.mjs` (`mark <name>` makes a role, a connection with a password, a type mapping rule and a webhook
+    that is switched off; `check <before> <after>` finds the first set back and the second gone, every saved
+    password and webhook readable, and removes them).
+  * CI: Linux and macOS run `retention.mjs`, then `backup.sh`, `stop.sh`, `restore.sh latest`, `start.sh`, the check
+    and `smoke.mjs --expect-data`; Windows (PowerShell 5.1 and 7) the same with the PowerShell scripts; Docker runs
+    `retention.mjs` on PostgreSQL, then the backup service, `docker compose down -v`, the database and the backup
+    service alone, `restore latest`, and everything up again over HTTPS before the check, which the HTTPS steps
+    after it go on from.
+* **Phase 20's checks on GitHub**: for 8ab9705 Linux, Windows, Backend, UI, macOS and Engines passed; Docker failed
+  where the recording over plain HTTP should have held the token. 3da89a7 made the recording say what it held
+  (tcpdump had received 644 packets and written 284: stopped, it lost the packets of its last block); d899a51
+  (`--immediate-mode`, two seconds before the stop) fixed that, and Docker went on to the HTTPS restart, where the
+  services could not write `/app/tls`: the UI image's `/etc/datamine/tls` is root's, and Docker gives an empty
+  volume the owner of the folder it is mounted on when it makes a container, the UI's last. 78a12cd mounts it there
+  with `nocopy`; with it every job passed, the HTTPS checks and the recording that must hold no secret included.
+* **Verified** (this machine):
+  * The backend's tests: 371 (19 new), none failing and, with the sample PostgreSQL for its tests, none skipped;
+    Spotless. The UI's 167 tests, Prettier, and the production and demo builds.
+  * The stack of the earlier phases on its own data: each service logged its nightly time; a clean-up through the
+    gateway, with short settings, removed and archived 1,067 audit entries, 13 queries, 158 rows of schema sync
+    history, 2,085 log lines, 55 rows of runs and compares, 310 Spring Batch rows and 90 notifications, and the
+    audit trail recorded it; the archives held those rows. `retention.mjs` passed.
+  * `backup.sh` while it ran, then `restore.sh` with it stopped (and refused while it ran, or for a folder that is
+    no backup): what the clean-up had removed was back. `backup.mjs` around a backup and a restore: all ten checks;
+    then new records, and a migration with its data compare (`cross-engine.mjs`) on the restored data.
+  * The first round trip found a real gap: with H2's `BACKUP TO`, the records made a second before the backup were
+    missing in three databases. Copies of these databases, made by H2 itself after a commit and a `CHECKPOINT`,
+    lacked it as well, and so did the file after the process was killed; a new database did not show it. The copy
+    is now an export as SQL loaded into a new file, which had every record, on those same files.
+  * A restore stopped half-way (its output cut short) had left three databases moved aside and not replaced: the
+    restore scripts now copy everything in first.
+  * Docker's `backup.sh` in a sandbox with stand-ins for the PostgreSQL programs: backups, pruning, the archive, the
+    list, a bad `DATAMINE_BACKUP_KEEP` or time refused, a restore into the services' key volume and into a new one
+    (the recorded owner given, `0:0` or a missing record refused).
+* **Decisions**:
+  * Each service cleans up its own records, with the engine shared: only the service knows its tables, and each
+    database stays the service's own.
+  * The archive is JSON lines, gzip: one line a record keeps each table's columns and types, any tool reads it, and
+    it compresses well; CSV was the other option in the backlog.
+  * Batches, each committed with its archive flushed first: a clean-up of months of records takes no long locks,
+    and a stop in the middle loses nothing that was not archived.
+  * Spring Batch's rows go by job instance, and only when every execution ended and no migration points to it: the
+    run history links to its last execution.
+  * Backups with the scripts go through the services (`/internal/backup`): H2 is embedded, so only the service can
+    read its database while it runs, and nothing has to stop.
+  * Docker's backups use `pg_dump` in a container of the same `postgres` image as the database, rather than a tool
+    on the host: the same on every system, and nothing to install.
+  * The archive stays out of the restore: it holds what was removed on purpose, and backups keep every file of it.

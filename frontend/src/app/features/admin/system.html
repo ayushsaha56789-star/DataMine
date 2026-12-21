@@ -207,4 +207,90 @@
       </div>
     }
   </section>
+
+  <section class="card cleanup card-pad-lg" aria-labelledby="cleanup-title">
+    <div class="section-title">
+      <h3 id="cleanup-title"><dm-icon name="auto_delete" /> Retention and archive</h3>
+      <button
+        class="btn btn-outline btn-sm"
+        (click)="cleanUp()"
+        [disabled]="cleaning() || cleanupRunning() || !cleanupRows().length"
+      >
+        @if (cleaning() || cleanupRunning()) {
+          <span class="spinner"></span>
+        } @else {
+          <dm-icon name="cleaning_services" />
+        }
+        Clean up now
+      </button>
+    </div>
+    @let sch = schedule();
+    <p class="small text-2">
+      Each service removes the records older than its settings allow:
+      @if (!sch) {
+        …
+      } @else if (sch.times.length > 1) {
+        the services clean up at different times ({{ sch.times.join(', ') }}).
+      } @else if (sch.times[0] === 'off') {
+        only when you clean up now, as the nightly clean-up is off (DATAMINE_CLEANUP_AT).
+      } @else {
+        each day at {{ sch.times[0] }}, and 10 minutes after it starts.
+      }
+      @if (archiveFolders().length) {
+        Each record is first written to a compressed archive (JSON lines) in
+        <span class="mono">{{ archiveFolders().join(', ') }}</span>, in a folder for each service.
+      } @else if (sch) {
+        They are not archived (DATAMINE_ARCHIVE).
+      }
+    </p>
+    <div class="key-rows">
+      @for (row of cleanupRows(); track row.key) {
+        <div class="key-row">
+          <span class="si"><dm-icon [name]="row.icon" /></span>
+          <div class="grow min0">
+            <strong>{{ row.rule.label }}</strong>
+            <div class="xs text-3">
+              {{ row.service }} · <span class="mono">{{ row.rule.setting }}</span>
+            </div>
+          </div>
+          <div class="key-chips">
+            <span class="chip" [class.info]="row.rule.keepSeconds !== null">kept {{ row.rule.keep }}</span>
+            @if (row.last; as r) {
+              @if (r.error) {
+                <span class="chip danger" [title]="r.error">stopped: {{ r.error }}</span>
+              } @else if (r.removed) {
+                <span class="chip success" [title]="tablesText(r)">{{ r.removed | num }} removed last time</span>
+              } @else if (r.cutoff) {
+                <span class="chip">nothing to remove last time</span>
+              }
+            }
+          </div>
+        </div>
+      }
+      @for (e of retentionErrors(); track e.service) {
+        <div class="key-row">
+          <span class="si"><dm-icon name="cloud_off" /></span>
+          <div class="grow min0">
+            <strong>{{ e.service }}</strong>
+            <div class="xs text-3">{{ e.error }}</div>
+          </div>
+        </div>
+      }
+      @if (!cleanupRows().length && !retentionErrors().length) {
+        <div class="xs text-3">Checking…</div>
+      }
+    </div>
+    @let last = lastCleanup();
+    @if (last || sch?.next) {
+      <p class="xs text-3">
+        @if (last) {
+          Last clean-up {{ last.ended | dt }} ({{ triggerText(last) }}).
+        }
+        @if (sch?.next) {
+          Next {{ sch!.next | dt }}.
+        }
+        Backups are separate: docs/SETUP.md, Backups and restore.
+      </p>
+    }
+  </section>
 </div>

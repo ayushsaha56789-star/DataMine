@@ -39,6 +39,8 @@ import {
   QueryRequest,
   QueryResult,
   ReEncryption,
+  RetentionRun,
+  RetentionStatus,
   RoleDto,
   RoleRequest,
   RunRecord,
@@ -450,7 +452,18 @@ export class SystemApi {
   reencrypt(of: EncryptedValues): Observable<ReEncryption> {
     return this.http.post<ReEncryption>(`${environment.apiBase}/${ENCRYPTION_PATHS[of]}/re-encrypt`, {});
   }
+  /** What a service keeps, how long, and its last clean-up. */
+  retention(of: RetentionService, o: Opts = {}): Observable<RetentionStatus> {
+    return this.http.get<RetentionStatus>(`${environment.apiBase}/${of}/retention`, o);
+  }
+  /** Archives, then removes, a service's records older than their setting allows. */
+  cleanUp(of: RetentionService): Observable<RetentionRun> {
+    return this.http.post<RetentionRun>(`${environment.apiBase}/${of}/retention/run`, {});
+  }
 }
+
+/** The services that keep records, by the start of their API's path. */
+export type RetentionService = 'auth' | 'connections' | 'schema' | 'migrations';
 
 export type EncryptedValues = 'connections' | 'webhooks';
 

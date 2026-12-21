@@ -66,6 +66,17 @@ ui_url() {
   if is_on "${DATAMINE_TLS:-}"; then echo "https://localhost:$UI_PORT"; else echo "http://localhost:$UI_PORT"; fi
 }
 
+# Where backups go (scripts/backup.sh, and the services, which write their copies there): backups/ in DataMine's
+# folder, or DATAMINE_BACKUP_DIR (relative to DataMine's folder unless it starts with /).
+backup_dir() {
+  local dir="${DATAMINE_BACKUP_DIR:-$ROOT/backups}"
+  case "$dir" in /*) ;; *) dir="$ROOT/$dir" ;; esac
+  echo "$dir"
+}
+
+# The services that keep data: each has its own H2 database, named after it, in the data folder.
+DATA_SERVICES=("auth-service:auth" "connection-service:connections" "schema-service:schema" "migration-service:migrations")
+
 svc_name() { echo "${1%%:*}"; }
 svc_port() {
   local rest="${1#*:}"

@@ -51,6 +51,8 @@ jobs:
         || '{"include":[{"arch":"Intel","runner":"macos-26-intel"}]}') }}
     env:
       NOTE_ON_FAILURE: for f in .runtime/logs/*.log; do echo "== $f"; tail -n 12 "$f"; done
+      # tests/backup.mjs saves a webhook (switched off) to this computer, which webhooks may only reach when allowed.
+      DATAMINE_WEBHOOK_ALLOWED_HOSTS: 127.0.0.1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -85,6 +87,18 @@ jobs:
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: SQL workspace through the API
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
+      - name: Clean-ups of old records through the API
+        run: .github/scripts/noted.sh "Retention" node tests/retention.mjs
+      - name: A backup while DataMine runs, restored with DataMine stopped
+        run: |
+          .github/scripts/noted.sh "Marks before the backup" node tests/backup.mjs mark before
+          .github/scripts/noted.sh "backup.sh" scripts/backup.sh
+          .github/scripts/noted.sh "Marks after the backup" node tests/backup.mjs mark after
+          .github/scripts/noted.sh "stop.sh" scripts/stop.sh
+          .github/scripts/noted.sh "restore.sh" scripts/restore.sh latest
+          .github/scripts/noted.sh "start.sh after the restore" scripts/start.sh
+          .github/scripts/noted.sh "Restored" node tests/backup.mjs check before after
+          .github/scripts/noted.sh "Data after the restore" node tests/smoke.mjs --expect-data
       - name: Status and stop
         if: always()
         run: |
