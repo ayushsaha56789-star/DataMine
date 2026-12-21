@@ -18,10 +18,12 @@ case "$action" in
   start)
     command -v tcpdump >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq tcpdump >/dev/null; }
     rm -f "$capture" "$capture.log"
+    # --immediate-mode: each packet is written as it comes. Without it libpcap hands packets over in blocks, and the
+    # last block (the requests just before the stop) is lost when tcpdump stops.
     # -Z root: tcpdump keeps its rights instead of becoming the user tcpdump, so it may write here. Its messages go
     # through a pipe (AppArmor would close a log file it may not write to). Nothing it leaves running holds this
     # script's output, or whoever reads that output (noted.sh) would wait for tcpdump to end.
-    sudo tcpdump -i any -s 0 -U -Z root -w "$capture" tcp </dev/null >/dev/null \
+    sudo tcpdump -i any -s 0 -U --immediate-mode -Z root -w "$capture" tcp </dev/null >/dev/null \
       2> >(exec cat >"$capture.log" 2>/dev/null) &
     echo $! >"$capture.pid"
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -37,6 +39,7 @@ case "$action" in
     ;;
   stop)
     pid="$(cat "$capture.pid")"
+    sleep 2 # the last packets reach tcpdump
     # TERM, not INT: a command started in the background by a script ignores INT
     sudo kill -TERM "$pid" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
