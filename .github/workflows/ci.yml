@@ -233,10 +233,10 @@ jobs:
         run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
       - name: Over plain HTTP a recording of the traffic shows the secrets (so the check over HTTPS can tell)
         run: |
-          .github/scripts/wire.sh start plain.pcap
-          node tests/smoke.mjs > /dev/null
-          .github/scripts/wire.sh stop plain.pcap
-          .github/scripts/wire.sh some plain.pcap "a sign-in token=Bearer ey" \
+          .github/scripts/noted.sh "Recording" .github/scripts/wire.sh start plain.pcap
+          .github/scripts/noted.sh "Smoke test while recording" node tests/smoke.mjs
+          .github/scripts/noted.sh "Recording" .github/scripts/wire.sh stop plain.pcap
+          .github/scripts/noted.sh "Plain HTTP" .github/scripts/wire.sh some plain.pcap "a sign-in token=Bearer ey" \
             "the administrator's password=$DATAMINE_ADMIN_PASSWORD"
       - name: Browser test (91 checks, under the UI's Content-Security-Policy)
         working-directory: tests
@@ -275,16 +275,18 @@ jobs:
         run: |
           key="$(docker compose exec -T api-gateway sed -n 's/^internal-key=//p' /app/keys/datamine.keys)"
           echo "::add-mask::$key"
-          .github/scripts/wire.sh start tls.pcap
+          .github/scripts/noted.sh "Recording" .github/scripts/wire.sh start tls.pcap
           .github/scripts/noted.sh "Sessions over HTTPS" node tests/sessions.mjs
           .github/scripts/noted.sh "Passwords over HTTPS" node tests/passwords.mjs
           .github/scripts/noted.sh "Cross-engine over HTTPS" node tests/cross-engine.mjs --engines postgresql --require
-          .github/scripts/wire.sh stop tls.pcap
+          .github/scripts/noted.sh "Recording" .github/scripts/wire.sh stop tls.pcap
           # the recording has the containers' network: the services' registry stays plain HTTP (no credentials)
-          .github/scripts/wire.sh some tls.pcap "the services' registry=GET /eureka/apps"
-          .github/scripts/wire.sh none tls.pcap "a sign-in token=Bearer ey" "the session cookie=datamine_session=" \
-            "the administrator's password=$DATAMINE_ADMIN_PASSWORD" "the services' internal key=$key" \
-            "a saved database password=DataMine2026" "a password the tests chose=Given-"
+          .github/scripts/noted.sh "Registry" .github/scripts/wire.sh some tls.pcap \
+            "the services' registry=GET /eureka/apps"
+          .github/scripts/noted.sh "Over HTTPS" .github/scripts/wire.sh none tls.pcap "a sign-in token=Bearer ey" \
+            "the session cookie=datamine_session=" "the administrator's password=$DATAMINE_ADMIN_PASSWORD" \
+            "the services' internal key=$key" "a saved database password=DataMine2026" \
+            "a password the tests chose=Given-"
       - name: Container logs
         if: failure()
         run: |
