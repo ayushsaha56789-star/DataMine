@@ -1,10 +1,11 @@
 package com.datamine.common.data;
 
+import org.flywaydb.core.api.MigrationVersion;
+import org.flywaydb.core.api.migration.Context;
+import org.flywaydb.core.api.migration.JavaMigration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.SmartInitializingSingleton;
 
-import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -16,17 +17,20 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Keeps a service's enum columns open to values added by later versions. Hibernate stores an enum as an H2
- * {@code ENUM} column, or with a CHECK constraint listing the allowed values, as they were when it created the
- * table, and its schema update never changes an existing column: a value added later (a load mode, a permission, a
- * database type) would be refused by a database created by an earlier version. After start-up (the schema update
- * has run by then), H2 {@code ENUM} columns become {@code VARCHAR} and CHECK constraints that only list the allowed
- * values of one column are dropped; the services check those values themselves (they are Java enums). Only the
- * service's own schema is changed. Problems are logged, never thrown: the service still starts.
+ * Flyway migration 1.1 of every service: opens the enum columns of a database made by DataMine 1.0 to values added
+ * later. Hibernate created an enum there as an H2 {@code ENUM} column, or with a CHECK constraint listing the values
+ * (PostgreSQL), as they were at that time, so a value added later (a load mode, a permission, a database type) was
+ * refused. H2 {@code ENUM} columns become {@code VARCHAR}, and CHECK constraints that only list the values of one
+ * column are dropped; the services check those values themselves (they are Java enums), and every enum column is
+ * mapped as text since 1.2.
+ *
+ * <p>A database that V1 created has no such columns, so this changes nothing there. DataMine 1.1 did the same at
+ * every start; as a numbered migration it runs once, and a change that fails stops the migration with the reason
+ * instead of leaving a column that refuses values. Only the service's own schema is changed.
  */
-public final class EnumColumnUpkeep implements SmartInitializingSingleton {
+public final class OpenEnumColumns implements JavaMigration {
 
-    private static final Logger log = LoggerFactory.getLogger(EnumColumnUpkeep.class);
+    private static final Logger log = LoggerFactory.getLogger(OpenEnumColumns.class);
 
     /** Wide enough for any enum constant name. */
     static final int VARCHAR_LENGTH = 64;
@@ -50,29 +54,37 @@ public final class EnumColumnUpkeep implements SmartInitializingSingleton {
     private static final Pattern VALUE_LIST =
             Pattern.compile("\"?[A-Z_][A-Z0-9_$]*\"? (= ANY ARRAY #( , #)*|IN #( , #)*|= #)");
 
-    private final DataSource dataSource;
-
-    public EnumColumnUpkeep(DataSource dataSource) {
-        this.dataSource = dataSource;
+    @Override
+    public MigrationVersion getVersion() {
+        return MigrationVersion.fromVersion("1.1");
     }
 
     @Override
-    public void afterSingletonsInstantiated() {
-        run();
+    public String getDescription() {
+        return "open enum columns of 1.0 databases";
+    }
+
+    @Override
+    public Integer getChecksum() {
+        return null;
+    }
+
+    @Override
+    public boolean canExecuteInTransaction() {
+        return true;
+    }
+
+    @Override
+    public void migrate(Context context) throws SQLException {
+        run(context.getConnection()).forEach(log::info);
     }
 
     /** @return what was changed, one line per change */
-    public List<String> run() {
+    static List<String> run(Connection c) throws SQLException {
         List<String> changes = new ArrayList<>();
-        try (Connection c = dataSource.getConnection()) {
-            c.setAutoCommit(true); // each change on its own: one that fails does not undo the others
-            String schema = c.getSchema();
-            if ("H2".equalsIgnoreCase(c.getMetaData().getDatabaseProductName())) widenEnums(c, schema, changes);
-            dropValueLists(c, schema, changes);
-        } catch (SQLException e) {
-            log.warn("Could not check the enum columns: {}", e.getMessage());
-        }
-        changes.forEach(log::info);
+        String schema = c.getSchema();
+        if ("H2".equalsIgnoreCase(c.getMetaData().getDatabaseProductName())) widenEnums(c, schema, changes);
+        dropValueLists(c, schema, changes);
         return changes;
     }
 
@@ -85,12 +97,12 @@ public final class EnumColumnUpkeep implements SmartInitializingSingleton {
             }
         }
         for (String[] column : columns) {
-            String sql = "ALTER TABLE " + quote(column[0]) + " ALTER COLUMN " + quote(column[1])
-                    + " SET DATA TYPE VARCHAR(" + VARCHAR_LENGTH + ")";
-            if (execute(c, sql, column[0] + "." + column[1])) {
-                changes.add("Column " + column[0] + "." + column[1] + " changed from ENUM to VARCHAR(" + VARCHAR_LENGTH
-                        + "), so it accepts values added by later versions");
-            }
+            execute(
+                    c,
+                    "ALTER TABLE " + quote(column[0]) + " ALTER COLUMN " + quote(column[1]) + " SET DATA TYPE VARCHAR("
+                            + VARCHAR_LENGTH + ")");
+            changes.add("Column " + column[0] + "." + column[1] + " changed from ENUM to VARCHAR(" + VARCHAR_LENGTH
+                    + "), so it accepts values added by later versions");
         }
     }
 
@@ -107,10 +119,9 @@ public final class EnumColumnUpkeep implements SmartInitializingSingleton {
             }
         }
         for (String[] check : checks) {
-            if (execute(c, "ALTER TABLE " + quote(check[0]) + " DROP CONSTRAINT " + quote(check[1]), check[1])) {
-                changes.add("Check constraint " + check[1] + " on " + check[0] + " dropped (" + check[2]
-                        + "), so the column accepts values added by later versions");
-            }
+            execute(c, "ALTER TABLE " + quote(check[0]) + " DROP CONSTRAINT " + quote(check[1]));
+            changes.add("Check constraint " + check[1] + " on " + check[0] + " dropped (" + check[2]
+                    + "), so the column accepts values added by later versions");
         }
     }
 
@@ -128,13 +139,9 @@ public final class EnumColumnUpkeep implements SmartInitializingSingleton {
         return VALUE_LIST.matcher(s).matches();
     }
 
-    private static boolean execute(Connection c, String sql, String what) {
+    private static void execute(Connection c, String sql) throws SQLException {
         try (Statement st = c.createStatement()) {
             st.execute(sql);
-            return true;
-        } catch (SQLException e) {
-            log.warn("Could not open {} to new values: {}", what, e.getMessage());
-            return false;
         }
     }
 

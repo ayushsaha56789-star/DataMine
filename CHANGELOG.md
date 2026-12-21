@@ -9,6 +9,34 @@ Release 1.2 makes DataMine ready for a shared environment: versioned database ch
 installation, short sessions that can be ended, password rules, encrypted traffic, retention and backups, and
 metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 
+### Upgrading from 1.1.x or 1.0.x
+
+* Back up DataMine's own data first: with the scripts, stop DataMine and copy the folder `.runtime/data`; with
+  Docker, dump the four databases of `platform-db` ([docs/SETUP.md](docs/SETUP.md#upgrading)). Then `git pull`,
+  and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or `docker compose up -d --build`.
+* Each service brings its own database up to date on its first start and records it there; your connections,
+  migrations, users and history stay. Once upgraded, a database is not meant for an older version: to go back,
+  restore the backup.
+* The setting `datamine.enum-upkeep.enabled` (1.1) is gone: the change it switched is now one of the numbered
+  steps, run once.
+
+### Versioned database changes (phase 15)
+
+* **The services' tables come from numbered scripts** (Flyway), for H2 (the default file databases) and for
+  PostgreSQL (the `postgres` profile and Docker). A new database gets all of them on the first start; each later
+  change to the tables is a new script, run once and in order, and recorded in the database (the table
+  `flyway_schema_history`). Spring Batch's tables are part of migration-service's scripts.
+* **Databases made by 1.0 and 1.1 upgrade in place.** On the first start of this version such a database is
+  recorded as version 0; the first script then adds what it lacks (the tables and columns of 1.1) and leaves
+  what it has as it is, and the next step changes the columns that store a choice to text, as 1.1 did. Checked
+  on copies of real 1.0.1 and 1.1.0 databases, H2 and PostgreSQL: every row kept, and the same tables, columns,
+  keys and indexes as a new database.
+* **A service whose tables do not match its code does not start**, and says which table and column differ, and
+  what to do. Before, Hibernate changed the tables to fit the code where it could, and quietly left the rest.
+* **New tests** start auth-, connection-, schema- and migration-service on databases as 1.0.1 and 1.1.0 left
+  them (H2, and PostgreSQL in CI), with rows in them, and check the rows after the upgrade. Another changes a
+  table by hand and expects the service to refuse to start, with the message above.
+
 ## 1.1.0 (18 December 2026)
 
 Makes everyday work faster, and lets DataMine keep data in step on its own: insert-or-update and incremental

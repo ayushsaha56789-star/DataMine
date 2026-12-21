@@ -21,7 +21,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 13 | SQL workspace, read-only (release 1.1) | ✅ Done |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports (release 1.1) | ✅ Done |
 | 1.1.0 | Release: productivity (phases 9 to 14), tag `v1.1.0` | ✅ Done |
-| 15 | Versioned database changes with Flyway (release 1.2) | ⏳ Planned |
+| 15 | Versioned database changes with Flyway (release 1.2) | ✅ Done |
 | 16 | Secrets: own keys per installation, key rotation (release 1.2) | ⏳ Planned |
 | 17 | UI unit and component tests (release 1.2) | ⏳ Planned |
 | 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ⏳ Planned |
@@ -1126,3 +1126,100 @@ Phases 9 to 14 ([PLAN.md](PLAN.md), section 5). The list of changes and the upgr
     (Db2's padded schema name in `queries.mjs`) was fixed by 979150f, whose runs all passed too.
 * **Verified** on this machine: the 1.1.0 build (all six jars `-1.1.0.jar`, the ones the fixed scripts pick) on
   the upgraded data: `smoke.mjs`, and `ui-e2e.mjs` with 78 checks and only the three expected console errors.
+
+## Phase 15 — Versioned database changes (21 December 2026)
+The first phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.2): the services' tables come from
+numbered Flyway scripts instead of Hibernate's `ddl-auto: update`, and databases made by 1.0 and 1.1 are taken
+over in place. The user's side and the upgrade steps are in [CHANGELOG.md](../CHANGELOG.md); how to upgrade, back
+up and add a script is in [SETUP.md](SETUP.md#upgrading). No new setup step: each service's first start does it.
+* **Flyway** 12.11 (managed by Spring Boot 4.2) in auth-, connection-, schema- and migration-service
+  (`spring-boot-starter-flyway`, `flyway-database-postgresql`). The settings are shared, in `datamine-common.yml`:
+  `spring.flyway.locations: classpath:db/migration/{vendor}` (the folder `h2` or `postgresql`),
+  `baseline-on-migrate: true` with `baseline-version: 0`, and `spring.jpa.hibernate.ddl-auto: validate` in place
+  of each service's `update`.
+* **V1** (`db/migration/{h2,postgresql}/V1__initial_tables.sql` in each service): the tables of 1.1, from the DDL
+  Hibernate generates for the entities with each dialect, enum value lists left out. Hibernate's names for foreign
+  keys and unique constraints are kept, so they are the same in old and new databases. Every statement adds only
+  what is missing:
+  * `create table if not exists`, then `add column if not exists` for the columns 1.1 added to tables of 1.0
+    (`app_role.defaults_version`, `migration.compare_after_run`, and six columns of `migration_table`);
+  * `create index if not exists`;
+  * foreign keys with `add constraint if not exists` (H2), or a `do` block that looks in `pg_constraint`
+    (PostgreSQL);
+  * in migration-service, Spring Batch 6.1's own `schema-h2.sql` / `schema-postgresql.sql`, each table and
+    sequence created only when missing. `BatchSchema`, which ran those scripts at each start, is gone.
+
+  The PostgreSQL scripts switch off the notices about what they skip, for their own transaction only
+  (`set local client_min_messages = warning`). Otherwise Flyway logs each one as a warning: 36 for an upgraded
+  1.1 database of migration-service.
+* **Old databases**: one made by 1.0 or 1.1 has the tables but no history. Flyway records it as version 0, then
+  runs V1 on it as on an empty one: a 1.0 database gets the 1.1 tables and columns; a 1.1 database is not changed.
+* **Step 1.1** (`OpenEnumColumns`, datamine-common): a Java migration that Spring Boot hands to Flyway as a bean,
+  doing once what 1.1's `EnumColumnUpkeep` did at each start: H2 `ENUM` columns become `VARCHAR(64)`, and
+  `CHECK` constraints that list an enum's values are dropped (PostgreSQL). A statement that fails now stops the
+  start (before, it was logged and the start went on), because the history must not record a step that did not
+  happen. The setting `datamine.enum-upkeep.enabled` is gone.
+* **Enum fields** (34, `@Enumerated(STRING)`) also carry `@JdbcTypeCode(SqlTypes.VARCHAR)`. On H2, Hibernate 7
+  maps them to a native `ENUM` column whenever the dialect has one (`prefer_native_enum_types` only affects named
+  enums), so validation would have refused the text columns V1 makes.
+* **Validation**: at start Hibernate checks every table, column and sequence of the entities, and their types.
+  `TablesMismatchFailureAnalyzer` (datamine-common, registered in `META-INF/spring.factories`) turns its failure
+  into Spring Boot's "APPLICATION FAILED TO START" report: "The tables of auth-service do not match this version of
+  DataMine: missing column [theme] in table [app_user].", then what causes it and what to do. It finds Hibernate's
+  exception by its class name, so datamine-common needs no Hibernate; other failures are left to Spring Boot.
+* **Logs**: Flyway's warning at each start that H2 2.5 is newer than the H2 it was tested with is off (that
+  logger only reports version checks). With the `postgres` profile it stays on, so a PostgreSQL newer than Flyway
+  knows is still reported.
+* **Tests**:
+  * `UpgradeTest` in each service: a database as 1.0.1 and as 1.1.0 left it, then the service started on it. The
+    tables are a real database's schema (H2's `SCRIPT NODATA`, `pg_dump --schema-only`) in
+    `src/test/resources/upgrade/`, with hand-written rows. Checked: the history is 0, 1, 1.1; the rows read back
+    through Hibernate; and what the start does with them. ADMIN gets every permission. A 1.0 data engineer role
+    gets "Run queries" once, while a 1.1 one an administrator took it from stays without it. A 1.0 migration's
+    run starts its run history. 1.1's saved queries, query history and incremental settings stay. Spring Batch
+    records a new job in the old tables. H2 always; PostgreSQL when `DATAMINE_IT_PG_HOST` is set (CI), each in a
+    database of its own: 16 tests.
+  * auth-service's `UpgradeTest` also drops a column by hand, and expects the next start to fail with the report
+    above.
+  * `OldDatabase` (datamine-common's test classes, given to the services as a `test-jar`) prepares those
+    databases and starts a service on them.
+  * `TablesMismatchFailureAnalyzerTest` (5 tests). `OpenEnumColumnsTest` (formerly `EnumColumnUpkeepTest`): a
+    change that fails must stop the migration.
+* **Verified** (this machine, with the sample PostgreSQL 18):
+  * Backend `verify` on all modules with the live PostgreSQL tests: 250 tests (23 new), none skipped. Spotless
+    passes.
+  * Copies of real H2 databases of 1.0.0, 1.0.1 and 1.1.0 (with their data) upgraded by all four services. Row
+    counts before and after: no table lost a row. A 1.1.0 copy is unchanged (1128, 98, 158 and 4828 rows in
+    the four databases). The 1.0 copies changed as expected: `app_role_permission` gained the three permissions
+    1.0's enum refused, and their 1.0 migrations got their first run history line. Compared with new databases
+    (columns, types, keys, indexes, sequences), they are the same, apart from the enum columns' width: 64 after the
+    1.1 change, 10 to 40 in a new database, which validation does not check.
+  * PostgreSQL databases made by the 1.0.1 and 1.1.0 jars themselves upgraded by all four services, and compared
+    with new databases through `pg_catalog` (columns, types, defaults, constraints with their definitions,
+    indexes): the same. This found the one difference, now fixed: V1 had declared `app_user_role`'s primary key
+    as (role_id, user_id), where Hibernate made (user_id, role_id).
+  * A broken V1 (the 1.1 column of `migration` left out) fails `UpgradeTest` for 1.0.1 with "missing column
+    [compare_after_run] in table [migration]".
+  * The six services rebuilt and started on the 1.1.0 stack's data (in use since 17 December), which they
+    upgraded on that start: version 0, then V1 and 1.1 in each service, and only the known warnings in the logs
+    (the development secrets, SpringDoc). On that stack:
+    * `smoke.mjs --expect-data` (17 connections and 151 migrations still there); `ui-e2e.mjs`: 78 checks, with
+      only the three expected console errors;
+    * `queries.mjs --engines postgresql`: 19 checks; `cross-engine.mjs --engines postgresql`: 142,300 rows,
+      compared equal; `incremental.mjs`; `schedules.mjs`: 25 checks; `notifications.mjs`: 31 checks.
+  * Flyway's version check: its logger is at `ERROR` on H2 and at `WARN` with the `postgres` profile (read from
+    `/actuator/loggers` of a started auth-service).
+* **Decisions**:
+  * Old databases are recorded at version 0, and V1 adds only what is missing, rather than recording them at 1
+    with a V1 for new databases only. A 1.0 database lacks the 1.1 tables and columns, which would need a script
+    of their own. And with one way through the scripts for every database, old and new end the same, which the
+    comparisons above check.
+  * One script per database engine (h2, postgresql) rather than one portable script: the types differ (`clob` or
+    `text`), and so does what each can make conditional (H2's `add constraint if not exists`, PostgreSQL's `do`
+    blocks).
+  * Step 1.1 is Java: what it changes depends on what it finds (which columns are `ENUM`, which constraints list
+    values, and their names), which one SQL script cannot express for both engines.
+  * The upgrade tests start the real service rather than only Flyway: validation, the seeder and the recovery at
+    start read and write the old rows, and they are part of an upgrade.
+  * Hibernate's checks do not include column widths, so the enum columns may differ in width between old and new
+    databases; a value longer than its column needs a script, like any other change.

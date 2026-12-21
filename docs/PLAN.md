@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5). Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phase 15 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -43,7 +43,7 @@ scheduling, notifications and data comparison come in release 1.1.
 | 12 | Data compare: source and target row by row | DONE | 24fc10c |
 | 13 | SQL workspace (read-only queries) | DONE | 22873dc |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
-| 15 | Versioned database changes (Flyway) | PLANNED (1.2) | |
+| 15 | Versioned database changes (Flyway) | DONE | |
 | 16 | Secrets: own keys per installation, key rotation | PLANNED (1.2) | |
 | 17 | UI unit and component tests | PLANNED (1.2) | |
 | 18 | Sessions: short-lived tokens, refresh, revocation | PLANNED (1.2) | |
@@ -70,7 +70,8 @@ Shared libraries: **datamine-dialect** (the engine built in Phase 1, no Spring) 
 
 Design rules:
 
-* Each service owns its database (H2 by default for zero setup; PostgreSQL for production via a profile).
+* Each service owns its database (H2 by default for zero setup; PostgreSQL for production via a profile). Its
+  tables come from numbered Flyway scripts, run at start (since 1.2); Hibernate only checks them.
 * The browser only talks to the gateway. Services call each other by name through Eureka with a load-balanced HTTP client.
 * Database passwords never leave connection-service except through an internal endpoint that needs both
   the user's token (with CONNECTION_USE) and a shared internal key; they are kept in memory only while a job runs.
@@ -374,7 +375,7 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
 | 21 | Retention and backups | Audit trail, logs and history kept for a set time and archived before deletion, and backup and restore for DataMine's own databases, practised in CI |
 | 22 | Observability | Metrics for Prometheus (DataMine's own included), one trace across the gateway and the services, JSON logs with the trace id, and an optional Grafana dashboard with alerts |
 
-**Phase 15 — Versioned database changes (backlog 1.2).**
+**Phase 15 — Versioned database changes (backlog 1.2; DONE, 21 December 2026; details in [PHASES.md](PHASES.md)).**
 * Flyway in auth-, connection-, schema- and migration-service, with scripts for H2 (the default file databases)
   and PostgreSQL (the `postgres` profile and Docker). `V1` creates the 1.1 tables, Spring Batch's included (from
   Spring Batch's own scripts, instead of the service's `BatchSchema`); every later change is a new numbered script.
@@ -384,7 +385,12 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   and names the table and the column.
 * Done when: a new database is built only by Flyway on H2 and on PostgreSQL, copies of real 1.0.1 and 1.1.0
   databases upgrade without loss, a deliberate mismatch stops the service with a clear message, and the API,
-  browser and Docker tests pass on the new schema.
+  browser and Docker tests pass on the new schema. Checked by: `UpgradeTest` in each service (databases as 1.0.1
+  and 1.1.0 left them, with rows, on H2 and on PostgreSQL: 16 tests, plus a column dropped by hand that stops
+  auth-service with "The tables of auth-service do not match this version of DataMine: missing column [theme] in
+  table [app_user]."); copies of real 1.0.0, 1.0.1 and 1.1.0 databases upgraded with every row kept and compared
+  with new ones; the backend's 250 tests; and the API and browser tests on a 1.1.0 stack upgraded in place (Docker
+  in CI).
 
 **Phase 16 — Secrets (backlog 1.3).**
 * The JWT secret, the internal key and the encryption key come from environment variables, from files

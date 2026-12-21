@@ -16,6 +16,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -46,6 +48,7 @@ public class Role {
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "app_role_permission", joinColumns = @JoinColumn(name = "role_id"))
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "permission", nullable = false, length = 40)
     private Set<Permission> permissions = new HashSet<>();
 

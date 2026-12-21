@@ -14,28 +14,28 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
-class EnumColumnUpkeepTest {
+class OpenEnumColumnsTest {
 
     @Test
     void recognisesChecksThatOnlyListValues() {
-        assertThat(EnumColumnUpkeep.isValueList("\"STATUS\" IN('DRAFT', 'RUNNING')"))
+        assertThat(OpenEnumColumns.isValueList("\"STATUS\" IN('DRAFT', 'RUNNING')"))
                 .isTrue();
         assertThat(
-                        EnumColumnUpkeep.isValueList(
+                        OpenEnumColumns.isValueList(
                                 "((status)::text = ANY ((ARRAY['DRAFT'::character varying, 'RUNNING'::character varying])::text[]))"))
                 .isTrue();
-        assertThat(EnumColumnUpkeep.isValueList("((status)::text = 'DRAFT'::text)"))
+        assertThat(OpenEnumColumns.isValueList("((status)::text = 'DRAFT'::text)"))
                 .isTrue();
-        assertThat(EnumColumnUpkeep.isValueList("(kind IN ('it''s', 'b,c'))")).isTrue();
+        assertThat(OpenEnumColumns.isValueList("(kind IN ('it''s', 'b,c'))")).isTrue();
 
-        assertThat(EnumColumnUpkeep.isValueList("\"AMOUNT\" >= 0")).isFalse();
-        assertThat(EnumColumnUpkeep.isValueList("(amount >= 0)")).isFalse();
-        assertThat(EnumColumnUpkeep.isValueList("status IS NOT NULL")).isFalse();
-        assertThat(EnumColumnUpkeep.isValueList("(\"A\" IN('x', 'y')) AND (\"B\" > 1)"))
+        assertThat(OpenEnumColumns.isValueList("\"AMOUNT\" >= 0")).isFalse();
+        assertThat(OpenEnumColumns.isValueList("(amount >= 0)")).isFalse();
+        assertThat(OpenEnumColumns.isValueList("status IS NOT NULL")).isFalse();
+        assertThat(OpenEnumColumns.isValueList("(\"A\" IN('x', 'y')) AND (\"B\" > 1)"))
                 .isFalse();
-        assertThat(EnumColumnUpkeep.isValueList("length(name) > 0")).isFalse();
-        assertThat(EnumColumnUpkeep.isValueList("(a = l)")).isFalse();
-        assertThat(EnumColumnUpkeep.isValueList(null)).isFalse();
+        assertThat(OpenEnumColumns.isValueList("length(name) > 0")).isFalse();
+        assertThat(OpenEnumColumns.isValueList("(a = l)")).isFalse();
+        assertThat(OpenEnumColumns.isValueList(null)).isFalse();
     }
 
     /** What Hibernate creates on H2 for an enum is a native ENUM column, refusing values added later. */
@@ -53,7 +53,7 @@ class EnumColumnUpkeepTest {
             assertThatThrownBy(() -> st.execute("INSERT INTO migration VALUES (2, 'UPSERT', 'DRAFT', 'A', 1)"))
                     .isInstanceOf(SQLException.class);
 
-            List<String> changes = new EnumColumnUpkeep(ds).run();
+            List<String> changes = OpenEnumColumns.run(c);
 
             assertThat(changes).hasSize(3);
             st.execute("INSERT INTO migration VALUES (2, 'UPSERT', 'SCHEDULED', 'C', 1)");
@@ -68,7 +68,23 @@ class EnumColumnUpkeepTest {
                     .isInstanceOf(SQLException.class);
             assertThatThrownBy(() -> st.execute("INSERT INTO migration VALUES (4, 'APPEND', 'DRAFT', 'A', -1)"))
                     .isInstanceOf(SQLException.class);
-            assertThat(new EnumColumnUpkeep(ds).run()).isEmpty();
+            assertThat(OpenEnumColumns.run(c)).isEmpty();
+        }
+    }
+
+    /** As a numbered migration it runs once: a change that fails stops it with the reason. */
+    @Test
+    void aChangeThatFailsStopsTheMigration() throws Exception {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:upkeep" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        try (Connection c = ds.getConnection();
+                Statement st = c.createStatement()) {
+            String tooLong = "R".repeat(OpenEnumColumns.VARCHAR_LENGTH + 1);
+            st.execute("CREATE TABLE migration (id BIGINT PRIMARY KEY, status ENUM('DRAFT', '" + tooLong + "'))");
+            st.execute("INSERT INTO migration VALUES (1, '" + tooLong + "')");
+
+            assertThatThrownBy(() -> OpenEnumColumns.run(c)).isInstanceOf(SQLException.class);
         }
     }
 
@@ -91,7 +107,7 @@ class EnumColumnUpkeepTest {
             assertThatThrownBy(() -> st.execute("INSERT INTO migration VALUES (1, 'UPSERT', 'DRAFT', 1)"))
                     .isInstanceOf(SQLException.class);
 
-            List<String> changes = new EnumColumnUpkeep(ds).run();
+            List<String> changes = OpenEnumColumns.run(c);
 
             assertThat(changes).hasSize(2);
             st.execute("INSERT INTO migration VALUES (1, 'UPSERT', 'RUNNING', 1)");
@@ -99,7 +115,7 @@ class EnumColumnUpkeepTest {
                     .isInstanceOf(SQLException.class);
             assertThatThrownBy(() -> st.execute("INSERT INTO migration VALUES (3, 'APPEND', NULL, 1)"))
                     .isInstanceOf(SQLException.class);
-            assertThat(new EnumColumnUpkeep(ds).run()).isEmpty();
+            assertThat(OpenEnumColumns.run(c)).isEmpty();
         } finally {
             try (Connection c = postgres(null).getConnection();
                     Statement st = c.createStatement()) {

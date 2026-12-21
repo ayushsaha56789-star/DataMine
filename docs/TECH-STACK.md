@@ -25,7 +25,8 @@ releases when the project started (December 2026).
 | Spring Security | 7.2.0 | JWT resource servers, method-level permission checks |
 | Spring Security OAuth2 JOSE (Nimbus) | 7.2.0 | Signing and validating JWTs (HS256) |
 | Spring Batch | 6.1.0 | Data migration jobs (chunked read → transform → write, restart, skip) |
-| Spring Data JPA / Hibernate ORM | 7.4.15.Final | Persistence of the platform's own data |
+| Spring Data JPA / Hibernate ORM | 7.4.15.Final | Persistence of the platform's own data; checks the tables against the code at start (`ddl-auto: validate`) |
+| Flyway (`flyway-core`, `flyway-database-postgresql`) | 12.11.0 | Creates and upgrades each service's tables from numbered scripts, for H2 and PostgreSQL, at start; databases of 1.0 and 1.1 are taken over in place |
 | Jackson | 3.1.8 | JSON |
 | HikariCP | 7.1.0 | Connection pools (platform DB and source/target databases) |
 | springdoc-openapi | 3.2.1 | OpenAPI docs + Swagger UI per service |

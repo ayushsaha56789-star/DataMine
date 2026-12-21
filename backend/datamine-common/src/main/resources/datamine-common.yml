@@ -33,8 +33,21 @@ server:
     include-stacktrace: never
 
 spring:
+  # Each service's tables come from its numbered scripts in db/migration/h2 or db/migration/postgresql, run in order
+  # at start; the history is the table flyway_schema_history. A database made by DataMine 1.0 or 1.1 (Hibernate made
+  # its tables then) has no history yet: it is recorded as version 0, and V1, written to fill in what such a database
+  # lacks, then runs on it as on an empty one.
+  flyway:
+    locations: classpath:db/migration/{vendor}
+    baseline-on-migrate: true
+    baseline-version: 0
+    baseline-description: tables made by DataMine 1.0 or 1.1
   jpa:
     open-in-view: false
+    hibernate:
+      # Flyway owns the tables. Hibernate only checks that they match the code, and the service refuses to start
+      # when they do not (a missing table or column, a wrong type).
+      ddl-auto: validate
   cloud:
     loadbalancer:
       cache:
@@ -55,3 +68,19 @@ management:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+logging:
+  level:
+    # At each start Flyway warns that H2 2.5 is newer than the H2 it was tested with (2.3). DataMine's tests run every
+    # script on H2 2.5, so the warning says nothing new. This logger reports only such version checks.
+    org.flywaydb.core.internal.database.base.Database: error
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+logging:
+  level:
+    # With PostgreSQL the check stays: Flyway warns when the server is newer than the versions it was tested with.
+    org.flywaydb.core.internal.database.base.Database: warn

@@ -18,7 +18,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 0.2 | ✅ Run the Oracle, SQL Server and Db2 samples and the full 4 × 4 cross-engine test (done in 1.0.1) | P0 | M |
 | 0.3 | ✅ Run the PowerShell scripts on Windows, and the shell scripts on macOS (done in 1.0.1) | P0 | S |
 | 1.1 | ✅ Continuous integration (GitHub Actions) (done in 1.0.1) | P1 | S–M |
-| 1.2 | Versioned database changes with Flyway (planned in 1.2, phase 15) | P1 | M |
+| 1.2 | ✅ Versioned database changes with Flyway (done in 1.2, phase 15) | P1 | M |
 | 1.3 | Secrets: refuse development values, secret files, key rotation (planned in 1.2, phase 16) | P1 | M |
 | 1.4 | Short-lived tokens with refresh and revocation (planned in 1.2, phase 18) | P1 | M–L |
 | 1.5 | First sign-in password change, password history (planned in 1.2, phase 19) | P1 | S |
@@ -141,6 +141,12 @@ Spring Batch's official scripts inside the migration-service's Flyway history.
 
 **Done when.** A new database is built only by Flyway, an existing one upgrades without loss, and validation fails
 loudly when the code and the tables disagree.
+
+**Status: done in 1.2, phase 15.** One difference from the plan: existing installations are recorded as version 0,
+not 1, and `V1` is written so that it adds only what is missing. So `V1` runs on them as well, and a 1.0 database
+gets the tables and columns of 1.1 from it. The 1.1 change to enum columns is step 1.1, in Java
+(`OpenEnumColumns`), and a start stopped by validation explains itself (`TablesMismatchFailureAnalyzer`). Each
+service's `UpgradeTest` upgrades databases as 1.0.1 and 1.1.0 left them, on H2 and on PostgreSQL in CI.
 
 ### 1.3 Secrets — P1, M
 **Why.** The JWT secret, the internal key and the encryption key have development defaults so that DataMine

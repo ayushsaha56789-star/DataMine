@@ -9,7 +9,8 @@ Three ways to run it. Pick one:
 | [C. Docker Compose](#c-docker-compose) | A shared server, or no Java/Node on the machine | Docker with Compose v2 |
 
 Then add [sample databases](#sample-databases) to migrate between, [try it](#try-it-in-five-minutes), and
-[run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools).
+[run the tests](#tests). On a new computer, start with [Install the tools](#install-the-tools). For a new
+version of DataMine, see [Upgrading](#upgrading).
 
 ## Install the tools
 
@@ -207,6 +208,42 @@ Databases elsewhere are reached by their usual name or address.
 
 **Linux:** if `docker` says "permission denied", add yourself to the docker group once:
 `sudo usermod -aG docker $USER`, then sign out and in again.
+
+## Upgrading
+
+First **back up DataMine's own data**. With the scripts: stop DataMine and copy the folder `.runtime/data`. With
+Docker, while it runs:
+
+```bash
+for db in auth connections schema migrations; do
+  docker compose exec -T platform-db pg_dump -U datamine -Fc "datamine_$db" > "datamine_$db.dump"
+done
+```
+
+Then `git pull`, and `scripts/start.sh --build` (Windows: `.\scripts\start.ps1 -Build`) or
+`docker compose up -d --build`.
+
+Each service brings its own database up to date when it starts. It runs, in order, the numbered scripts it has
+not run yet (Flyway), and records each one in the database's table `flyway_schema_history`. A database made by
+1.0 or 1.1, before these scripts, is recorded as version 0 first; the first script then adds what it lacks and
+leaves what it has. A service whose tables do not match its code does not start: its log says "The tables of
+… do not match this version of DataMine", with the table and the column.
+
+To go back to an earlier version, restore the backup, with DataMine's services stopped: put the copied folder
+back, or for each database `docker compose exec -T platform-db pg_restore -U datamine --clean --if-exists -d
+datamine_<name> < datamine_<name>.dump`. A database a newer version has changed is not meant for an older one.
+
+**Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
+migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
+folder per database: `h2` and `postgresql`. Hibernate does not change tables; it checks them at start.
+
+* A change is a new script in both folders, with the next number and the same name, for example
+  `V2__saved_query_folder.sql`.
+* Never edit a script once it is released: Flyway keeps a checksum of each script it ran and stops the service
+  when one has changed.
+* Each service's `UpgradeTest` runs every script on databases as 1.0.1 and 1.1.0 left them. Run
+  `cd backend && ./mvnw verify` before you commit a script; with `DATAMINE_IT_PG_HOST` (and `_PORT`, `_DB`,
+  `_USER`, `_PASSWORD`) set to a PostgreSQL where that user may create databases, the PostgreSQL variants run too.
 
 ## Sample databases
 

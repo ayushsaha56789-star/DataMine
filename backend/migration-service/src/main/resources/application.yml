@@ -14,15 +14,12 @@ spring:
     hikari:
       # parallel table copies each hold a connection while a chunk commits
       maximum-pool-size: ${DATAMINE_MIGRATION_DB_POOL:40}
-  jpa:
-    hibernate:
-      ddl-auto: update
   batch:
     job:
       # jobs are built per migration and launched on request, never at startup
       enabled: false
     jdbc:
-      # the service creates Spring Batch's tables itself when they are missing (see BatchSchema)
+      # Spring Batch's tables come from the service's Flyway scripts (V1), like its own
       initialize-schema: never
       # Spring Batch creates job and step records in SERIALIZABLE transactions by default. Tables copied in
       # parallel create their step records at the same moment, and PostgreSQL then aborts some of them ("could

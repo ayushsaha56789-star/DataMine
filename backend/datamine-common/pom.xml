@@ -51,6 +51,12 @@
             <groupId>org.springframework.data</groupId>
             <artifactId>spring-data-commons</artifactId>
         </dependency>
+        <!-- The Flyway migration every service shares (V1_1, see OpenEnumColumns); the services bring Flyway itself. -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!-- DataAccessException hierarchy, mapped to 409 problems by GlobalExceptionHandler. -->
         <dependency>
             <groupId>org.springframework</groupId>
@@ -61,7 +67,7 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- EnumColumnUpkeepTest -->
+        <!-- OpenEnumColumnsTest, and OldDatabase for the services' upgrade tests -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -72,5 +78,29 @@
             <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- TablesMismatchFailureAnalyzerTest: Hibernate's own exception -->
+        <dependency>
+            <groupId>org.hibernate.orm</groupId>
+            <artifactId>hibernate-core</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- The test classes as a jar too (datamine-common-<version>-tests.jar): the services' upgrade tests
+                 use OldDatabase from it. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

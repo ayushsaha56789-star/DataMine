@@ -44,8 +44,8 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
 > [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
-> changes, own secrets per installation, short sessions, password rules, HTTPS, retention and backups, metrics and
-> traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
+> changes, done; own secrets per installation, short sessions, password rules, HTTPS, retention and backups,
+> metrics and traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 
