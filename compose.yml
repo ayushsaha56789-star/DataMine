@@ -188,7 +188,9 @@ services:
     group_add:
       - "10001"
     volumes:
-      - platform-tls:/etc/datamine/tls:ro
+      # nocopy: while the volume is empty, Docker would give it the owner of this image's folder (root) when it
+      # makes the container, and the services could not write their certificates in it
+      - { type: volume, source: platform-tls, target: /etc/datamine/tls, read_only: true, volume: { nocopy: true } }
       # your own certificate for the UI's address: tls.crt and tls.key (docker/tls/README.md)
       - ${DATAMINE_TLS_CERTS:-./docker/tls}:/etc/datamine/own:ro
     ports:
