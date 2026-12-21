@@ -3,6 +3,7 @@ package com.datamine.migration.batch;
 import com.datamine.common.audit.AuditLogger;
 import com.datamine.common.audit.AuditOutcome;
 import com.datamine.dialect.jdbc.ConnectionTester;
+import com.datamine.migration.config.MigrationMetrics;
 import com.datamine.migration.domain.Migration;
 import com.datamine.migration.domain.MigrationStatus;
 import com.datamine.migration.domain.RunTrigger;
@@ -15,6 +16,7 @@ import com.datamine.migration.service.MigrationLogger;
 import com.datamine.migration.service.Notifier;
 import com.datamine.migration.service.RunHistory;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.job.JobExecution;
 import org.springframework.batch.core.listener.JobExecutionListener;
@@ -37,6 +39,7 @@ final class MigrationJobListener implements JobExecutionListener {
     private final RunHistory history;
     private final Notifier notifier;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     MigrationJobListener(
             RunContext ctx,
@@ -46,7 +49,8 @@ final class MigrationJobListener implements JobExecutionListener {
             AuditLogger audit,
             RunHistory history,
             Notifier notifier,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters) {
         this.ctx = ctx;
         this.migrations = migrations;
         this.tables = tables;
@@ -55,6 +59,7 @@ final class MigrationJobListener implements JobExecutionListener {
         this.history = history;
         this.notifier = notifier;
         this.clock = clock;
+        this.meters = meters;
     }
 
     @Override
@@ -112,6 +117,8 @@ final class MigrationJobListener implements JobExecutionListener {
                 : Duration.between(execution.getStartTime(), LocalDateTime.now())
                         .toMillis();
         history.ended(id, ctx.run(), status, now, attemptMs, error, migration == null ? 0 : migration.getWarnings());
+        // for Prometheus: an alert on failed runs (docker/observability/prometheus/alerts.yml)
+        MigrationMetrics.runs(meters, status, ctx.trigger()).increment();
         notifier.runEnded(id, ctx.run(), status);
 
         long rows = current.stream().mapToLong(TableTask::getRowsWritten).sum();

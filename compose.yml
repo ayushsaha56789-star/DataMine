@@ -14,6 +14,9 @@
 # ./backups each night (DATAMINE_BACKUP_AT, DATAMINE_BACKUP_KEEP); "docker compose exec backup sh /datamine/backup.sh
 # now" makes one at once. Old records are archived, then removed, by the services themselves (DATAMINE_KEEP_*).
 #
+# Observability (docs/SETUP.md, "Observability"): the services' metrics for Prometheus need DATAMINE_METRICS_TOKEN;
+# "docker compose -f compose.yml -f compose.observability.yml up -d" adds Prometheus with alerts, Grafana and Jaeger.
+#
 # Databases to migrate are reached from inside the containers: "localhost" is the container itself, so use
 # host.docker.internal for a database on this machine (for example the samples: compose.samples.yml).
 name: datamine
@@ -49,6 +52,12 @@ x-service-env: &service-env
   DATAMINE_KEEP_BATCH: ${DATAMINE_KEEP_BATCH:-30d}
   DATAMINE_KEEP_DELIVERIES: ${DATAMINE_KEEP_DELIVERIES:-30d}
   DATAMINE_KEEP_NOTIFICATIONS: ${DATAMINE_KEEP_NOTIFICATIONS:-90d}
+  # Observability: /actuator/prometheus answers only with this token (none: the metrics are not served); logs as
+  # text or json; traces sent to an OpenTelemetry collector (OTLP over HTTP), for this share of requests.
+  DATAMINE_METRICS_TOKEN: ${DATAMINE_METRICS_TOKEN:-}
+  DATAMINE_LOG_FORMAT: ${DATAMINE_LOG_FORMAT:-text}
+  DATAMINE_OTLP_ENDPOINT: ${DATAMINE_OTLP_ENDPOINT:-}
+  DATAMINE_TRACE_SAMPLING: ${DATAMINE_TRACE_SAMPLING:-1.0}
   TZ: ${TZ:-UTC}
 
 x-after-platform: &after-platform
@@ -104,6 +113,8 @@ services:
     image: datamine/discovery-server:local
     environment:
       DATAMINE_HOST: discovery-server
+      DATAMINE_METRICS_TOKEN: ${DATAMINE_METRICS_TOKEN:-}
+      DATAMINE_LOG_FORMAT: ${DATAMINE_LOG_FORMAT:-text}
       JAVA_OPTS: -Xmx192m -XX:+UseSerialGC
     ports:
       # on this computer only (DATAMINE_DISCOVERY_PORT=8761 publishes it to the network)
@@ -208,6 +219,11 @@ services:
       DATAMINE_TLS: ${DATAMINE_TLS:-off}
       DATAMINE_TLS_HOSTS: ${DATAMINE_TLS_HOSTS:-localhost,127.0.0.1}
       DATAMINE_INTERNAL_TLS: ${DATAMINE_INTERNAL_TLS:-off}
+      DATAMINE_METRICS_TOKEN: ${DATAMINE_METRICS_TOKEN:-}
+      DATAMINE_LOG_FORMAT: ${DATAMINE_LOG_FORMAT:-text}
+      DATAMINE_OTLP_ENDPOINT: ${DATAMINE_OTLP_ENDPOINT:-}
+      DATAMINE_TRACE_SAMPLING: ${DATAMINE_TRACE_SAMPLING:-1.0}
+      TZ: ${TZ:-UTC}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys

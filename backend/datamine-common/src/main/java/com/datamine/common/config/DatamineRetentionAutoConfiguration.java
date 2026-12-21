@@ -8,6 +8,7 @@ import com.datamine.common.retention.RetentionController;
 import com.datamine.common.retention.RetentionRule;
 import com.datamine.common.retention.RetentionSettings;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -38,15 +39,18 @@ public class DatamineRetentionAutoConfiguration {
             ObjectProvider<RetentionRule> rules,
             Environment environment,
             ObjectProvider<AuditLogger> audit,
+            ObjectProvider<MeterRegistry> meters,
             @Value("${spring.application.name}") String service) {
         var list = rules.orderedStream().toList();
-        return new Retention(
+        Retention retention = new Retention(
                 dataSource,
                 list,
                 RetentionSettings.from(environment, list),
                 service,
                 audit::getIfAvailable,
                 Clock.systemUTC());
+        MeterRegistry registry = meters.getIfAvailable();
+        return registry == null ? retention : retention.countedIn(registry);
     }
 
     @Bean

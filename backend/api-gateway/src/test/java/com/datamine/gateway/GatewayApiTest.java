@@ -47,9 +47,12 @@ import java.util.concurrent.atomic.AtomicInteger;
         properties = {
             "eureka.client.enabled=false",
             "eureka.client.service-url.defaultZone=http://localhost:1/eureka/",
-            "datamine.gateway.session-check=2s"
+            "datamine.gateway.session-check=2s",
+            "datamine.metrics.token=" + GatewayApiTest.METRICS_TOKEN
         })
 class GatewayApiTest {
+
+    static final String METRICS_TOKEN = "test-only-metrics-token-0123456789";
 
     private static final String SECRET = "test-only-jwt-secret-for-the-automated-tests";
     private static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
@@ -113,6 +116,48 @@ class GatewayApiTest {
             // the UI's web server decides about Strict-Transport-Security: it knows the address the browser used
             assertThat(r.headers().firstValue("Strict-Transport-Security")).isEmpty();
         }
+    }
+
+    @Test
+    void eachRequestHasATraceThatTheServicesContinue() throws Exception {
+        String token = token(List.of("SCHEMA_READ"), SECRET);
+        HttpResponse<String> routed = send(get("/api/schema/echo").header("Authorization", "Bearer " + token));
+        assertThat(routed.statusCode()).isEqualTo(200);
+        String trace = routed.headers().firstValue("X-Trace-Id").orElseThrow();
+        assertThat(trace).matches("[0-9a-f]{32}");
+        // the service is sent the same trace (W3C traceparent), so its log lines and spans join it
+        assertThat(field(json(routed), "traceparent")).startsWith("00-" + trace + "-");
+
+        // the gateway's own answers: the id in the body and in the header, a new one each request
+        HttpResponse<String> refused = send(get("/api/users"));
+        String refusedTrace = refused.headers().firstValue("X-Trace-Id").orElseThrow();
+        assertThat(json(refused).get("traceId").asString()).isEqualTo(refusedTrace);
+        assertThat(refusedTrace).matches("[0-9a-f]{32}").isNotEqualTo(trace);
+        HttpResponse<String> unknown = send(get("/api/nowhere").header("Authorization", "Bearer " + token));
+        assertThat(json(unknown).get("traceId").asString())
+                .isEqualTo(unknown.headers().firstValue("X-Trace-Id").orElseThrow());
+    }
+
+    @Test
+    void theMetricsNeedTheMetricsToken() throws Exception {
+        HttpResponse<String> none = send(get("/actuator/prometheus"));
+        assertThat(none.statusCode()).isEqualTo(401);
+        assertThat(none.headers().firstValue("WWW-Authenticate")).hasValue("Bearer realm=\"metrics\"");
+        assertThat(json(none).get("detail").asString()).contains("DATAMINE_METRICS_TOKEN");
+        // a sign-in token is not the metrics token, not even an administrator's
+        String admin = token(List.of("SYSTEM_MONITOR", "USER_MANAGE"), SECRET);
+        assertThat(send(get("/actuator/prometheus").header("Authorization", "Bearer " + admin))
+                        .statusCode())
+                .isEqualTo(401);
+
+        send(get("/api/users"));
+        HttpResponse<String> scrape =
+                send(get("/actuator/prometheus").header("Authorization", "Bearer " + METRICS_TOKEN));
+        assertThat(scrape.statusCode()).isEqualTo(200);
+        assertThat(scrape.body())
+                .contains("application=\"api-gateway\"")
+                .contains("http_server_requests_seconds")
+                .contains("jvm_memory_used_bytes");
     }
 
     @Test
@@ -440,7 +485,10 @@ class GatewayApiTest {
                 Map<String, String> seen = new HashMap<>();
                 exchange.getRequestHeaders().forEach((name, values) -> {
                     String n = name.toLowerCase(Locale.ROOT);
-                    if (n.startsWith("x-forwarded") || n.equals("forwarded") || n.equals("x-internal-key")) {
+                    if (n.startsWith("x-forwarded")
+                            || n.equals("forwarded")
+                            || n.equals("x-internal-key")
+                            || n.equals("traceparent")) {
                         seen.put(n, String.join(",", values));
                     }
                 });

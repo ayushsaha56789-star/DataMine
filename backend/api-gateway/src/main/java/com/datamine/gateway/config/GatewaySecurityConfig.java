@@ -3,7 +3,10 @@ package com.datamine.gateway.config;
 import com.datamine.gateway.security.SessionCheck;
 import com.datamine.gateway.security.SessionCheckingJwtDecoder;
 import com.datamine.gateway.web.ClientAddress;
+import com.datamine.gateway.web.GatewayTraces;
+import com.datamine.gateway.web.MetricsTokenWebFilter;
 import com.datamine.gateway.web.RateLimitFilter;
+import com.datamine.keys.MetricsToken;
 import com.datamine.keys.TlsEnvironmentPostProcessor;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -155,6 +158,17 @@ public class GatewaySecurityConfig {
 
     /** How often one client may sign in, and call the rest of the API. */
     @Bean
+    public GatewayTraces gatewayTraces() {
+        return new GatewayTraces();
+    }
+
+    @Bean
+    public MetricsTokenWebFilter metricsTokenWebFilter(
+            @Value("${" + MetricsToken.PROPERTY + ":}") String token, Problems problems) {
+        return new MetricsTokenWebFilter(MetricsToken.of(token), problems);
+    }
+
+    @Bean
     public RateLimitFilter rateLimitFilter(GatewayProperties properties, Problems problems) {
         return new RateLimitFilter(properties.signInLimit(), properties.requestLimit(), problems);
     }
@@ -184,8 +198,9 @@ public class GatewaySecurityConfig {
                 .defaultIfEmpty(NO_PERMISSION)
                 .flatMap(detail -> problems.write(exchange, HttpStatus.FORBIDDEN, detail));
 
-        // An expired token sent along to sign in, renew or sign out is ignored instead of refused
-        ServerWebExchangeMatcher signIn = ServerWebExchangeMatchers.pathMatchers(SIGN_IN_PATHS);
+        // An expired token sent along to sign in, renew or sign out is ignored instead of refused, and the metrics
+        // token (MetricsTokenWebFilter checks it) is not a sign-in token
+        ServerWebExchangeMatcher signIn = ServerWebExchangeMatchers.pathMatchers(withMetrics(SIGN_IN_PATHS));
         ServerBearerTokenAuthenticationConverter bearer = new ServerBearerTokenAuthenticationConverter();
         ServerAuthenticationConverter tokens = exchange ->
                 signIn.matches(exchange).flatMap(match -> match.isMatch() ? Mono.empty() : bearer.convert(exchange));
@@ -210,6 +225,8 @@ public class GatewaySecurityConfig {
                         .permitAll()
                         .pathMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")
                         .permitAll()
+                        .pathMatchers(MetricsToken.PATH)
+                        .permitAll()
                         // all a sign-in that must choose a new password may do (signing out is open)
                         .pathMatchers(HttpMethod.GET, "/api/auth/me")
                         .authenticated()
@@ -228,6 +245,12 @@ public class GatewaySecurityConfig {
                         .accessDeniedHandler(deniedHandler))
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(deniedHandler))
                 .build();
+    }
+
+    private static String[] withMetrics(String[] paths) {
+        String[] all = java.util.Arrays.copyOf(paths, paths.length + 1);
+        all[paths.length] = MetricsToken.PATH;
+        return all;
     }
 
     /** Signed in, with a password of their own. */
@@ -252,6 +275,8 @@ public class GatewaySecurityConfig {
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Requested-With"));
         // the session cookie goes with renewing and signing out when the UI is served from another origin
         cors.setAllowCredentials(true);
+        // an error's reference, for a UI served from another origin
+        cors.setExposedHeaders(List.of(GatewayTraces.HEADER));
         cors.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", cors);

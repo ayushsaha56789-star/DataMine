@@ -32,6 +32,10 @@ releases when the project started (December 2026).
 | springdoc-openapi | 3.2.1 | OpenAPI docs + Swagger UI per service |
 | Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists), the gateway's answers about sign-in sessions (30 seconds), and the gateway's request limits (token buckets per address and per user) |
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
+| Micrometer Prometheus registry (Prometheus Java client) | 1.18.0 (1.10.0) | `/actuator/prometheus` on every service, behind the metrics token; DataMine's own counters and gauges |
+| Micrometer Tracing with the OpenTelemetry bridge, OpenTelemetry SDK (`spring-boot-starter-opentelemetry`) | 1.8.0, 1.68.0 | One trace from the gateway through the services into a migration's job and its database calls (W3C `traceparent`), sent over OTLP/HTTP with the JDK's HTTP client (`opentelemetry-exporter-sender-jdk`); the trace id in logs, answers and runs |
+| Spring Boot structured logging | 4.2.0 | JSON log lines (`DATAMINE_LOG_FORMAT`: Elastic Common Schema, Logstash, GELF) with the trace id |
+| JDK dynamic proxies (`java.lang.reflect.Proxy`) | 21 | An observation of each call to the databases DataMine migrates and queries (`DbCalls`): its kind, engine, errors, and for migrations its statement |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures and session cookies (a session id and generation, signed: nothing secret is stored) |
 | JDK `java.nio` file locks and `SecureRandom` | 21 | The key file: random secrets made at the first start, written once by whichever service gets the lock, readable by its owner only (POSIX) |
@@ -83,11 +87,14 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | Bash scripts | bash 3.2+ (Linux, macOS) | `scripts/start.sh`, `stop`, `status`, `build`, `check`, `sample-pg.sh` |
 | PowerShell scripts | Windows PowerShell 5.1 and PowerShell 7 | The same scripts for Windows (`scripts/*.ps1`) |
 | Node.js script, no dependencies | Node.js 16+ | `scripts/serve-ui.mjs`: serves the built UI and forwards `/api` to the gateway |
-| Docker Compose | v2 (Compose specification) | `compose.yml` (the platform), `compose.samples.yml` (sample databases) |
+| Docker Compose | v2 (Compose specification) | `compose.yml` (the platform), `compose.observability.yml` (Prometheus, Grafana, Jaeger), `compose.samples.yml` (sample databases) |
 | `eclipse-temurin` image | 21-jdk / 21-jre | Builds the backend; runs each service (non-root, healthcheck built in) |
 | `node` image | 24-alpine | Builds the UI |
 | `nginxinc/nginx-unprivileged` image | stable-alpine | Serves the UI as a non-root user, forwards `/api`; HTTPS (TLS 1.2 and 1.3, HTTP/2, plain HTTP redirected) with `DATAMINE_TLS=on`, and the security headers (Content-Security-Policy and others) |
 | `postgres` image | 17-alpine | DataMine's own database in Docker; the PostgreSQL sample; the backup service (`pg_dump`, `pg_restore`, `docker/backup/backup.sh`) |
+| `prom/prometheus` image | v3.17.0 | `compose.observability.yml`: reads the services' metrics with the token (over HTTPS with `DATAMINE_INTERNAL_TLS`), DataMine's alert rules |
+| `grafana/grafana` image | 13.3.3 | `compose.observability.yml`: the DataMine dashboard, Prometheus and Jaeger data sources, provisioned from files |
+| `jaegertracing/jaeger` image | 2.23.0 | `compose.observability.yml`: receives the traces (OTLP), keeps them in memory, finds one by its trace id |
 | `gvenzl/oracle-free` image | 23-slim (Oracle Database 23ai Free) | Oracle sample |
 | `mcr.microsoft.com/mssql/server` image | 2022-latest (Developer edition) | SQL Server sample |
 | `icr.io/db2_community/db2` image | 11.5.9.0 (Db2 Community Edition) | Db2 sample |

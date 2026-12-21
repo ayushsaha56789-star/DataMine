@@ -112,6 +112,9 @@
                 @if (r.message) {
                   <small class="msg text-3" [attr.title]="r.message">{{ r.message }}</small>
                 }
+                @if (r.traceId) {
+                  <dm-trace-ref class="ref" [id]="r.traceId" [short]="true" label="" />
+                }
               </td>
             </tr>
           }

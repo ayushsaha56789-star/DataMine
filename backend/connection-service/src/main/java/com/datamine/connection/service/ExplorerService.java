@@ -1,5 +1,6 @@
 package com.datamine.connection.service;
 
+import com.datamine.common.observability.DbCalls;
 import com.datamine.common.web.ApiException;
 import com.datamine.connection.config.ConnectionProperties;
 import com.datamine.connection.dto.ExplorerDtos.PreviewData;
@@ -14,6 +15,7 @@ import com.datamine.dialect.model.ColumnMeta;
 import com.datamine.dialect.model.TableRef;
 import com.datamine.dialect.types.CanonicalType;
 
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -49,9 +51,13 @@ public class ExplorerService {
     private final CredentialService credentials;
     private final ConnectionProperties properties;
 
-    public ExplorerService(CredentialService credentials, ConnectionProperties properties) {
+    private final ObservationRegistry observations;
+
+    public ExplorerService(
+            CredentialService credentials, ConnectionProperties properties, ObservationRegistry observations) {
         this.credentials = credentials;
         this.properties = properties;
+        this.observations = observations;
     }
 
     @PreDestroy
@@ -152,7 +158,13 @@ public class ExplorerService {
     }
 
     private Connection open(ResolvedConnection rc) throws SQLException {
-        Connection c = ConnectionTester.open(rc.spec(), properties.testTimeoutSeconds());
+        // each statement a span of the request's trace, without the statements' text: a preview's filter is the user's
+        Connection c = DbCalls.open(
+                observations,
+                rc.spec().type().name(),
+                rc.name(),
+                false,
+                () -> ConnectionTester.open(rc.spec(), properties.testTimeoutSeconds()));
         try {
             int networkTimeoutMs =
                     (int) properties.queryTimeout().plusSeconds(30).toMillis();

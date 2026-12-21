@@ -11,6 +11,8 @@ import com.datamine.migration.service.Notifier;
 import com.datamine.migration.service.RunHistory;
 import com.datamine.migration.service.SpecJson;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.batch.core.job.Job;
 import org.springframework.batch.core.job.builder.FlowBuilder;
 import org.springframework.batch.core.job.builder.JobBuilder;
@@ -23,6 +25,7 @@ import org.springframework.batch.core.step.Step;
 import org.springframework.batch.core.step.builder.ChunkOrientedStepBuilder;
 import org.springframework.batch.core.step.builder.StepBuilder;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -61,6 +64,8 @@ public class MigrationJobFactory {
     private final Notifier notifier;
     private final DataCompare compare;
     private final Clock clock;
+    private final ObservationRegistry observations;
+    private final MeterRegistry meters;
 
     public MigrationJobFactory(
             JobRepository jobRepository,
@@ -75,7 +80,9 @@ public class MigrationJobFactory {
             Notifier notifier,
             DataCompare compare,
             MigrationProperties properties,
-            Clock clock) {
+            Clock clock,
+            ObservationRegistry observations,
+            MeterRegistry meters) {
         this.jobRepository = jobRepository;
         this.transactionManager = transactionManager;
         this.sessions = sessions;
@@ -89,6 +96,8 @@ public class MigrationJobFactory {
         this.compare = compare;
         this.properties = properties;
         this.clock = clock;
+        this.observations = observations;
+        this.meters = meters;
     }
 
     public static JobParameters parameters(long migrationId, int run) {
@@ -99,12 +108,15 @@ public class MigrationJobFactory {
     }
 
     public Job build(RunContext ctx) {
+        // Spring Batch's spans for the job and each step, children of the run's trace
         Step prepare = new StepBuilder("prepare", jobRepository)
+                .observationRegistry(observations)
                 .tasklet(
                         new PrepareTasklet(ctx, sessions, tables, migrations, json, logger, properties),
                         transactionManager)
                 .build();
         Step finish = new StepBuilder("finalize", jobRepository)
+                .observationRegistry(observations)
                 .tasklet(
                         new FinalizeTasklet(ctx, sessions, tables, migrations, json, logger, properties),
                         transactionManager)
@@ -117,6 +129,7 @@ public class MigrationJobFactory {
                 .toList();
         SimpleAsyncTaskExecutor parallel = new SimpleAsyncTaskExecutor("migration-" + ctx.migrationId() + "-table-");
         parallel.setConcurrencyLimit(Math.max(1, ctx.options().getParallelism()));
+        parallel.setTaskDecorator(new ContextPropagatingTaskDecorator());
         Flow copy = new FlowBuilder<SimpleFlow>("tables")
                 .split(parallel)
                 .add(tableFlows.toArray(Flow[]::new))
@@ -126,12 +139,15 @@ public class MigrationJobFactory {
                 new FlowBuilder<SimpleFlow>("main").start(prepare).next(copy).next(finish);
         if (ctx.options().isCompareAfterRun()) {
             steps.next(new StepBuilder("compare", jobRepository)
+                    .observationRegistry(observations)
                     .tasklet(new CompareTasklet(ctx, compare, migrations), transactionManager)
                     .build());
         }
         Flow main = steps.build();
         return new JobBuilder(JOB_NAME, jobRepository)
-                .listener(new MigrationJobListener(ctx, migrations, tables, logger, audit, history, notifier, clock))
+                .observationRegistry(observations)
+                .listener(new MigrationJobListener(
+                        ctx, migrations, tables, logger, audit, history, notifier, clock, meters))
                 .start(main)
                 .end()
                 .build();
@@ -140,13 +156,14 @@ public class MigrationJobFactory {
     private Step tableStep(RunContext ctx, TaskSnapshot task) {
         int chunk = ctx.options().getChunkSize();
         if (task.largeColumns()) chunk = Math.min(chunk, LARGE_COLUMN_CHUNK);
-        TableCopy copy = new TableCopy(ctx, task, sessions, tables, logger, properties, clock);
+        TableCopy copy = new TableCopy(ctx, task, sessions, tables, logger, properties, clock, meters);
         ChunkOrientedStepBuilder<Object[], Object[]> step = new StepBuilder("table-" + task.id(), jobRepository)
                 .<Object[], Object[]>chunk(chunk)
                 .reader(copy.reader())
                 .processor(copy.processor())
                 .writer(copy.writer())
                 .transactionManager(transactionManager)
+                .observationRegistry(observations)
                 .listener(copy);
         long maxErrors = ctx.options().getMaxErrorRows();
         if (maxErrors > 0) {

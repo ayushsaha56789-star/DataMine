@@ -191,6 +191,17 @@ export function problemMessage(err: unknown, fallback = 'Something went wrong'):
   return fallback;
 }
 
+/**
+ * An error's reference: the trace id of the request that failed (the answer's traceId, else its X-Trace-Id header).
+ * An administrator finds the request with it in DataMine's logs and, with a trace collector, every step it took.
+ */
+export function traceReference(err: unknown): string | null {
+  if (!(err instanceof HttpErrorResponse)) return null;
+  const body = err.error as ProblemDetail | null;
+  const id = (body && typeof body === 'object' && body.traceId) || err.headers?.get('X-Trace-Id') || null;
+  return id && /^[0-9a-f]{16,32}$/.test(id) ? id : null;
+}
+
 export function fieldErrors(err: unknown): Record<string, string> {
   if (err instanceof HttpErrorResponse && err.error && typeof err.error === 'object') {
     return (err.error as ProblemDetail).errors ?? {};

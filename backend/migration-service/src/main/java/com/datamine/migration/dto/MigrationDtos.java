@@ -310,7 +310,8 @@ public final class MigrationDtos {
             int tables,
             int tablesCompleted,
             int warnings,
-            String message) {}
+            String message,
+            String traceId) {}
 
     public record LogDto(Long id, Instant timestamp, LogLevel level, String table, String message) {}
 

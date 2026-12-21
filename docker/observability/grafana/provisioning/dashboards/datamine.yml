@@ -1,0 +1,11 @@
+# DataMine's dashboard (docker/observability/grafana/dashboards), in a folder of its own. Changes made in Grafana
+# are not kept: change the JSON file instead.
+apiVersion: 1
+providers:
+  - name: DataMine
+    folder: DataMine
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards/datamine

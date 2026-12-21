@@ -2,11 +2,14 @@ package com.datamine.common.config;
 
 import com.datamine.common.security.InternalKeyFilter;
 import com.datamine.common.security.JwtClaims;
+import com.datamine.common.security.MetricsTokenFilter;
 import com.datamine.common.security.PasswordChangeFilter;
 import com.datamine.common.security.ProblemSecurityHandlers;
 import com.datamine.common.security.RunAsTokenFilter;
 import com.datamine.common.web.ProblemWriter;
+import com.datamine.keys.MetricsToken;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -59,8 +62,13 @@ public class DatamineSecurityAutoConfiguration {
         "/swagger-ui.html",
         "/error",
         // scripts/backup.sh asks each service for a copy of its H2 database: the internal key filter checks it
-        "/internal/backup"
+        "/internal/backup",
+        // Prometheus, with the metrics token, which the metrics token filter checks
+        MetricsToken.PATH
     };
+
+    /** Paths whose Authorization header is not a sign-in token: the metrics token goes there. */
+    private static final String[] OTHER_TOKENS = {MetricsToken.PATH};
 
     @Bean
     @ConditionalOnMissingBean
@@ -96,11 +104,13 @@ public class DatamineSecurityAutoConfiguration {
             HttpSecurity http,
             DatamineProperties properties,
             JwtAuthenticationConverter jwtAuthenticationConverter,
-            ProblemWriter problemWriter)
+            ProblemWriter problemWriter,
+            @Value("${" + MetricsToken.PROPERTY + ":}") String metricsToken)
             throws Exception {
         DatamineProperties.Security security = properties.getSecurity();
         ProblemSecurityHandlers handlers = new ProblemSecurityHandlers(problemWriter);
         String[] publicPaths = security.getPublicPaths().toArray(String[]::new);
+        MetricsToken metrics = MetricsToken.of(metricsToken);
 
         http.csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -114,7 +124,7 @@ public class DatamineSecurityAutoConfiguration {
                         auth.requestMatchers(publicPaths).permitAll();
                     auth.anyRequest().authenticated();
                 })
-                .oauth2ResourceServer(oauth -> oauth.bearerTokenResolver(tokensOutside(publicPaths))
+                .oauth2ResourceServer(oauth -> oauth.bearerTokenResolver(tokensOutside(withOtherTokens(publicPaths)))
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
                         .authenticationEntryPoint(handlers)
                         .accessDeniedHandler(handlers))
@@ -122,9 +132,16 @@ public class DatamineSecurityAutoConfiguration {
                 .addFilterBefore(
                         new InternalKeyFilter(security.getInternalKey(), problemWriter),
                         BearerTokenAuthenticationFilter.class)
+                .addFilterBefore(new MetricsTokenFilter(metrics, problemWriter), BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(new RunAsTokenFilter(problemWriter), BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(new PasswordChangeFilter(problemWriter), RunAsTokenFilter.class);
         return http.build();
+    }
+
+    private static String[] withOtherTokens(String[] publicPaths) {
+        String[] all = Arrays.copyOf(publicPaths, publicPaths.length + OTHER_TOKENS.length);
+        System.arraycopy(OTHER_TOKENS, 0, all, publicPaths.length, OTHER_TOKENS.length);
+        return all;
     }
 
     /**

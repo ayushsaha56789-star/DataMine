@@ -33,7 +33,10 @@ if (signedIn) {
     try {
       const health = await api.get('/system/health');
       const up = health.services.filter((s) => s.status === 'UP').map((s) => s.name);
-      const down = health.services.filter((s) => s.status !== 'UP').map((s) => `${s.name} ${s.status}`);
+      // what the gateway saw: no instance in the registry, or each instance's answer to /actuator/health
+      const seen = (s) =>
+        s.instances?.length ? s.instances.map((i) => `${i.uri} ${i.status}`).join(', ') : 'not in the registry';
+      const down = health.services.filter((s) => s.status !== 'UP').map((s) => `${s.name} ${s.status} (${seen(s)})`);
       allUp = health.status === 'UP' && up.length === 6;
       detail = down.join(', ') || up.join(', ');
     } catch (e) {

@@ -62,6 +62,42 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
   DataMine passes it like the other files.
 * HTTPS is new and stays off until you turn it on ([docs/SETUP.md](docs/SETUP.md#encryption-in-transit)). With it
   on at a name, browsers keep to HTTPS for that name for a year: keep it on.
+* **Metrics, traces and JSON logs are new**, and need settings: the metrics with `DATAMINE_METRICS_TOKEN`, traces
+  with `DATAMINE_OTLP_ENDPOINT`, JSON with `DATAMINE_LOG_FORMAT=json`
+  ([docs/SETUP.md](docs/SETUP.md#observability)). Each log line now names its service, trace id and span id
+  (`[migration-service,4bf92f35…,00f067aa…]`): a tool that reads the lines by their layout may need a change.
+* Every answer has an `X-Trace-Id` header and every error a `traceId`; an unexpected error's reference is now that
+  trace id instead of 8 characters.
+
+### Observability (phase 22)
+
+* **A reference for every request.** Each request has a trace id, from the gateway to the services and on into a
+  migration's job and steps in the background (W3C `traceparent`, continued when a caller sends one). Answers carry
+  it in `X-Trace-Id`, errors in `traceId`, and each log line beside the service's name. The UI shows it with a server
+  error as its reference, with a copy button and a message that stays 15 seconds, and each run in a migration's
+  history keeps the reference of the request (or schedule check) that started it.
+* **Metrics for Prometheus** at `/actuator/prometheus` on each service, the registry included, only with
+  `Authorization: Bearer <DATAMINE_METRICS_TOKEN>` (16+ characters; without a token the metrics are not served, and
+  a sign-in token is never accepted there). Each metric names its service. DataMine's own: runs ended by outcome
+  and trigger, migrations by status, rows copied, calls to the databases migrated and queried (connect, select,
+  insert… with their errors), data compares and differences, SQL workspace queries, schema syncs applied, webhook
+  attempts, refused sign-ins by reason, records the clean-ups removed. The counters an alert watches start at 0.
+* **Traces** with `DATAMINE_OTLP_ENDPOINT` (OpenTelemetry, OTLP over HTTP; `DATAMINE_TRACE_SAMPLING`, 1.0): the
+  gateway, the services, calls between them, the job, its steps and each database call, with the statement for
+  migrations and schema syncs (never the SQL workspace's queries).
+* **JSON logs**: `DATAMINE_LOG_FORMAT=json` (Elastic Common Schema), `logstash` or `gelf`, with the trace id.
+* **`compose.observability.yml`**: Prometheus (v3.17) with DataMine's alerts (a service down, a failed run, server
+  errors above 5%, many failed sign-ins, webhook messages given up), Grafana (13.3) with a DataMine dashboard and its
+  Prometheus and Jaeger data sources provisioned, and Jaeger (2.23) for the traces; all on this computer only. With
+  `DATAMINE_INTERNAL_TLS=on` Prometheus reads the services over HTTPS against the installation's authority, and the
+  token never travels unencrypted.
+* **Checked**: new tests `tests/observability.mjs` in CI with the scripts (JSON logs) and in Docker over HTTP and
+  then HTTPS: the metrics only with the token on every service, the reference in answers and errors, a traceparent
+  continued, a failed run's reference in its history, its log lines, its trace in Jaeger (the gateway,
+  migration-service and the failed connection), the alert in Prometheus, the dashboard and both data sources in
+  Grafana, and, in a recording of the network, the token never unencrypted over HTTPS. Backend tests for the token
+  on the gateway, the registry and the services, the trace across the gateway and into the job's database calls, the
+  settings, and the database call names; UI tests for the reference.
 
 ### Retention, archive and backups (phase 21)
 

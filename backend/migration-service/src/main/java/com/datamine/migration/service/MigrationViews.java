@@ -131,7 +131,8 @@ public class MigrationViews {
                 r.getTableCount(),
                 r.getTablesCompleted(),
                 r.getWarnings(),
-                r.getMessage());
+                r.getMessage(),
+                r.getTraceId());
     }
 
     public TableTaskDto table(TableTask t) {

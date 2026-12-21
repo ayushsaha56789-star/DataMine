@@ -15,6 +15,10 @@ export interface Toast {
   title: string;
   message?: string;
   action?: ToastAction;
+  /** A failed request's trace id, shown to copy (see traceReference). */
+  reference?: string;
+  /** How long it stays, in ms (0: until dismissed). */
+  timeout: number;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -23,7 +27,14 @@ export class ToastService {
   private seq = 0;
   private recent = new Map<string, number>();
 
-  show(kind: ToastKind, title: string, message?: string, timeout = 4200, action?: ToastAction): void {
+  show(
+    kind: ToastKind,
+    title: string,
+    message?: string,
+    timeout = 4200,
+    action?: ToastAction,
+    reference?: string,
+  ): void {
     // De-duplicate bursts of identical toasts (e.g. several widgets failing at once).
     const key = `${kind}|${title}|${message ?? ''}`;
     const last = this.recent.get(key) ?? 0;
@@ -31,15 +42,16 @@ export class ToastService {
     this.recent.set(key, Date.now());
 
     const id = ++this.seq;
-    this.toasts.update((list) => [...list.slice(-4), { id, kind, title, message, action }]);
+    this.toasts.update((list) => [...list.slice(-4), { id, kind, title, message, action, reference, timeout }]);
     if (timeout > 0) setTimeout(() => this.dismiss(id), timeout);
   }
 
   success(title: string, message?: string): void {
     this.show('success', title, message);
   }
-  error(title: string, message?: string): void {
-    this.show('error', title, message, 6500);
+  /** With a reference, it stays longer: time to copy it. */
+  error(title: string, message?: string, reference?: string | null): void {
+    this.show('error', title, message, reference ? 15000 : 6500, undefined, reference ?? undefined);
   }
   warn(title: string, message?: string): void {
     this.show('warning', title, message, 5500);

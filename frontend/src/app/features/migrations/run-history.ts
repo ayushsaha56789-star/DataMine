@@ -6,6 +6,7 @@ import { dateTime, duration, num } from '../../core/format';
 import { RunRecord } from '../../core/models';
 import { AgoPipe, DateTimePipe, DurationPipe, NumPipe } from '../../shared/directives';
 import { EmptyState, Icon } from '../../shared/ui';
+import { TraceRef } from '../../shared/trace-ref';
 
 const PAGE = 20;
 const BARS = 30;
@@ -13,7 +14,7 @@ const BARS = 30;
 /** A migration's runs, newest first: by hand or by its schedule, with the times the schedule skipped. */
 @Component({
   selector: 'dm-run-history',
-  imports: [Icon, EmptyState, AgoPipe, DateTimePipe, DurationPipe, NumPipe],
+  imports: [Icon, EmptyState, AgoPipe, DateTimePipe, DurationPipe, NumPipe, TraceRef],
   templateUrl: './run-history.html',
   styleUrl: './run-history.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

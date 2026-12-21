@@ -3,6 +3,7 @@ package com.datamine.migration.config;
 import org.springframework.boot.batch.autoconfigure.BatchTaskExecutor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.time.Clock;
@@ -27,6 +28,8 @@ public class MigrationBeans {
         executor.setMaxPoolSize(Math.max(1, properties.maxConcurrentJobs()));
         executor.setThreadNamePrefix("migration-");
         executor.setWaitForTasksToCompleteOnShutdown(false);
+        // the run continues the trace of the request (or schedule) that started it: same trace id in its log lines
+        executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
         return executor;
     }
 }

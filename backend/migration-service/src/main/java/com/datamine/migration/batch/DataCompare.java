@@ -12,6 +12,8 @@ import com.datamine.migration.service.JdbcSessions;
 import com.datamine.migration.service.MigrationLogger;
 import com.datamine.migration.service.SpecJson;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -52,6 +54,7 @@ public class DataCompare {
     private final MigrationProperties properties;
     private final TransactionTemplate write;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     public DataCompare(
             JdbcSessions sessions,
@@ -61,7 +64,8 @@ public class DataCompare {
             SpecJson json,
             MigrationProperties properties,
             PlatformTransactionManager transactionManager,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters) {
         this.sessions = sessions;
         this.comparisons = comparisons;
         this.tables = tables;
@@ -71,6 +75,7 @@ public class DataCompare {
         this.write = new TransactionTemplate(transactionManager);
         this.write.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.clock = clock;
+        this.meters = meters;
     }
 
     /** A new comparison of the context's tables, running; the oldest beyond {@link #KEEP} are deleted. */
@@ -150,11 +155,26 @@ public class DataCompare {
                 return comparisons.save(c);
             });
             summarize(id, done, start);
+            count(done);
             return done;
         } catch (RuntimeException e) {
             log.warn("Data compare {} of migration {} could not be recorded", comparisonId, id, e);
             return comparisons.findById(comparisonId).orElse(null);
         }
+    }
+
+    /** For Prometheus: compares by outcome, and the rows they found missing, different or extra on the target. */
+    private void count(Comparison done) {
+        Counter.builder("datamine.compares")
+                .description("Data compares that ended, by outcome")
+                .tag("outcome", done.getStatus().name().toLowerCase(Locale.ROOT))
+                .register(meters)
+                .increment();
+        long differences = done.getRowsMissing() + done.getRowsDifferent() + done.getRowsExtra();
+        Counter.builder("datamine.compare.differences")
+                .description("Rows data compares found missing, different or extra on the target")
+                .register(meters)
+                .increment(differences);
     }
 
     /** @return true when stopped */

@@ -1,10 +1,13 @@
 package com.datamine.schema.service;
 
 import com.datamine.common.client.ConnectionCredentials;
+import com.datamine.common.observability.DbCalls;
 import com.datamine.common.web.ApiException;
+import com.datamine.dialect.ConnectionSpec;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.schema.config.SchemaProperties;
 
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,9 +28,11 @@ public class JdbcSessions {
     });
 
     private final SchemaProperties properties;
+    private final ObservationRegistry observations;
 
-    public JdbcSessions(SchemaProperties properties) {
+    public JdbcSessions(SchemaProperties properties, ObservationRegistry observations) {
         this.properties = properties;
+        this.observations = observations;
     }
 
     @PreDestroy
@@ -41,7 +46,14 @@ public class JdbcSessions {
     public Connection open(ConnectionCredentials rc, boolean readOnly) {
         Connection c;
         try {
-            c = ConnectionTester.open(Credentials.spec(rc), properties.connectTimeoutSeconds());
+            ConnectionSpec spec = Credentials.spec(rc);
+            // each statement a span of the request's trace, with its text (the DDL DataMine wrote)
+            c = DbCalls.open(
+                    observations,
+                    spec.type().name(),
+                    rc.name(),
+                    true,
+                    () -> ConnectionTester.open(spec, properties.connectTimeoutSeconds()));
         } catch (SQLException e) {
             throw unreachable(rc, e);
         } catch (IllegalArgumentException e) {

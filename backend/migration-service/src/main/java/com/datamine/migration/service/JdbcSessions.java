@@ -1,10 +1,13 @@
 package com.datamine.migration.service;
 
 import com.datamine.common.client.ConnectionCredentials;
+import com.datamine.common.observability.DbCalls;
 import com.datamine.common.web.ApiException;
+import com.datamine.dialect.ConnectionSpec;
 import com.datamine.dialect.jdbc.ConnectionTester;
 import com.datamine.migration.config.MigrationProperties;
 
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,9 +28,11 @@ public class JdbcSessions {
     });
 
     private final MigrationProperties properties;
+    private final ObservationRegistry observations;
 
-    public JdbcSessions(MigrationProperties properties) {
+    public JdbcSessions(MigrationProperties properties, ObservationRegistry observations) {
         this.properties = properties;
+        this.observations = observations;
     }
 
     @PreDestroy
@@ -43,7 +48,14 @@ public class JdbcSessions {
      */
     public Connection open(ConnectionCredentials c, boolean readOnly, boolean autoCommit, int networkTimeoutMs)
             throws SQLException {
-        Connection connection = ConnectionTester.open(Credentials.spec(c), properties.connectTimeoutSeconds());
+        ConnectionSpec spec = Credentials.spec(c);
+        // each statement a span of the run's trace, with its text (DataMine writes them)
+        Connection connection = DbCalls.open(
+                observations,
+                spec.type().name(),
+                c.name(),
+                true,
+                () -> ConnectionTester.open(spec, properties.connectTimeoutSeconds()));
         try {
             if (networkTimeoutMs > 0) connection.setNetworkTimeout(abortExecutor, networkTimeoutMs);
         } catch (SQLException | RuntimeException | AbstractMethodError ignored) {

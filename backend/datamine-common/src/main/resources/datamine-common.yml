@@ -27,6 +27,9 @@ datamine:
   # Where scripts/backup.sh has each service copy its H2 database (beside the data folder, not in it).
   backup:
     dir: ${DATAMINE_BACKUP_DIR:${DATAMINE_DATA_DIR:./.runtime/data}/../backups}
+  # Prometheus reads /actuator/prometheus with this token (Authorization: Bearer); without one it is not served.
+  metrics:
+    token: ${DATAMINE_METRICS_TOKEN:}
 
 eureka:
   client:
@@ -74,11 +77,20 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  metrics:
+    tags:
+      # each series names its service, so one Prometheus job can read them all
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      # Every request gets a trace id (in its log lines, error answers and the X-Trace-Id header); this share of
+      # the traces is also sent to the collector of DATAMINE_OTLP_ENDPOINT, when one is set. 1.0: all of them.
+      probability: ${DATAMINE_TRACE_SAMPLING:1.0}
 
 springdoc:
   swagger-ui:

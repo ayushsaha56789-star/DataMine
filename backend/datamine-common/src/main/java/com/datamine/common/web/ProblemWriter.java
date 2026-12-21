@@ -1,5 +1,7 @@
 package com.datamine.common.web;
 
+import com.datamine.common.observability.TraceIds;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
@@ -31,6 +33,8 @@ public class ProblemWriter {
         body.put("status", status.value());
         body.put("detail", detail);
         body.put("instance", request.getRequestURI());
+        String trace = TraceIds.current();
+        if (trace != null) body.put(TraceIds.PROPERTY, trace);
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");

@@ -4,7 +4,7 @@ import { CanActivateFn, Router } from '@angular/router';
 import { catchError, switchMap, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { AuthService, SESSION_PATHS, SILENT, sessionHasEnded } from './auth.service';
-import { problemMessage } from './format';
+import { problemMessage, traceReference } from './format';
 import { ToastService } from './ui.services';
 
 /**
@@ -51,7 +51,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
           } else if (err.status === 429) {
             toast.warn('Slow down', problemMessage(err, 'Too many requests. Wait a moment before trying again.'));
           } else if (err.status >= 500) {
-            toast.error('Server error', problemMessage(err));
+            toast.error('Server error', problemMessage(err), traceReference(err));
           } else if (err.status === 400 && hasFieldErrors(err)) {
             // Forms show field errors next to the fields; a toast would only repeat them.
           } else {

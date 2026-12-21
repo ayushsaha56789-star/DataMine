@@ -142,17 +142,32 @@ const TITLES: Record<number, string> = {
   502: 'Bad Gateway',
   504: 'Gateway Timeout',
 };
+/** A trace id as the services make them (32 hexadecimal digits): each answer's, and each run's reference. */
+function newTraceId(): string {
+  return Array.from({ length: 32 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+}
 function httpError(
   status: number,
   detail: string,
   errors?: Record<string, string>,
   retryAfterSeconds?: number,
 ): HttpErrorResponse {
+  const traceId = newTraceId();
+  const headers: Record<string, string> = { 'X-Trace-Id': traceId };
+  if (retryAfterSeconds) headers['Retry-After'] = String(retryAfterSeconds);
   return new HttpErrorResponse({
     status,
     statusText: TITLES[status] ?? 'Error',
-    headers: retryAfterSeconds ? new HttpHeaders({ 'Retry-After': String(retryAfterSeconds) }) : undefined,
-    error: { type: 'about:blank', title: TITLES[status] ?? 'Error', status, detail, errors, retryAfterSeconds },
+    headers: new HttpHeaders(headers),
+    error: {
+      type: 'about:blank',
+      title: TITLES[status] ?? 'Error',
+      status,
+      detail,
+      errors,
+      retryAfterSeconds,
+      traceId,
+    },
   });
 }
 function fail(status: number, detail: string, errors?: Record<string, string>, retryAfterSeconds?: number): Reply {
@@ -1258,6 +1273,7 @@ function newRun(m: SimMigration, trigger: RunTrigger, by: string | null, run: nu
     tablesCompleted: 0,
     warnings: 0,
     message: null,
+    traceId: newTraceId(),
   };
 }
 /** Copies the migration's state into the record of its current run (created for runs older than the history). */
@@ -1268,6 +1284,8 @@ function syncRun(m: SimMigration): void {
     r = newRun(m, 'MANUAL', m.startedBy);
     runsList().push(r);
   }
+  // a restart is a request of its own: the run takes its trace id, as migration-service does
+  if (r.attempts !== m.attempt) r.traceId = newTraceId();
   const t = totals(m);
   const active = ACTIVE.includes(m.status);
   Object.assign(r, {

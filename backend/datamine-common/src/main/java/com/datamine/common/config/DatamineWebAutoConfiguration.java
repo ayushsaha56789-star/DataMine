@@ -1,5 +1,6 @@
 package com.datamine.common.config;
 
+import com.datamine.common.observability.TraceIdHeaderFilter;
 import com.datamine.common.web.GlobalExceptionHandler;
 
 import io.swagger.v3.oas.models.Components;
@@ -10,9 +11,14 @@ import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
 
-/** Problem-detail error handling and the OpenAPI description (Swagger UI at {@code /swagger-ui.html}). */
+/**
+ * Problem-detail error handling, the trace id on every answer, and the OpenAPI description (Swagger UI at
+ * {@code /swagger-ui.html}).
+ */
 @AutoConfiguration
 public class DatamineWebAutoConfiguration {
 
@@ -20,6 +26,18 @@ public class DatamineWebAutoConfiguration {
     @ConditionalOnMissingBean
     public GlobalExceptionHandler globalExceptionHandler() {
         return new GlobalExceptionHandler();
+    }
+
+    /**
+     * Right after Spring Boot's observation filter ({@code HIGHEST_PRECEDENCE + 1}), which starts the request's span:
+     * before the security filters, so refused requests carry the id too.
+     */
+    @Bean
+    public FilterRegistrationBean<TraceIdHeaderFilter> traceIdHeaderFilter() {
+        FilterRegistrationBean<TraceIdHeaderFilter> registration =
+                new FilterRegistrationBean<>(new TraceIdHeaderFilter());
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 2);
+        return registration;
     }
 
     @Bean

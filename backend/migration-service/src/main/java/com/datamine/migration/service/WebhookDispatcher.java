@@ -3,6 +3,7 @@ package com.datamine.migration.service;
 import com.datamine.common.audit.AuditLogger;
 import com.datamine.common.audit.AuditOutcome;
 import com.datamine.common.crypto.SecretCipher;
+import com.datamine.migration.config.MigrationMetrics;
 import com.datamine.migration.config.NotifyProperties;
 import com.datamine.migration.domain.DeliveryStatus;
 import com.datamine.migration.domain.EventType;
@@ -12,6 +13,7 @@ import com.datamine.migration.repository.NotificationRepository;
 import com.datamine.migration.repository.WebhookDeliveryRepository;
 import com.datamine.migration.repository.WebhookRepository;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -61,6 +63,7 @@ public class WebhookDispatcher implements SmartLifecycle {
     private final NotifyProperties properties;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     private ScheduledExecutorService executor;
     private volatile boolean running;
@@ -78,7 +81,8 @@ public class WebhookDispatcher implements SmartLifecycle {
             AuditLogger audit,
             NotifyProperties properties,
             PlatformTransactionManager transactionManager,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters) {
         this.deliveries = deliveries;
         this.webhooks = webhooks;
         this.notifications = notifications;
@@ -91,6 +95,7 @@ public class WebhookDispatcher implements SmartLifecycle {
         this.properties = properties;
         this.tx = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.meters = meters;
     }
 
     // ------------------------------------------------------------------ lifecycle
@@ -212,6 +217,10 @@ public class WebhookDispatcher implements SmartLifecycle {
             d.attempted(at, r.tookMs(), r.status(), r.error(), r.ok(), r.ok() ? null : retryAt(d, r, at, mayRetry));
             return deliveries.save(d);
         });
+        if (mayRetry && done.getEventType() != EventType.WEBHOOK_TEST) {
+            // for Prometheus: each attempt, as the delivery stands after it (delivered, retrying or failed)
+            MigrationMetrics.webhookAttempts(meters, done.getStatus()).increment();
+        }
         if (mayRetry && done.isFinished() && done.getEventType() != EventType.WEBHOOK_TEST) {
             counted(done, at);
         }

@@ -43,6 +43,10 @@ public class TlsEnvironmentPostProcessor implements EnvironmentPostProcessor, Or
     static final String HOSTS_VARIABLE = "DATAMINE_TLS_HOSTS";
     static final String INTERNAL_HOSTS_VARIABLE = "DATAMINE_INTERNAL_TLS_HOSTS";
     static final String FOLDER_VARIABLE = "DATAMINE_TLS_DIR";
+
+    /** True in the discovery server, which leaves encryption in transit alone. */
+    static final String REGISTRY = "datamine.tls.registry";
+
     static final String DEFAULT_HOSTS = "localhost,127.0.0.1";
     static final String PROPERTY_SOURCE = "datamineTls";
 
@@ -72,6 +76,8 @@ public class TlsEnvironmentPostProcessor implements EnvironmentPostProcessor, Or
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        // the registry answers HTTP whatever the setting (datamine.tls.registry): the services register over it
+        if (environment.getProperty(REGISTRY, Boolean.class, false)) return;
         boolean edge = on(environment, EDGE_VARIABLE);
         boolean internal = on(environment, INTERNAL_VARIABLE);
         if (!edge && !internal) return;

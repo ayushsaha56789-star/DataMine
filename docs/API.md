@@ -11,10 +11,14 @@ looked at, so an expired one sent along does no harm.
 Conventions
 
 * JSON everywhere, timestamps are ISO-8601 instants (`"2026-12-10T14:03:11.120Z"`).
-* Errors are RFC 7807 problem details:
-  `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" } }`
+* <a id="errors"></a>Errors are RFC 7807 problem details:
+  `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" }, "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }`
   (`errors` only on validation failures). 401 = not signed in, token expired, or its session ended (renew it, below);
   403 = missing permission, or a password to choose first (below).
+* Every answer carries the trace id of its request in `X-Trace-Id` (1.2), errors in `traceId` as well: the reference
+  the UI shows with an error, to find the request in the logs and the traces
+  ([SETUP.md](SETUP.md#observability)). A request with a W3C `traceparent` header is continued in that trace. An
+  unexpected error (500) says only that it happened, and gives the trace id as its reference.
 * `429` = too many requests or sign-in attempts: wait the seconds in the `Retry-After` header (also
   `retryAfterSeconds` in the body), then send it again. Nothing was done.
   The gateway answers 503 with a readable `detail` (e.g. "connection-service is not running ...") when the service
@@ -700,11 +704,14 @@ switches schedules off for that instance):
 { "id": 63, "run": 1, "attempts": 1, "trigger": "SCHEDULE", "startedBy": "admin",
   "startedAt": "2026-12-17T09:14:01.53Z", "endedAt": "2026-12-17T09:14:02.00Z", "durationMs": 397,
   "outcome": "COMPLETED", "rowsRead": 2000, "rowsWritten": 2000, "rowsInserted": 2000, "rowsUpdated": 0,
-  "rowsSkipped": 0, "tables": 1, "tablesCompleted": 1, "warnings": 0, "message": null }
+  "rowsSkipped": 0, "tables": 1, "tablesCompleted": 1, "warnings": 0, "message": null,
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736" }
 ```
 `trigger`: `MANUAL | SCHEDULE`. `outcome`: `RUNNING`, `COMPLETED`, `COMPLETED_WITH_WARNINGS`, `FAILED`, `STOPPED`,
 or `SKIPPED` and `NOT_STARTED` (then `run` is null and `message` says why). A restart updates the same line
-(`attempts` + 1). Migrations that ran before 1.1 start their history with their latest run.
+(`attempts` + 1, and the `traceId` of the restart). Migrations that ran before 1.1 start their history with their
+latest run. `traceId` (1.2): the trace of the request that started the run, or of the schedule's check; the run's
+job, steps and database calls are in that trace ([SETUP.md](SETUP.md#observability)); null for runs before 1.2.
 
 `MigrationRequest`
 ```json
@@ -1052,6 +1059,16 @@ started.
 `trigger`: `schedule` (each night), `start` (10 minutes after the service started) or `admin`. A rule that fails has
 `error` and keeps what it removed until then; the other rules go on. `409` while a clean-up runs already. A clean-up
 that removed something is audited `RETENTION_CLEANUP`.
+
+---
+
+## Metrics for Prometheus — every service, the metrics token
+
+`GET /actuator/prometheus` on each service (discovery 8761, gateway 8080, auth 8081, connection 8082, schema 8083,
+migration 8084; not through the UI's address) with `Authorization: Bearer <DATAMINE_METRICS_TOKEN>`: the metrics in
+Prometheus's text format, each with the service in `application`. 401 with `WWW-Authenticate: Bearer realm="metrics"`
+without the token or with another one (a sign-in token included); 404 when DataMine runs without a metrics token. The
+metrics DataMine adds are listed in [SETUP.md](SETUP.md#observability). `/actuator/health` stays open, as before.
 
 ---
 

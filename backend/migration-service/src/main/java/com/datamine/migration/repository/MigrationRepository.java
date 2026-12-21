@@ -66,6 +66,10 @@ public interface MigrationRepository extends JpaRepository<Migration, Long>, Jpa
     @Query("update Migration m set m.pendingKeysJson = :json where m.id = :id")
     int setPendingKeys(@Param("id") Long id, @Param("json") String json);
 
+    /** How many migrations are in each status (for the metrics). */
+    @Query("select m.status, count(m) from Migration m group by m.status")
+    List<Object[]> countByStatus();
+
     @Modifying(clearAutomatically = true)
     @Transactional
     @Query("update Migration m set m.warnings = m.warnings + :count where m.id = :id")

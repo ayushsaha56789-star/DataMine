@@ -12,9 +12,19 @@
     <name>DataMine discovery server (Eureka)</name>
 
     <dependencies>
+        <!-- The metrics token and the log format (DATAMINE_METRICS_TOKEN, DATAMINE_LOG_FORMAT); no secrets, no HTTPS. -->
+        <dependency>
+            <groupId>com.datamine</groupId>
+            <artifactId>datamine-keys</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-netflix-eureka-server</artifactId>
+        </dependency>
+        <!-- Metrics for Prometheus (/actuator/prometheus, with DATAMINE_METRICS_TOKEN): the registry has no traces. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

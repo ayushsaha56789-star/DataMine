@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: api-gateway
+  reactor:
+    # the trace id in the gateway's log lines too: Reactor carries the request's trace from operator to operator
+    context-propagation: auto
   cloud:
     loadbalancer:
       cache:
@@ -85,6 +88,9 @@ datamine:
     # the answer is 429 with Retry-After. 0: no limit. Counted in the gateway's memory: each gateway counts its own.
     sign-in-limit: ${DATAMINE_SIGN_IN_LIMIT:20}
     request-limit: ${DATAMINE_REQUEST_LIMIT:1200}
+  # Prometheus reads /actuator/prometheus with this token (Authorization: Bearer); without one it is not served.
+  metrics:
+    token: ${DATAMINE_METRICS_TOKEN:}
 
 eureka:
   client:
@@ -101,4 +107,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      # Every request gets a trace id (passed on to the services, in the X-Trace-Id header and the gateway's error
+      # answers); this share of the traces is also sent to DATAMINE_OTLP_ENDPOINT, when it is set. 1.0: all of them.
+      probability: ${DATAMINE_TRACE_SAMPLING:1.0}

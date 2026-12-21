@@ -4,6 +4,8 @@ import com.datamine.common.audit.AuditLogger;
 import com.datamine.common.audit.AuditOutcome;
 import com.datamine.common.web.ApiException;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -68,6 +70,7 @@ public class Retention implements SmartLifecycle {
     private volatile RetentionRun last;
     private volatile Instant next;
     private ScheduledExecutorService timer;
+    private volatile MeterRegistry meters;
 
     public Retention(
             DataSource dataSource,
@@ -82,6 +85,12 @@ public class Retention implements SmartLifecycle {
         this.service = service;
         this.audit = audit;
         this.clock = clock;
+    }
+
+    /** Counts what the clean-ups remove, for Prometheus ({@code datamine_retention_removed_total}). */
+    public Retention countedIn(MeterRegistry meters) {
+        this.meters = meters;
+        return this;
     }
 
     public RetentionSettings settings() {
@@ -170,6 +179,14 @@ public class Retention implements SmartLifecycle {
             }
         }
         long total = removed.values().stream().mapToLong(Long::longValue).sum();
+        MeterRegistry registry = meters;
+        if (registry != null) {
+            Counter.builder("datamine.retention.removed")
+                    .description("Records the clean-ups archived and removed, by rule")
+                    .tag("rule", rule.name())
+                    .register(registry)
+                    .increment(total);
+        }
         String file = archive != null && archive.rows() > 0
                 ? settings.archiveDir()
                         .resolve(service)

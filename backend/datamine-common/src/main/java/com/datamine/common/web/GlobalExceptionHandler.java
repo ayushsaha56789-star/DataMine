@@ -1,5 +1,7 @@
 package com.datamine.common.web;
 
+import com.datamine.common.observability.TraceIds;
+
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -79,7 +81,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex, HttpServletRequest request) {
-        String reference = UUID.randomUUID().toString().substring(0, 8);
+        // the trace id: in the answer (traceId) and in each log line of this request, so the log finds the details
+        String trace = TraceIds.current();
+        String reference = trace != null ? trace : UUID.randomUUID().toString().substring(0, 8);
         log.error("Unexpected error (reference {})", reference, ex);
         return problem(
                 HttpStatus.INTERNAL_SERVER_ERROR,
@@ -128,6 +132,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static ProblemDetail complete(ProblemDetail problem, String path) {
         if (problem.getType() == null) problem.setType(ABOUT_BLANK);
+        String trace = TraceIds.current();
+        if (trace != null) problem.setProperty(TraceIds.PROPERTY, trace);
         if (problem.getInstance() == null && path != null) {
             try {
                 problem.setInstance(URI.create(path));

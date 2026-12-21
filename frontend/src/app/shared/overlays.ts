@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ConfirmService, ToastService } from '../core/ui.services';
 import { AutofocusDirective } from './directives';
 import { Icon } from './ui';
+import { TraceRef } from './trace-ref';
 
 /**
  * Slide-over drawer. Render it inside an @if in the parent:
@@ -82,7 +83,7 @@ export class Drawer {
 /** Bottom-right toast stack. */
 @Component({
   selector: 'dm-toasts',
-  imports: [Icon, RouterLink],
+  imports: [Icon, RouterLink, TraceRef],
   template: `
     <div class="stack" aria-live="polite">
       @for (t of toast.toasts(); track t.id) {
@@ -104,9 +105,14 @@ export class Drawer {
                 {{ a.label }} <dm-icon name="arrow_forward" [size]="15" />
               </a>
             }
+            @if (t.reference) {
+              <dm-trace-ref class="toast-ref" [id]="t.reference" />
+            }
           </div>
           <button class="icon-btn" (click)="toast.dismiss(t.id)" aria-label="Dismiss"><dm-icon name="close" /></button>
-          <span class="timer"></span>
+          @if (t.timeout > 0) {
+            <span class="timer" [style.animation-duration.ms]="t.timeout"></span>
+          }
         </div>
       }
     </div>
@@ -157,6 +163,10 @@ export class Drawer {
     .toast-link:hover {
       text-decoration: underline;
     }
+    .toast-ref {
+      display: block;
+      margin-top: 8px;
+    }
     .ti {
       display: grid;
       place-items: center;
@@ -193,11 +203,9 @@ export class Drawer {
       opacity: 0.7;
     }
     .error .timer {
-      animation-duration: 6.5s;
       background: var(--danger);
     }
     .warning .timer {
-      animation-duration: 5.5s;
       background: var(--warning);
     }
     @keyframes drain {

@@ -32,6 +32,8 @@ import com.datamine.schema.dto.SchemaDtos.SyncPlanDto;
 import com.datamine.schema.dto.SchemaDtos.SyncRequest;
 import com.datamine.schema.repository.SyncRunRepository;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Service;
 
 import java.sql.Connection;
@@ -61,6 +63,7 @@ public class SyncService {
     private final SchemaProperties properties;
     private final AuditLogger audit;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     public SyncService(
             ConnectionDirectory directory,
@@ -69,7 +72,8 @@ public class SyncService {
             SyncRunRepository runs,
             SchemaProperties properties,
             AuditLogger audit,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters) {
         this.directory = directory;
         this.sessions = sessions;
         this.rules = rules;
@@ -77,6 +81,7 @@ public class SyncService {
         this.properties = properties;
         this.audit = audit;
         this.clock = clock;
+        this.meters = meters;
     }
 
     /** A plan and what it was made from. */
@@ -182,6 +187,11 @@ public class SyncService {
                 + run.getSkipped() + " skipped";
         if (run.getStatus() == RunStatus.SUCCESS) audit.success("SCHEMA_APPLY", target, details);
         else audit.failure("SCHEMA_APPLY", target, details);
+        Counter.builder("datamine.schema.applies")
+                .description("Schema syncs applied to a target database, by outcome")
+                .tag("outcome", run.getStatus().name().toLowerCase(Locale.ROOT))
+                .register(meters)
+                .increment();
 
         List<StatementResult> results = run.getStatements().stream()
                 .map(s -> new StatementResult(s.getTable(), s.getSql(), s.isSuccess(), s.getError(), s.getDurationMs()))

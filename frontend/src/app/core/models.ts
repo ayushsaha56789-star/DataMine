@@ -40,6 +40,8 @@ export interface ProblemDetail {
   detail?: string;
   instance?: string;
   errors?: Record<string, string>;
+  /** The request's trace: the reference to look it up by in DataMine's logs and in a trace viewer. */
+  traceId?: string;
 }
 
 // ── Auth ──────────────────────────────────────────────────────
@@ -966,6 +968,8 @@ export interface RunRecord {
   tablesCompleted: number;
   warnings: number;
   message: string | null;
+  /** The trace of the click (or schedule) that started the run's latest attempt. */
+  traceId?: string | null;
 }
 
 export type LogLevel = 'INFO' | 'WARN' | 'ERROR';

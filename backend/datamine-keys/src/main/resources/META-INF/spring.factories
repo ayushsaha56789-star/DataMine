@@ -1,4 +1,5 @@
 org.springframework.boot.EnvironmentPostProcessor=\
+com.datamine.keys.ObservabilityEnvironmentPostProcessor,\
 com.datamine.keys.SecretsEnvironmentPostProcessor,\
 com.datamine.keys.TlsEnvironmentPostProcessor
 

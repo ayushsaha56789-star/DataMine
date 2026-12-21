@@ -15,9 +15,12 @@ import com.datamine.migration.domain.LoadMode;
 import com.datamine.migration.domain.TableStatus;
 import com.datamine.migration.domain.TableTask;
 import com.datamine.migration.repository.TableTaskRepository;
+import com.datamine.migration.service.Credentials;
 import com.datamine.migration.service.JdbcSessions;
 import com.datamine.migration.service.MigrationLogger;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.ExitStatus;
 import org.springframework.batch.core.listener.SkipListener;
@@ -75,6 +78,8 @@ final class TableCopy implements StepExecutionListener {
     private final MigrationLogger logger;
     private final MigrationProperties properties;
     private final Clock clock;
+    /** Rows written to the targets, for Prometheus: rate() of it is rows a second. */
+    private final Counter copied;
 
     private final AtomicLong read = new AtomicLong();
     private final AtomicLong written = new AtomicLong();
@@ -93,7 +98,8 @@ final class TableCopy implements StepExecutionListener {
             TableTaskRepository tables,
             MigrationLogger logger,
             MigrationProperties properties,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters) {
         this.ctx = ctx;
         this.task = task;
         this.sessions = sessions;
@@ -101,6 +107,11 @@ final class TableCopy implements StepExecutionListener {
         this.logger = logger;
         this.properties = properties;
         this.clock = clock;
+        this.copied = Counter.builder("datamine.rows.copied")
+                .description("Rows written to target databases (inserted or updated), by source and target engine")
+                .tag("source", Credentials.type(ctx.source()).name().toLowerCase(Locale.ROOT))
+                .tag("target", Credentials.type(ctx.target()).name().toLowerCase(Locale.ROOT))
+                .register(meters);
     }
 
     private boolean upserting() {
@@ -506,6 +517,7 @@ final class TableCopy implements StepExecutionListener {
             }
             written.addAndGet(chunk.size());
             updated.addAndGet(chunk.size() - inserted);
+            copied.increment(chunk.size());
             saveProgress(false);
         }
 

@@ -78,7 +78,7 @@ class UpgradeTest {
                             "select \"version\" from \"flyway_schema_history\""
                                     + " where \"success\" and \"version\" is not null order by \"installed_rank\"",
                             String.class))
-                    .containsExactly("0", "1", "1.1");
+                    .containsExactly("0", "1", "1.1", "2");
             boolean from10 = version.equals("1.0.1");
 
             // the old rows, read through Hibernate

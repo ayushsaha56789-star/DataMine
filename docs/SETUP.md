@@ -456,6 +456,91 @@ makes a backup on every push, on Linux, macOS, Windows and in Docker (where ever
 restore), and checks that what came before the backup is back and what came after is not. Try a restore yourself
 once, too.
 
+## Observability
+
+DataMine tells how it is doing in three ways (logs, metrics, traces), and the trace id of a request leads from one to
+the others.
+
+**The reference.** Every answer of the API carries the trace id of its request in the `X-Trace-Id` header, and an
+error's body in `traceId` ([API](API.md#errors)). When something fails on the server, the UI shows it as the error's
+**reference**, with a button to copy it, and each run in a migration's history has the reference of the request that
+started it. Whoever runs DataMine finds the request with it in the logs and in the traces. A request that comes with a
+W3C `traceparent` header (from a tool of your own) is continued in that trace.
+
+**Logs.** Each line names its service, the trace id and the span id (`[migration-service,4bf92f35…,00f067aa…]`).
+`DATAMINE_LOG_FORMAT=json` writes JSON lines instead (Elastic Common Schema, with `traceId` and `spanId`), for Loki,
+Elasticsearch, Splunk or any tool that reads them; `logstash` and `gelf` are the other formats, `text` the default.
+
+**Metrics.** Each service serves its metrics for Prometheus at `/actuator/prometheus`, only to whoever sends the
+metrics token: `Authorization: Bearer <DATAMINE_METRICS_TOKEN>`. Make one with `openssl rand -hex 32` (16 characters
+at least) and put it in `.env`; without it the metrics are not served (404), and a sign-in token is never accepted
+there. The ports: discovery 8761, gateway 8080, auth 8081, connection 8082, schema 8083, migration 8084 (with the
+scripts, on this computer). Each metric names its service in `application`. Beside the JVM, HTTP and connection pool
+metrics, DataMine's own:
+
+| Metric | What |
+|---|---|
+| `datamine_migration_runs_total{outcome, trigger}` | Runs that ended (each attempt): completed, completed_with_warnings, stopped or failed; started by hand (manual) or by a schedule |
+| `datamine_migrations{status}` | Migrations in each status |
+| `datamine_rows_copied_total{source, target}` | Rows written to target databases, by engine |
+| `datamine_db_seconds{db_system, db_operation, error}` | Calls to the databases DataMine migrates and queries (not its own): connecting, reading, writing, changing tables |
+| `datamine_compares_total{outcome}`, `datamine_compare_differences_total` | Data compares, and the differences they found |
+| `datamine_queries_total{outcome, db_system}` | SQL workspace queries |
+| `datamine_schema_applies_total{outcome}` | Schema syncs applied |
+| `datamine_webhook_attempts_total{outcome}` | Attempts to deliver webhook messages: delivered, retrying or failed |
+| `datamine_sign_in_failures_total{reason}` | Refused sign-ins: wrong_password, unknown_user, disabled, waiting |
+| `datamine_retention_removed_total{rule}` | Records the clean-ups removed |
+
+**Traces.** With `DATAMINE_OTLP_ENDPOINT` set to an OpenTelemetry collector (OTLP over HTTP, `http://collector:4318`),
+the gateway and the services send a trace of each request: the gateway, the service, its calls to other services, a
+migration's job and steps in the background, and each call to a database (connect, select, insert…, with the
+statement for migrations and schema syncs; never with the SQL workspace's queries, whose values may be private).
+`DATAMINE_TRACE_SAMPLING` is the share of requests traced (1.0: all). Without an endpoint the trace ids are made and
+shown all the same; nothing is sent.
+
+**With Docker: Prometheus, Grafana and Jaeger.** `compose.observability.yml` adds them:
+
+```bash
+openssl rand -hex 32        # into .env: DATAMINE_METRICS_TOKEN=…
+docker compose -f compose.yml -f compose.observability.yml up -d --build
+```
+
+| | Address | |
+|---|---|---|
+| Grafana | http://localhost:3000 | `admin` and `DATAMINE_GRAFANA_PASSWORD` (with the default, `admin`, Grafana asks for a new password at the first sign-in). The DataMine dashboard: the services, the alerts firing, requests, errors, answer times, migrations, rows copied, database calls, sign-ins, webhooks, memory |
+| Jaeger | http://localhost:16686 | The traces: paste a reference in the search box at the top |
+| Prometheus | http://localhost:9090 | The metrics, and the alerts |
+
+The three are on this computer only (`DATAMINE_GRAFANA_PORT`, `DATAMINE_JAEGER_PORT`, `DATAMINE_PROMETHEUS_PORT`, like
+`DATAMINE_GATEWAY_PORT`). `COMPOSE_FILE=compose.yml:compose.observability.yml` in `.env` (with `;` on Windows) makes
+every `docker compose` command use both files. Prometheus keeps 15 days (`DATAMINE_METRICS_KEEP`); Jaeger keeps the
+traces in memory, until it restarts. With `DATAMINE_INTERNAL_TLS=on` Prometheus reads the services over HTTPS, checking
+them against the installation's certificate authority, and does not read the registry, which answers HTTP only: the
+token never travels unencrypted.
+
+The alerts (`docker/observability/prometheus/alerts.yml`):
+
+| Alert | When |
+|---|---|
+| `DataMineServiceDown` | Prometheus has not been able to read a service for a minute |
+| `DataMineMigrationFailed` | A migration run failed in the last 10 minutes |
+| `DataMineServerErrors` | More than 5% of a service's requests have failed with a server error for 5 minutes |
+| `DataMineSignInFailures` | More than 50 wrong passwords or unknown users in 15 minutes |
+| `DataMineWebhooksFailing` | A webhook message was given up in the last 30 minutes |
+
+They show in Prometheus and on the dashboard. To be told by mail, Slack or a pager, add an Alertmanager and an
+`alerting:` section to the configuration that `docker/observability/prometheus/start.sh` writes.
+
+**Your own tools.** Prometheus elsewhere: a scrape job with `metrics_path: /actuator/prometheus` and
+`authorization: { credentials_file: <a file with the token> }`, over HTTPS with `ca.crt` when the services use it.
+Traces: `DATAMINE_OTLP_ENDPOINT` to your collector, or to Tempo, Jaeger, Honeycomb, Datadog… (OTLP over HTTP). Logs:
+`DATAMINE_LOG_FORMAT=json` and your log shipper.
+
+CI checks on every push, with the scripts (JSON logs) and in Docker, over HTTP and then HTTPS: the metrics only with
+the token, the reference in answers and errors, a failed run's reference in its history, its log lines and its trace
+(the gateway, migration-service and the failed connection), the alert it raises, and the dashboard's data sources;
+and, in a recording of the network, that the token never crosses it unencrypted.
+
 ## Upgrading
 
 First **back up DataMine** ([Backups and restore](#backups-and-restore)): `scripts/backup.sh` (Windows:
@@ -558,13 +643,14 @@ first start and about 4 GB of memory.
 | What | How |
 |---|---|
 | Backend unit and integration tests (about 300) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
-| UI unit and component tests (167, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
+| UI unit and component tests (170, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
 | Backend tests against a real PostgreSQL too | set `DATAMINE_IT_PG_HOST`, `DATAMINE_IT_PG_PORT`, `DATAMINE_IT_PG_DB`, `DATAMINE_IT_PG_USER`, `DATAMINE_IT_PG_PASSWORD` (e.g. the sample: `localhost`, `55432`, `sample`, `datamine`, `DataMine2026`), then `./mvnw verify` |
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
 | Sign-in sessions through the API | `node tests/sessions.mjs` (DataMine running; about a minute) |
 | Passwords and sign-in protection | `node tests/passwords.mjs` (DataMine running; about 15 seconds) |
 | Security headers, and HTTPS when the address is `https://` | `node tests/headers.mjs` (DataMine running; a few seconds) |
 | The clean-ups of old records | `node tests/retention.mjs` (DataMine running; a few seconds) |
+| Metrics, trace ids and logs | `DATAMINE_METRICS_TOKEN=… node tests/observability.mjs --logs .runtime/logs` (DataMine started with the same token; `--logs docker --stack` with `compose.observability.yml`) |
 | A backup and its restore | `node tests/backup.mjs mark before`, `scripts/backup.sh`, `… mark after`, stop, `scripts/restore.sh latest`, start, `… check before after` ([tests/README.md](../tests/README.md)) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |
 | Screenshot tour (demo mode) | `cd tests && npm run shots` |

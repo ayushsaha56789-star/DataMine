@@ -143,6 +143,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .ref {
+    display: block;
+    margin-top: 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

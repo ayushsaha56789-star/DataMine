@@ -103,6 +103,9 @@ jobs:
       # The first administrator's password (a test value). With the built-in one, DataMine asks for a new password
       # at the first sign-in before anything else works, and the tests stop there.
       DATAMINE_ADMIN_PASSWORD: test-only-ci-Admin-1
+      # Observability (a test value): the metrics for Prometheus need this token; the services log JSON lines.
+      DATAMINE_METRICS_TOKEN: test-only-ci-metrics-token-0123456789
+      DATAMINE_LOG_FORMAT: json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -141,6 +144,8 @@ jobs:
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
       - name: Clean-ups of old records through the API
         run: .github/scripts/noted.sh "Retention" node tests/retention.mjs
+      - name: Metrics, trace ids and JSON logs
+        run: .github/scripts/noted.sh "Observability" node tests/observability.mjs --logs .runtime/logs
       - name: Security headers of the UI and the API
         run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
       - name: Browser test (91 checks, under the UI's Content-Security-Policy)
@@ -201,6 +206,10 @@ jobs:
       # The first administrator's password (a test value). With the built-in one, DataMine asks for a new password
       # at the first sign-in before anything else works, and the tests stop there.
       DATAMINE_ADMIN_PASSWORD: test-only-ci-Admin-1
+      # With Prometheus, Grafana and Jaeger (compose.observability.yml), for every docker compose command; test values.
+      COMPOSE_FILE: compose.yml:compose.observability.yml
+      DATAMINE_METRICS_TOKEN: test-only-ci-metrics-token-0123456789
+      DATAMINE_GRAFANA_PASSWORD: test-only-ci-Grafana-1
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -208,7 +217,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: tests/package-lock.json
-      - name: Build the images and start the platform
+      - name: Build the images and start the platform, with Prometheus, Grafana and Jaeger
         run: .github/scripts/noted.sh "docker compose up" docker compose up -d --build --wait --wait-timeout 900
       - name: Sample PostgreSQL in Docker
         run: >-
@@ -243,15 +252,22 @@ jobs:
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
       - name: Clean-ups of old records through the API (on PostgreSQL)
         run: .github/scripts/noted.sh "Retention" node tests/retention.mjs
+      # The gateway and the registry are the services published on this computer.
+      - name: Metrics, traces, logs, alerts and the dashboard (Prometheus, Jaeger, Grafana)
+        env:
+          SAMPLE_HOST: host.docker.internal
+          DATAMINE_METRICS_AT: http://localhost:8761,http://localhost:8080
+        run: .github/scripts/noted.sh "Observability" node tests/observability.mjs --logs docker --stack
       - name: Security headers of the UI and the API
         run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
       - name: Over plain HTTP a recording of the traffic shows the secrets (so the check over HTTPS can tell)
         run: |
           .github/scripts/noted.sh "Recording" .github/scripts/wire.sh start plain.pcap
           .github/scripts/noted.sh "Smoke test while recording" node tests/smoke.mjs
+          curl -fsS -o /dev/null -H "Authorization: Bearer $DATAMINE_METRICS_TOKEN" http://localhost:8080/actuator/prometheus
           .github/scripts/noted.sh "Recording" .github/scripts/wire.sh stop plain.pcap
           .github/scripts/noted.sh "Plain HTTP" .github/scripts/wire.sh some plain.pcap "a sign-in token=Bearer ey" \
-            "the administrator's password=$DATAMINE_ADMIN_PASSWORD"
+            "the administrator's password=$DATAMINE_ADMIN_PASSWORD" "the metrics token=$DATAMINE_METRICS_TOKEN"
       - name: Browser test (91 checks, under the UI's Content-Security-Policy)
         working-directory: tests
         env:
@@ -301,6 +317,9 @@ jobs:
           .github/scripts/noted.sh "Sessions over HTTPS" node tests/sessions.mjs
           .github/scripts/noted.sh "Passwords over HTTPS" node tests/passwords.mjs
           .github/scripts/noted.sh "Cross-engine over HTTPS" node tests/cross-engine.mjs --engines postgresql --require
+          # Prometheus reads the services over HTTPS (not the registry, which answers HTTP only), the test the gateway
+          DATAMINE_METRICS_AT="$DATAMINE_GATEWAY" .github/scripts/noted.sh "Observability over HTTPS" \
+            node tests/observability.mjs --logs docker --stack
           .github/scripts/noted.sh "Recording" .github/scripts/wire.sh stop tls.pcap
           # the recording has the containers' network: the services' registry stays plain HTTP (no credentials)
           .github/scripts/noted.sh "Registry" .github/scripts/wire.sh some tls.pcap \
@@ -308,7 +327,7 @@ jobs:
           .github/scripts/noted.sh "Over HTTPS" .github/scripts/wire.sh none tls.pcap "a sign-in token=Bearer ey" \
             "the session cookie=datamine_session=" "the administrator's password=$DATAMINE_ADMIN_PASSWORD" \
             "the services' internal key=$key" "a saved database password=DataMine2026" \
-            "a password the tests chose=Given-"
+            "a password the tests chose=Given-" "the metrics token=$DATAMINE_METRICS_TOKEN"
       - name: Container logs
         if: failure()
         run: |

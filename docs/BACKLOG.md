@@ -25,7 +25,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 1.6 | ✅ Sign-in rate limiting instead of account locks (done in 1.2, phase 19) | P1 | S–M |
 | 1.7 | ✅ TLS everywhere and security headers (done in 1.2, phase 20) | P1 | M |
 | 1.8 | ✅ Retention and backups (audit trail, migration logs, platform database) (done in 1.2, phase 21) | P1 | S–M |
-| 1.9 | Observability: metrics, tracing, structured logs, alerts (planned in 1.2, phase 22) | P1 | M |
+| 1.9 | ✅ Observability: metrics, tracing, structured logs, alerts (done in 1.2, phase 22) | P1 | M |
 | 2.1 | Highly available migration runner | P2 | L |
 | 2.2 | Faster copies: split big tables, native bulk loading | P2 | L |
 | 2.3 | Consistent reads for tables without a primary key | P2 | M |
@@ -53,7 +53,7 @@ Suggested releases:
 * **1.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): productivity. 3.3 and 3.4, 2.4 as a row-by-row
   comparison, and new work: insert-or-update and incremental copies (a first step towards 3.7, done in phase 9),
   a read-only SQL workspace (done in phase 13), search, bulk actions, shortcuts and reports (done in phase 14).
-* **1.2** (in progress, see [PLAN.md](PLAN.md) section 5): 1.2 to 1.9 and 4.1, ready for a shared environment,
+* **1.2** (in progress, all eight phases done, see [PLAN.md](PLAN.md) section 5): 1.2 to 1.9 and 4.1, ready for a shared environment,
   as phases 15 to 22.
 * **1.3**: the rest of section 2 and 4.2 to 4.5 (scale, reliability).
 * **2.0**: the rest of section 3, chosen by what users ask for.
@@ -300,6 +300,17 @@ services, and the logs are plain text.
   compose file.
 
 **Done when.** A failed migration raises an alert and can be followed from the UI click to the database call.
+
+**Status: done in 1.2, phase 22.** Every service serves its metrics for Prometheus only with a metrics token
+(`DATAMINE_METRICS_TOKEN`), DataMine's own included (runs by outcome, migrations by status, rows copied, calls to the
+migrated databases, compares, queries, schema applies, webhook attempts, refused sign-ins, clean-ups). Micrometer
+Tracing with OpenTelemetry follows a request from the gateway through the services into a migration's job, its
+steps and each database call, and sends it to an OTLP collector (`DATAMINE_OTLP_ENDPOINT`). The trace id is in
+every log line (JSON with `DATAMINE_LOG_FORMAT=json`), in each answer (`X-Trace-Id`) and error (`traceId`), in the
+UI as the reference of an error, and in each run of a migration's history. `compose.observability.yml` adds
+Prometheus with the alert rules (a service down, a migration failed, the error rate, failed sign-ins, webhooks
+given up), Grafana with a DataMine dashboard, and Jaeger. CI fails a migration and finds its alert in Prometheus and
+its trace in Jaeger, from the request that started it to the database call that failed.
 
 ## 2. Scale and reliability
 

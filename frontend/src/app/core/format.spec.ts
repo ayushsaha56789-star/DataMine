@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import {
   avatarGradient,
   cellText,
@@ -8,6 +8,7 @@ import {
   duration,
   fieldErrors,
   initials,
+  traceReference,
   knownZone,
   mark,
   num,
@@ -158,6 +159,21 @@ describe('error messages', () => {
     expect(problemMessage(problem(502, 'The gateway is starting'))).toBe('The gateway is starting');
     expect(problemMessage(problem(0, null))).toBe('Cannot reach the server.');
     expect(problemMessage(problem(500, '<html>' + 'x'.repeat(400), 'Server Error'))).toBe('500 Server Error');
+  });
+
+  it('finds the reference of a failed request in its answer, else in its header', () => {
+    const trace = '4bf92f3577b34da6a3ce929d0e0e4736';
+    expect(traceReference(problem(500, { detail: 'Boom', traceId: trace }))).toBe(trace);
+    const header = new HttpErrorResponse({
+      status: 502,
+      error: '<html>Bad gateway</html>',
+      headers: new HttpHeaders({ 'X-Trace-Id': trace }),
+    });
+    expect(traceReference(header)).toBe(trace);
+    // nothing that is not a trace id, and nothing without a request
+    expect(traceReference(problem(500, { detail: 'Boom', traceId: '<script>' }))).toBeNull();
+    expect(traceReference(problem(500, { detail: 'Boom' }))).toBeNull();
+    expect(traceReference(new Error('Boom'))).toBeNull();
   });
 
   it('falls back to the error or the default', () => {

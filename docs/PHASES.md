@@ -1959,3 +1959,104 @@ archive and the backup and restore steps in [SETUP.md](SETUP.md#retention-and-ar
   * Docker's backups use `pg_dump` in a container of the same `postgres` image as the database, rather than a tool
     on the host: the same on every system, and nothing to install.
   * The archive stays out of the restore: it holds what was removed on purpose, and backups keep every file of it.
+
+## Phase 22 — Observability (21 December 2026)
+The last phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.9): metrics for Prometheus, one trace from
+the gateway to the database call, the trace id in logs, answers, errors and runs, JSON logs, and an optional
+Prometheus, Grafana and Jaeger with alerts. The user's side and the upgrade notes are in
+[CHANGELOG.md](../CHANGELOG.md); the settings, the metrics, the alerts and the Docker stack in
+[SETUP.md](SETUP.md#observability). New settings, none needed: `DATAMINE_METRICS_TOKEN`, `DATAMINE_LOG_FORMAT`,
+`DATAMINE_OTLP_ENDPOINT`, `DATAMINE_TRACE_SAMPLING`, and for `compose.observability.yml` `DATAMINE_GRAFANA_PASSWORD`,
+`DATAMINE_METRICS_KEEP` and the three ports.
+* **Dependencies**: `micrometer-registry-prometheus` and `spring-boot-starter-opentelemetry` in datamine-common and
+  the gateway, without `micrometer-registry-otlp` (it would push metrics to `localhost:4318` by default) and with the
+  JDK's HTTP client to send traces instead of OkHttp; the registry gets the Prometheus registry and datamine-keys.
+* **datamine-keys**:
+  * `MetricsToken`: the token (16 characters at least, or the service stops and says how to make one), compared in
+    constant time, `Bearer` in any case; and the texts of the 401 and the 404.
+  * `ObservabilityEnvironmentPostProcessor`: `DATAMINE_LOG_FORMAT` (`text`, `json` = ECS, `logstash`, `gelf`; anything
+    else stops the service with the values it takes) to `logging.structured.format.console`, and
+    `DATAMINE_OTLP_ENDPOINT` (an `http(s)` address with a host; `/v1/traces` added to a bare address) to Boot's OTLP
+    exporter, set only when there is one: Boot makes an exporter for the property even when it is empty.
+  * `TlsEnvironmentPostProcessor` leaves the registry alone (`datamine.tls.registry`), which now has datamine-keys.
+* **The metrics token**: `MetricsTokenFilter` in the services' security chain, before the bearer token filter, whose
+  resolver skips `/actuator/prometheus` (a metrics token is no JWT); `MetricsTokenWebFilter` in the gateway; a filter
+  of its own in the registry (`MetricsAccess`). 404 without a token configured; 401 with `WWW-Authenticate: Bearer
+  realm="metrics"` otherwise, as a problem body.
+* **The trace id**: `TraceIds` (the current trace id from the log context, none for an empty or all-zero one);
+  `TraceIdHeaderFilter` (`X-Trace-Id` on every answer of a service) after Boot's observation filter; `GatewayTraces`
+  in the gateway, from the request's observation (`spring.reactor.context-propagation: auto` puts it in the
+  gateway's log lines as well), and the CORS settings expose the header. `ProblemWriter`, the gateway's `Problems` and
+  `GlobalExceptionHandler` add `traceId` to every error; an unexpected error's reference is that id. The gateway
+  passes the trace on in `traceparent`; migration-service's job executor and each run's table executor carry the
+  context on (`ContextPropagatingTaskDecorator`), and Spring Batch's job, steps and chunks are observed.
+* **Database calls**: `DbCalls` wraps the connections to the databases DataMine migrates and queries in a proxy that
+  observes connecting and each statement (`datamine.db`: `connect postgresql`, `SELECT oracle`, `INSERT postgresql
+  batch`…, with `db.system`, `db.operation` and, high-cardinality, the connection's name, the batch size and, for
+  migrations and schema syncs, the statement up to 1,000 characters). The SQL workspace's statements are never
+  recorded. With no observation registry the connection is returned as it is.
+* **DataMine's metrics**: `datamine.migration.runs{outcome,trigger}` and `datamine.webhook.attempts{outcome}`
+  registered at 0 when migration-service starts (Prometheus sees no increase in a counter that first appears at 1),
+  `datamine.migrations{status}` (a count in the database at most every 10 seconds), `datamine.rows.copied`,
+  `datamine.compares` and `datamine.compare.differences`, `datamine.queries`, `datamine.schema.applies`,
+  `datamine.sign.in.failures{reason}` and `datamine.retention.removed{rule}`; `application` on every metric.
+* **Runs**: Flyway `V2__run_trace.sql` (H2 and PostgreSQL) adds `migration_run.trace_id`; a run, a skipped or
+  missed schedule time, and a restart record the current trace id; `traceId` in the run history's API.
+* **The UI**: `traceReference()` (the body's `traceId`, else the header, only if it looks like one); a server error's
+  message shows it with `dm-trace-ref` (copy button) and stays 15 seconds, the timer bar following each message's own
+  time; the run history shows each run's reference, short, copying the whole id. The demo answers with trace ids.
+* **Docker**: `compose.yml` passes the four settings to the services, the gateway (with `TZ`) and the registry.
+  `compose.observability.yml`: Jaeger 2.23 (memory), Prometheus v3.17 and Grafana 13.3, on `127.0.0.1` only, the token
+  required by Compose with a message saying how to make one. `docker/observability/prometheus/start.sh` writes the
+  token to a file in memory and the scrape configuration (HTTPS with the installation's authority when
+  `DATAMINE_INTERNAL_TLS` is on, waiting for it, and the registry left out then), and `alerts.yml` the five alerts;
+  Grafana's data sources, dashboard provider and a dashboard of 19 panels are provisioned from files.
+* **Tests**:
+  * datamine-keys `ObservabilityTest` (4): the token's rules and checks, the log formats, the trace addresses, the
+    properties set and not set.
+  * datamine-common `DbCallsTest` (4, H2): names and keys of a connect, a create, a batch insert and a select; a
+    failing select without its text; a failing connect; the operation of each kind of statement; no proxy without
+    observations.
+  * The gateway (2 new): a request's trace id in `X-Trace-Id` and in the `traceparent` it forwards; the metrics with
+    and without the token. The registry's test: its metrics need the token.
+  * migration-service `ObservabilityApiTest` (3): the metrics token (an administrator's sign-in token refused too),
+    the runs counters at 0 before any run; answers and errors with the trace id, a caller's trace continued; a run
+    made to fail keeps the trace id of its start, is counted, and its failed connection's observation descends from
+    the request to `/api/migrations/{id}/start`. `UpgradeTest` knows schema version 2.
+  * UI: 3 tests (the reference from the body or the header; a server error's message with it, copied; the run
+    history's references).
+  * New `tests/observability.mjs`; CI runs it on Linux (scripts, JSON logs) and in Docker with
+    `compose.observability.yml`, over HTTP and again after the HTTPS restart (`--stack`): Prometheus reads every
+    service, the alert fires, Jaeger has the trace from the gateway to the failed connection, Grafana's dashboard and
+    data sources answer. The recording over plain HTTP must hold the metrics token, the one over HTTPS must not.
+* **Phase 21's checks on GitHub**: for 744b9b6 Backend, UI, Linux, Docker (the backup restored on a new machine, then
+  HTTPS), Windows PowerShell 7, macOS and Engines passed. Windows PowerShell 5.1 failed at its first smoke test:
+  connection-service `DOWN` 61 seconds after a start whose log shows nothing wrong. `tests/smoke.mjs` now says what the
+  gateway saw of each service that is not up (no instance in the registry, or each instance's answer), so the next
+  time says why.
+* **Verified** (this machine):
+  * The backend's tests: 384 (13 new), none failing and, with the sample PostgreSQL for its tests, none skipped;
+    Spotless. The UI's 170 tests, Prettier, and the production and demo builds.
+  * The six services from the new jars with `DATAMINE_METRICS_TOKEN` and `DATAMINE_LOG_FORMAT=json`:
+    `observability.mjs --logs` passed all 21 checks (each service's metrics only with the token; the reference in
+    answers and errors; a traceparent continued; a failed run with the trace id of its start; seven JSON log lines of
+    migration-service with it, `traceId` and `spanId` fields).
+  * `compose.yml` with `compose.observability.yml` rendered by `docker compose config` (and refused, with the message,
+    without a token); Prometheus's start script in both modes, and without a token. Prometheus, Grafana and Jaeger
+    themselves run in CI: Docker cannot run on this machine.
+  * Two of the new tests found real faults: the connect span was named `connect POSTGRESQL` while the statements'
+    were in lower case, and the trace test read the request after Tomcat had recycled it (it now reads the route).
+    And the new UI test left its stand-in clipboard behind, which failed another test now and then (one run in
+    five); it removes it after each test now, and six runs in a row passed.
+* **Decisions**:
+  * The metrics need a token of their own, not a sign-in token: Prometheus is not a user, and a user's token in its
+    configuration would be a password lying around. Without a token the metrics are not served at all.
+  * No metrics are pushed (no OTLP metrics): Prometheus reads them, so nothing leaves a service unasked, and a service
+    without Prometheus sends nothing.
+  * Traces are sent only with an address; the trace ids are made all the same, as references.
+  * The statements of migrations and schema syncs are in their traces, those of the SQL workspace never: the first
+    are DataMine's own, with parameters as `?`; the second are the user's, values included.
+  * The registry stays plain HTTP (phase 20), so with HTTPS between the services Prometheus does not read it rather
+    than send the token unencrypted; Settings > System still shows whether it is up.
+  * Jaeger keeps traces in memory: a trace is for looking a recent failure up; an installation that wants to keep
+    them sends them to its own collector.

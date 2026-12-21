@@ -13,6 +13,8 @@ import com.datamine.common.audit.AuditOutcome;
 import com.datamine.common.security.CurrentUser;
 import com.datamine.common.web.ApiException;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -41,6 +43,7 @@ public class AuthService {
     private final AuditLogger audit;
     private final Clock clock;
     private final TransactionTemplate transaction;
+    private final MeterRegistry meters;
     /** Compared against when the user does not exist, so both cases take about the same time. */
     private final String dummyHash;
 
@@ -52,7 +55,8 @@ public class AuthService {
             PasswordHistoryService history,
             AuditLogger audit,
             Clock clock,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            MeterRegistry meters) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.sessions = sessions;
@@ -61,6 +65,7 @@ public class AuthService {
         this.audit = audit;
         this.clock = clock;
         this.transaction = new TransactionTemplate(transactionManager);
+        this.meters = meters;
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
@@ -73,7 +78,13 @@ public class AuthService {
     public SessionService.Issued login(LoginRequest request, ClientInfo client) {
         String username = normalizeUsername(request.username());
         Instant now = clock.instant();
-        SignInThrottle.Attempt attempt = throttle.begin(username, client.address(), now);
+        SignInThrottle.Attempt attempt;
+        try {
+            attempt = throttle.begin(username, client.address(), now);
+        } catch (ApiException e) {
+            if (e.status().value() == 429) failed("waiting");
+            throw e;
+        }
         Optional<UserAccount> found = users.findByUsername(username);
         boolean right = passwordEncoder.matches(
                 request.password(), found.map(UserAccount::getPasswordHash).orElse(dummyHash));
@@ -84,11 +95,13 @@ public class AuthService {
                     username,
                     failure(found.isPresent() ? "Wrong password" : "Unknown user", attempt),
                     AuditOutcome.FAILURE);
+            failed(found.isPresent() ? "wrong_password" : "unknown_user");
             throw ApiException.unauthorized(INVALID_CREDENTIALS);
         }
         throttle.succeeded(username, client.address());
         if (!found.get().isEnabled()) {
             audit.record(username, LOGIN, username, "Account is disabled", AuditOutcome.FAILURE);
+            failed("disabled");
             throw disabled();
         }
         // everyone knows the built-in password: whoever still has it must choose their own first
@@ -189,6 +202,15 @@ public class AuthService {
         if (seconds < 60) return seconds + (seconds == 1 ? " second" : " seconds");
         long minutes = (seconds + 59) / 60;
         return minutes + (minutes == 1 ? " minute" : " minutes");
+    }
+
+    /** For Prometheus: failed sign-ins by reason (never by user or address). */
+    private void failed(String reason) {
+        Counter.builder("datamine.sign.in.failures")
+                .description("Sign-ins refused: wrong password, unknown user, disabled account, or still waiting")
+                .tag("reason", reason)
+                .register(meters)
+                .increment();
     }
 
     private static ApiException disabled() {

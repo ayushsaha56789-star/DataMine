@@ -1,6 +1,7 @@
 package com.datamine.connection.service;
 
 import com.datamine.common.audit.AuditLogger;
+import com.datamine.common.observability.DbCalls;
 import com.datamine.common.security.CurrentUser;
 import com.datamine.common.web.ApiException;
 import com.datamine.connection.config.ConnectionProperties;
@@ -21,6 +22,9 @@ import com.datamine.dialect.sql.ReadOnlySql;
 import com.datamine.dialect.types.CanonicalKind;
 import com.datamine.dialect.types.CanonicalType;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +42,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,6 +71,8 @@ public class QueryService {
     private final QueryRunRepository runs;
     private final AuditLogger audit;
     private final Clock clock;
+    private final MeterRegistry meters;
+    private final ObservationRegistry observations;
     private final Semaphore slots;
     /** Queries running per person; guarded by itself. */
     private final Map<String, Integer> perUser = new HashMap<>();
@@ -84,12 +91,16 @@ public class QueryService {
             ConnectionProperties properties,
             QueryRunRepository runs,
             AuditLogger audit,
-            Clock clock) {
+            Clock clock,
+            MeterRegistry meters,
+            ObservationRegistry observations) {
         this.credentials = credentials;
         this.properties = properties;
         this.runs = runs;
         this.audit = audit;
         this.clock = clock;
+        this.meters = meters;
+        this.observations = observations;
         this.slots = new Semaphore(Math.max(1, properties.sql().maxRunning()));
     }
 
@@ -385,7 +396,14 @@ public class QueryService {
     }
 
     private Connection open(ResolvedConnection rc) throws SQLException {
-        Connection c = ConnectionTester.open(rc.spec(), properties.testTimeoutSeconds());
+        // each statement a span of the request's trace, the user's own SQL, which may hold values: the spans say only
+        // what kind of statement ran
+        Connection c = DbCalls.open(
+                observations,
+                rc.spec().type().name(),
+                rc.name(),
+                false,
+                () -> ConnectionTester.open(rc.spec(), properties.testTimeoutSeconds()));
         try {
             int networkTimeoutMs =
                     (int) properties.sql().timeout().plusSeconds(30).toMillis();
@@ -465,6 +483,12 @@ public class QueryService {
             Integer rowCount,
             boolean truncated,
             Long durationMs) {
+        Counter.builder("datamine.queries")
+                .description("Queries run in the SQL workspace, by outcome and engine")
+                .tag("outcome", outcome.name().toLowerCase(Locale.ROOT))
+                .tag("db.system", rc.spec().type().name().toLowerCase(Locale.ROOT))
+                .register(meters)
+                .increment();
         try {
             runs.save(new QueryRun(
                     user,

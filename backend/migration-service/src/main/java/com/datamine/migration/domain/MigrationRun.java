@@ -1,5 +1,7 @@
 package com.datamine.migration.domain;
 
+import com.datamine.common.observability.TraceIds;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -78,6 +80,10 @@ public class MigrationRun {
     @Column(length = 100)
     private String stoppedBy;
 
+    /** The trace of the run's latest attempt (the click or the schedule that started it), or null. */
+    @Column(length = 32)
+    private String traceId;
+
     protected MigrationRun() {}
 
     private MigrationRun(Long migrationId, Integer run, RunTrigger trigger, String startedBy, Instant startedAt) {
@@ -94,6 +100,7 @@ public class MigrationRun {
         MigrationRun r = new MigrationRun(migrationId, run, trigger, startedBy, at);
         r.outcome = RunOutcome.RUNNING;
         r.tableCount = tableCount;
+        r.traceId = TraceIds.current();
         return r;
     }
 
@@ -104,6 +111,7 @@ public class MigrationRun {
         r.outcome = outcome;
         r.endedAt = at;
         r.message = cut(message);
+        r.traceId = TraceIds.current();
         return r;
     }
 
@@ -123,6 +131,8 @@ public class MigrationRun {
     public void resumed(int attempt) {
         attempts = Math.max(attempts, attempt);
         outcome = RunOutcome.RUNNING;
+        String trace = TraceIds.current();
+        if (trace != null) traceId = trace;
         endedAt = null;
         message = null;
         stoppedBy = null;
@@ -223,6 +233,10 @@ public class MigrationRun {
 
     public int getWarnings() {
         return warnings;
+    }
+
+    public String getTraceId() {
+        return traceId;
     }
 
     public String getStoppedBy() {

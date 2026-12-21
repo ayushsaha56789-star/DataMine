@@ -1,5 +1,7 @@
 package com.datamine.gateway.config;
 
+import com.datamine.gateway.web.GatewayTraces;
+
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -35,6 +37,7 @@ public class Problems {
         body.put("status", status.value());
         body.put("detail", detail);
         body.put("instance", exchange.getRequest().getPath().value());
+        GatewayTraces.id(exchange).ifPresent(id -> body.put(GatewayTraces.PROPERTY, id));
         body.putAll(more);
         byte[] bytes;
         try {

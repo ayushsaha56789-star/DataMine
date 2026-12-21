@@ -144,7 +144,11 @@ describe('the sign-in interceptor', () => {
     failing(403, { title: 'Forbidden', detail: 'Only administrators may do this' });
     expect(toast.error).toHaveBeenLastCalledWith('Not allowed', 'Only administrators may do this');
     failing(500, { title: 'Internal Server Error', detail: 'The database did not answer' });
-    expect(toast.error).toHaveBeenLastCalledWith('Server error', 'The database did not answer');
+    expect(toast.error).toHaveBeenLastCalledWith('Server error', 'The database did not answer', null);
+    // with its reference: the trace id an administrator looks the request up by
+    const trace = '4bf92f3577b34da6a3ce929d0e0e4736';
+    failing(502, { title: 'Bad Gateway', detail: 'connection-service did not answer', traceId: trace });
+    expect(toast.error).toHaveBeenLastCalledWith('Server error', 'connection-service did not answer', trace);
     failing(404, { title: 'Not Found', detail: 'Migration 9 does not exist' });
     expect(toast.warn).toHaveBeenLastCalledWith('Not found', 'Migration 9 does not exist');
     failing(409, { title: 'Conflict', detail: 'It is running' });

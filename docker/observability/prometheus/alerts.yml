@@ -1,0 +1,59 @@
+# DataMine's alerts (compose.observability.yml). Prometheus shows them at http://localhost:9090/alerts and Grafana
+# on DataMine's dashboard; to be told by mail, Slack or a pager, add an Alertmanager (docs/SETUP.md, Observability).
+groups:
+  - name: datamine
+    rules:
+      - alert: DataMineServiceDown
+        expr: up{job=~"datamine|datamine-registry"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.instance }} does not answer'
+          description: >-
+            Prometheus has not been able to read the metrics of {{ $labels.instance }} for a minute: the service is
+            down or still starting, or it refuses the metrics token (DATAMINE_METRICS_TOKEN differs).
+
+      - alert: DataMineMigrationFailed
+        # each run that ends as failed counts once (datamine_migration_runs_total starts at 0 for every outcome)
+        expr: increase(datamine_migration_runs_total{outcome="failed"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A migration run failed ({{ $labels.trigger }})'
+          description: >-
+            A migration started by {{ $labels.trigger }} failed in the last 10 minutes. Its run history in DataMine
+            says why; its reference is the trace id to look the run up by in Jaeger and in the logs.
+
+      - alert: DataMineServerErrors
+        expr: >-
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / sum by (application) (rate(http_server_requests_seconds_count[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ $labels.application }}: {{ $value | humanizePercentage }} of requests fail'
+          description: >-
+            More than 5% of the requests to {{ $labels.application }} have failed with a server error for 5 minutes.
+            The users saw a reference with each error: the trace id to look the request up by.
+
+      - alert: DataMineSignInFailures
+        expr: sum(increase(datamine_sign_in_failures_total{reason=~"wrong_password|unknown_user"}[15m])) > 50
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Many failed sign-ins: {{ $value | humanize }} in 15 minutes'
+          description: >-
+            Someone may be guessing passwords. DataMine slows each address down after a few wrong passwords; the
+            audit log shows which accounts and addresses.
+
+      - alert: DataMineWebhooksFailing
+        expr: increase(datamine_webhook_attempts_total{outcome="failed"}[30m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Webhook messages were given up'
+          description: >-
+            DataMine gave up delivering at least one webhook message in the last 30 minutes. The delivery log under
+            Integrations says why, and can send it again.
