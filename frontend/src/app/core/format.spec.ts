@@ -73,8 +73,10 @@ describe('durations and times', () => {
     expect(timeAgo(before(25 * 60), NOW)).toBe('25 min ago');
     expect(timeAgo(before(5 * 3600), NOW)).toBe('5 h ago');
     expect(timeAgo(before(3 * 86400), NOW)).toBe('3 d ago');
-    expect(timeAgo('2026-11-01T12:00:00Z', NOW)).toBe('Nov 1');
-    expect(timeAgo('2025-01-05T12:00:00Z', NOW)).toBe('Jan 5, 2025');
+    // older dates are the reader's own: noon on their clock is that day in every time zone
+    const localNoon = (y: number, month: number, day: number) => new Date(y, month - 1, day, 12).toISOString();
+    expect(timeAgo(localNoon(2026, 11, 1), NOW)).toBe('Nov 1');
+    expect(timeAgo(localNoon(2025, 1, 5), NOW)).toBe('Jan 5, 2025');
   });
 
   it('says how long until something happens', () => {
