@@ -329,7 +329,8 @@ first start and about 4 GB of memory.
 
 | What | How |
 |---|---|
-| Backend unit and integration tests (about 100) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
+| Backend unit and integration tests (about 280) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
+| UI unit and component tests (125, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
 | Backend tests against a real PostgreSQL too | set `DATAMINE_IT_PG_HOST`, `DATAMINE_IT_PG_PORT`, `DATAMINE_IT_PG_DB`, `DATAMINE_IT_PG_USER`, `DATAMINE_IT_PG_PASSWORD` (e.g. the sample: `localhost`, `55432`, `sample`, `datamine`, `DataMine2026`), then `./mvnw verify` |
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |

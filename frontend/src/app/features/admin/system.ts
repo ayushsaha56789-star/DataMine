@@ -101,7 +101,10 @@ export class SystemPage {
   protected readonly keys = signal<Partial<Record<EncryptedValues, EncryptionStatus>>>({});
   protected readonly keyErrors = signal<Partial<Record<EncryptedValues, string>>>({});
   protected readonly moving = signal(false);
-  private readonly keyStatuses = computed(() => Object.values(this.keys()));
+  /** The statuses known: a service that did not answer has none. */
+  private readonly keyStatuses = computed(() =>
+    Object.values(this.keys()).filter((s): s is EncryptionStatus => s !== undefined),
+  );
   protected readonly anyOlder = computed(() => this.keyStatuses().some((s) => s.older > 0));
   /** Both services must use the same key; different ids mean different settings or key files. */
   protected readonly keyIds = computed(() => [...new Set(this.keyStatuses().map((s) => s.keyId))]);

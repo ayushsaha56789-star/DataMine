@@ -40,7 +40,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 3.6 | More data types (intervals, arrays, spatial, user-defined) | P3 | M–L |
 | 3.7 | Change data capture: keep the target in sync after the first copy | P3 | XL |
 | 3.8 | More engines (MySQL / MariaDB first, then cloud warehouses) | P3 | L each |
-| 4.1 | UI unit and component tests (planned in 1.2, phase 17) | P1 | M |
+| 4.1 | ✅ UI unit and component tests (done in 1.2, phase 17) | P1 | M |
 | 4.2 | Accessibility review and translations | P2 | M |
 | 4.3 | API contract checks and generated client types | P2 | S–M |
 | 4.4 | Load, soak and failure tests | P2 | M |
@@ -433,6 +433,11 @@ the browser.
 the transform editor and the wizards; run in CI. Keep the demo-mode backend as a test double.
 
 **Done when.** The core UI logic is covered and the tests run in seconds in CI.
+
+**Status: done in 1.2, phase 17.** As planned: 125 tests that take about six seconds (`npm test` in `frontend`), a
+step of CI's UI job. Beyond the plan, the command palette, the keyboard shortcuts and the encryption keys card on
+Settings, System are covered too. Writing the tests found two bugs, both fixed: the password strength meter showed
+nothing for a short password the rules refuse, and the encryption keys card broke when one service did not answer.
 
 ### 4.2 Accessibility and translations — P2, M
 **Why.** The UI has keyboard shortcuts and focus styles, but it has not been reviewed against WCAG, and all text is

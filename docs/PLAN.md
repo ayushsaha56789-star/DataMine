@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phases 15 and 16 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 to 17 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -44,8 +44,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 13 | SQL workspace (read-only queries) | DONE | 22873dc |
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
 | 15 | Versioned database changes (Flyway) | DONE | fffeb8c |
-| 16 | Secrets: own keys per installation, key rotation | DONE | |
-| 17 | UI unit and component tests | PLANNED (1.2) | |
+| 16 | Secrets: own keys per installation, key rotation | DONE | f694dff |
+| 17 | UI unit and component tests | DONE | |
 | 18 | Sessions: short-lived tokens, refresh, revocation | PLANNED (1.2) | |
 | 19 | Passwords and sign-in protection | PLANNED (1.2) | |
 | 20 | Encryption in transit and security headers | PLANNED (1.2) | |
@@ -412,13 +412,17 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   move; the backend's 279 tests; and a 1.1.0 stack upgraded in place (18 saved passwords moved to its own key at
   the first start), then the API and browser tests on it, and a key change as SETUP.md describes it.
 
-**Phase 17 — UI unit tests (backlog 4.1).**
+**Phase 17 — UI unit tests (backlog 4.1; DONE, 21 December 2026; details in [PHASES.md](PHASES.md)).**
 * Angular's unit-test builder with Vitest: the core services (sign-in, the API client, recent items, theme), the
   formatting helpers, `db-meta.ts` (JDBC URLs), `sql-text.ts` (statements and tokens), the password rules, and
   the components with logic (the transform editor, the migration and connection forms, the command palette),
   with the demo backend as the test double where a component needs data.
 * A step in CI's UI job. From here on, each phase adds unit tests for its own UI logic.
-* Done when: the core UI logic is covered and the tests run in seconds, locally and in CI.
+* Done when: the core UI logic is covered and the tests run in seconds, locally and in CI. Checked by: 125 tests in
+  16 files, about six seconds for `npm test` (Vitest itself about 2.5), also covering the keyboard shortcuts and
+  Settings, System's encryption keys; bugs put into the wizard and the shortcuts on purpose (two each), all caught;
+  and the two bugs the tests found (the strength meter, and the keys card when a service is down), seen before and
+  after the fix in Chrome against the real backend, followed by the browser test's 79 checks.
 
 **Phase 18 — Sessions (backlog 1.4).**
 * Access tokens valid for 15 minutes and kept in memory only, not in `localStorage`. A refresh token in an

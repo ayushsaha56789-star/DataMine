@@ -1,7 +1,8 @@
 # End-to-end tests
 
 Checks that run against a running DataMine, from the outside, the way a user works with it. Unit and integration
-tests of the code are in the backend modules (`backend/mvnw verify`).
+tests of the code are in the backend modules (`backend/mvnw verify`) and next to the UI's code (`npm test` in
+`frontend`, see [frontend/README.md](../frontend/README.md#tests)).
 
 | Script | What it checks | Needs |
 |---|---|---|

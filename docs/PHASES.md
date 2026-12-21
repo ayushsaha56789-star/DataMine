@@ -1363,3 +1363,88 @@ in [SETUP.md](SETUP.md#secrets-and-keys). No new setup step: nothing needs to be
     not lock everyone out of the connections that still work.
   * 1.1's development key stays in the code, to decrypt only, so that an upgrade needs no step. The first start
     moves those values to the installation's own key.
+
+## Phase 17 — UI unit tests (21 December 2026)
+The third phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 4.1): the UI's logic has unit and component
+tests that run in seconds, locally and in CI. Until now the UI was tested only through a browser (`tests/ui-e2e.mjs`
+and the screenshot tour). How to run and write them is in [frontend/README.md](../frontend/README.md#tests). No new
+setup step: `npm ci` installs the two new packages with the others.
+* **Set-up**:
+  * Angular's unit-test builder (`@angular/build:unit-test`, the new `test` target in `angular.json`) with Vitest
+    5.1.2, in Node with jsdom 31.3.0 in place of a browser. Both are pinned development packages. Nothing else is
+    needed: no Karma, no browser, no mock library.
+  * `tsconfig.spec.json` compiles the specs and `src/testing/` with Vitest's globals (`describe`, `it`, `expect`,
+    `vi`). `tsconfig.app.json` leaves both out, so neither bundle contains test code.
+  * `npm test` runs the tests once (`ng test --no-watch`); `npm run test:watch` runs them again on every change.
+  * `src/testing/setup.ts` runs before every test: it empties `localStorage` and `sessionStorage`, and gives jsdom
+    the `matchMedia` it lacks (the theme and the confetti ask it).
+  * **The demo backend is the test double.** `demoBackend()` (`src/testing/demo.ts`) gives a test the app's HTTP
+    client with the real sign-in interceptor and the demo's request router behind it, and a router. The demo's
+    delays now go through `demoLatency.scale` in `mock-backend.ts`: 1 in the demo, as before, and 0 in tests.
+    `signIn('maya')` signs in through `AuthService` as a demo user, and `settle(fixture)` waits until the backend
+    has answered and the page shows it. The demo keeps its state in memory for the length of a test file, so the
+    tests of one file use names of their own.
+  * `dom.ts` (`el`, `all`, `text`, `type`, `press`, `key`) uses a component as a person would. `profiles.ts` makes
+    profiles and leaves a sign-in in storage, for the sign-in code and the guards with no backend.
+* **The tests**: 125 in 16 files, each next to the file it tests.
+
+  | File | Tests | What |
+  |---|---|---|
+  | `core/format.spec.ts` | 15 | Numbers, durations, times ago and until, times in a zone, the zone list, initials, enum labels, cell text, problem messages and field errors |
+  | `core/db-meta.spec.ts` | 7 | JDBC URLs per engine (SSL, Oracle SID, placeholders, an override), default types, derived names per engine |
+  | `core/sql-text.spec.ts` | 16 | Tokens and write words; strings, comments, dollar and q-quotes; highlighting that escapes HTML; statements and the one under the cursor; the formatter; quoted names; CSV (BOM, quoting, the formula guard) and TSV |
+  | `core/auth.service.spec.ts` | 5 | Sign-in, a session that expires (fake timers), `can()`, preferences saved after 900 ms |
+  | `core/http.spec.ts` | 9 | The token goes to `/api` only; 401 signs out; toasts, field errors and silent requests; the three guards |
+  | `core/api.services.spec.ts` | 3 | The API client: empty filters left out, paged migrations with a silent request, both services' encryption endpoints |
+  | `core/recent.service.spec.ts`, `core/theme.service.spec.ts` | 5 + 5 | Recent items (last first, twelve at most, per person, links away from the app refused); theme and accent (stored, from the profile, following the system) |
+  | `features/admin/password.spec.ts` | 5 | The password rules, generated passwords (200 of them), the strength meter |
+  | `features/admin/system.spec.ts` | 7 | The encryption keys card: the demo's one key, values on an older key moved, nothing left to move, unreadable values, two different keys, a service that does not answer, a failed move |
+  | `features/connections/connection-form.spec.ts` | 9 | Defaults and the URL preview, changing engine, validation, test before save, the server's objections, driver properties, editing, tags |
+  | `features/migrations/migration-text.spec.ts` | 4 | A migration's options in words, and what a table's own settings change |
+  | `features/migrations/transform-editor.spec.ts` | 9 | Columns with their saved settings, growing columns for incremental copies, adding, moving and removing transforms, the type a chain makes, keeping the key, what is saved, the refusals, a preview on real rows |
+  | `features/migrations/migration-wizard.spec.ts` | 9 | All six steps through the page to a started migration, a draft, an incremental table switching the load mode, target names and table summaries, a copy of a migration, a link with a source and tables, the server's objections by table, the name |
+  | `layout/shortcuts.spec.ts` | 8 | `g` and `n` sequences, pages by permission, the two-second wait, the list on `?`, keys in fields and with modifiers, the palette and dialogs, `/` |
+  | `shared/command-palette.spec.ts` | 9 | Ctrl+K, commands by role, keywords, the data search, arrow keys and Enter, recent items, Escape, keys typed before focus |
+* **Found and fixed by the tests**:
+  * The password strength meter showed nothing for a short password the rules refuse, such as `abc`: a refused
+    password scored `Math.min(s, 1)`, which is 0 when nothing else scored. A refused password is now always
+    "weak". This was in the code since phase 6, so in 1.0.1 and 1.1.0.
+  * The encryption keys card on Settings, System broke when connection- or migration-service did not answer.
+    `loadKeys` kept `undefined` for that service, and `anyOlder`, `keyIds` and `olderKeysUnused` read it, throwing
+    a `TypeError` at every change detection: both rows stayed at "Checking…". Only the statuses that arrived count
+    now. This came in with phase 16 (f694dff) and was never released.
+* **CI**: the UI job, now "UI · formatting, unit tests, production and demo builds", runs `npm test` after the
+  formatting check, through `noted.sh`, so a failure leaves its last lines as an annotation.
+* **Phase 16's checks on GitHub**: CI passed on f694dff, the Docker job included. The Engines workflow failed at
+  "Start DataMine (backend only)" after 34 seconds, before any service had started, and said nothing about why:
+  the step's output was not kept, and the report step found nothing in the services' logs. Commit e8602d5 runs
+  that step through `noted.sh`, with the last lines of every service's log as the note on failure, and drops the
+  report's filter for 1.1's development-secret warnings, which no longer exist. Its run passed: 16 directions,
+  incremental copies and the SQL workspace on all four engines, with phase 16's code.
+* **Verified** (this machine):
+  * `npm test`: 125 tests in 16 files, about 6 seconds (Vitest itself about 2.5). Prettier passes, and so do the
+    production and demo builds.
+  * Bugs put in on purpose, two in the wizard (Replace no longer switched to "insert or update"; a summary word
+    changed) and two in the shortcuts (keys typed into a field taken as shortcuts; the `g` kept for 20 seconds):
+    each failed the test that covers it.
+  * Both fixes in Chrome against the real backend, the stack of phase 16 on its own key, with a production build of
+    the code before the fixes and one after. In both, migration-service's answer on the keys was replaced by a 503
+    in the browser.
+    * Before: "abc" gave the meter no label and no segment. Both rows of the keys card stayed at "Checking…", and
+      the console logged `TypeError: Cannot read properties of undefined (reading 'older')` again and again.
+    * After: "weak", with one segment. The passwords row showed the installation's key and its 19 passwords, the
+      webhooks row "migration-service is not running", and the console held only the 503 itself.
+  * `ui-e2e.mjs` with the build that has the fixes, against the same stack: 79 checks, no unexpected browser error.
+* **Decisions**:
+  * The demo backend as the test double, rather than `HttpTestingController` or a mock per test. It already
+    answers like the API, field errors and permissions included, so tests see what a user of the demo sees and
+    read like a person using the page, and the demo is tested along the way. Where a test needs an answer the demo
+    never gives (a service that is down, values on an older key), it replaces one API method with `vi.spyOn`.
+  * jsdom rather than a real browser (Vitest's browser mode): nothing to install, on a developer's machine or in
+    CI, and seconds instead of a browser start. What jsdom does not do (layout, canvas, text typed by synthetic key
+    events) stays with the browser tests in `tests/`.
+  * Tests press buttons, type and read the page where a person meets the logic: the forms, the wizard's steps, the
+    palette, the shortcuts. They set a component's signals directly only to skip steps another test walks
+    through, and read its state only where the page shows it in passing.
+  * `scripts/build.sh --tests` still means the backend's tests. `npm test` is one command, and CI runs it on every
+    push.

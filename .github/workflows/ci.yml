@@ -69,7 +69,7 @@ jobs:
           retention-days: 7
 
   frontend:
-    name: UI · formatting, production and demo builds
+    name: UI · formatting, unit tests, production and demo builds
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -85,6 +85,8 @@ jobs:
       - run: npm ci
       - name: Formatting
         run: ../.github/scripts/noted.sh "UI formatting" npm run format:check
+      - name: Unit tests
+        run: ../.github/scripts/noted.sh "UI unit tests" npm test
       - name: Production build
         run: ../.github/scripts/noted.sh "UI production build" npm run build
       - name: Demo build

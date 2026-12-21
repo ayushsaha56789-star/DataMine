@@ -28,6 +28,21 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 * The setting `datamine.enum-upkeep.enabled` (1.1) is gone: the change it switched is now one of the numbered
   steps, run once.
 
+### UI unit tests (phase 17)
+
+* **The UI has unit and component tests**: 125 of them, run by Angular's unit-test builder with Vitest in Node
+  (jsdom, no browser), in about six seconds. `npm test` in `frontend` runs them once, `npm run test:watch` again on
+  every change. They cover the formatting helpers, the JDBC URLs, SQL statements and tokens, the password rules,
+  sign-in with its interceptor and guards, recent items and the theme, and the components with logic: the
+  connection form, the migration wizard and its transform editor, the command palette, the keyboard shortcuts and
+  the encryption keys on Settings, System. Components that need data use the demo backend, answering at once.
+* CI's UI job runs them, after the formatting check.
+* **Fixed: the password strength meter showed nothing** for a short password the rules refuse, such as `abc`
+  (in 1.0 and 1.1). It now says "weak".
+* Fixed before release: the encryption keys on Settings, System stayed at "Checking…", with errors in the
+  browser's console, when connection- or migration-service did not answer. The card now shows the keys of the
+  service that answered and why the other is missing.
+
 ### Secrets (phase 16)
 
 * **No secret is shared between installations any more.** The JWT secret, the internal key and the encryption key

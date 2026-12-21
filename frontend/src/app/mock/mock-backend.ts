@@ -106,9 +106,12 @@ const jitter = (min = 120, max = 380) => min + Math.floor(Math.random() * (max -
 const nextId = () => ++S.seq;
 
 // ── Replies ────────────────────────────────────────────────────
+/** The demo answers after a moment, as a server would; the unit tests set the scale to 0 to answer at once. */
+export const demoLatency = { scale: 1 };
+
 function ok(body: Body, ms = jitter(), status = 200): Reply {
   saveState(S);
-  return of(new HttpResponse<Body>({ status, body })).pipe(delay(ms));
+  return of(new HttpResponse<Body>({ status, body })).pipe(delay(ms * demoLatency.scale));
 }
 const created = (body: Body) => ok(body, jitter(), 201);
 const noContent = () => ok(null, jitter(), 204);
@@ -132,7 +135,7 @@ function httpError(status: number, detail: string, errors?: Record<string, strin
 }
 function fail(status: number, detail: string, errors?: Record<string, string>): Reply {
   saveState(S);
-  return timer(jitter()).pipe(mergeMap(() => throwError(() => httpError(status, detail, errors))));
+  return timer(jitter() * demoLatency.scale).pipe(mergeMap(() => throwError(() => httpError(status, detail, errors))));
 }
 class Problem extends Error {
   constructor(

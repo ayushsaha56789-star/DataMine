@@ -14,6 +14,7 @@ npm start              # http://localhost:4200 — the dev server forwards /api 
 npm run start:mock     # demo mode: no backend at all, believable fake data inside the browser
 npm run build          # production build → dist/datamine-ui/browser
 npm run build:mock     # the demo as static files (e.g. to show it anywhere)
+npm test               # the unit and component tests, once (npm run test:watch: again on every change)
 npm run format         # Prettier; npm run format:check only checks
 ```
 
@@ -49,12 +50,32 @@ npm run format         # Prettier; npm run format:check only checks
 Menu entries, buttons and routes follow the signed-in user's permissions; the services check them again.
 `Ctrl K` (`⌘ K`) opens the command palette.
 
+## Tests
+
+`npm test` runs the unit and component tests: Angular's unit-test builder with Vitest, in Node with jsdom instead
+of a browser, in a few seconds. Each `*.spec.ts` sits next to the file it tests, and
+[`src/testing/`](src/testing) holds what they share:
+
+* `setup.ts` runs before every test: empty `localStorage` and `sessionStorage`, and a `matchMedia` for jsdom.
+* `demo.ts`: `demoBackend()` gives a test the app's HTTP set-up with the demo backend behind it (the one demo mode
+  runs on, answering at once) and a router; `signIn('maya')` signs in as one of the demo users; `settle(fixture)`
+  waits until the backend has answered and the page shows it.
+* `dom.ts`: `type`, `press`, `key` and `text`, to use a component as a person would.
+* `profiles.ts`: a user's profile with the permissions a test needs, and `remember(user)`, which leaves a sign-in
+  in the browser's storage as a reload finds it (for tests of the sign-in code and the guards, with no backend).
+
+Tests use the demo backend wherever a component needs data, so they see what the demo shows: its connections, its
+migrations and its users. For answers the demo never gives (a service that is down, values on an older key),
+a test replaces one API method with `vi.spyOn`. The browser tests against the real backend are in
+[`tests/`](../tests).
+
 ## Code layout
 
 ```
 src/
 ├── styles/            design system: tokens (dark/light, 5 accents), base, components, forms, animations, utilities
 ├── environments/      environment.ts (real) / environment.mock.ts; backend.ts / backend.mock.ts (extra interceptors)
+├── testing/           what the unit tests share (the specs sit next to the code they test)
 └── app/
     ├── core/          models (mirror docs/API.md), API services, auth + guards + error interceptor, theme, formatting
     ├── shared/        UI building blocks: icons, badges, charts, pickers, drawer, dialogs, toasts, SQL viewer, palette;

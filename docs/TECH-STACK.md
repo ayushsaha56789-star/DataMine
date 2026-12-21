@@ -69,7 +69,8 @@ either. Keyboard shortcuts and the command palette's search use only Angular and
 Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
 uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle; its
 SQL workspace answers with a small SQL engine written for the demo (one table per query, each engine's dialect and
-error messages).
+error messages). The UI's unit and component tests use that fake backend too, as their test double, so they need
+no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs one the demo never gives.
 
 ## Setup, Docker & sample databases
 
@@ -94,6 +95,8 @@ error messages).
 | JUnit Jupiter | 6.1.3 | Unit and integration tests |
 | AssertJ | 3.27.7 | Test assertions |
 | Mockito | 5.24.0 | Mocks in service tests |
+| Vitest | 5.1.2 | The UI's unit and component tests, through Angular's unit-test builder (`@angular/build:unit-test`, `npm test` in `frontend`) |
+| jsdom | 31.3.0 | A DOM in Node for those tests, in place of a browser: nothing to install, and they take seconds |
 | Spotless + Palantir Java Format | 3.12.0 + 2.103.0 | Java formatting (`./mvnw spotless:apply`) |
 | Puppeteer Core | 24.43.1 | Drives Chrome for the UI end-to-end test and the screenshot tour (`tests/`) |
 | node-postgres (`pg`) | 8.16.3 | The UI test resets and checks the sample PostgreSQL directly |

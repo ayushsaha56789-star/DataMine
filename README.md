@@ -72,7 +72,7 @@ and Linux**. The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.
 | [docs/TECH-STACK.md](docs/TECH-STACK.md) · [PDF](docs/TECH-STACK.pdf) | Every framework and library with its version |
 | [samples/README.md](samples/README.md) | The sample databases: tables, logins, how each engine stores them |
 | [tests/README.md](tests/README.md) | End-to-end tests: every engine pair, the UI in a browser, screenshots |
-| [frontend/README.md](frontend/README.md) | The UI: screens, permissions, code layout |
+| [frontend/README.md](frontend/README.md) | The UI: screens, permissions, tests, code layout |
 
 ## Repository layout
 
@@ -112,6 +112,7 @@ cd backend
 ./mvnw spotless:apply      # format Java code
 cd ../frontend
 npm ci && npm run build    # the UI bundle (dist/datamine-ui/browser)
+npm test                   # the UI's unit and component tests (Vitest, a few seconds)
 npm run format             # format the UI code
 node ../tests/cross-engine.mjs   # with DataMine and the sample databases running: every engine pair
 ```

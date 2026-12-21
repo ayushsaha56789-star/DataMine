@@ -65,7 +65,8 @@ export class Strength {
     if (p.length >= 12) s++;
     if (/[a-z]/.test(p) && /[A-Z]/.test(p)) s++;
     if (/[0-9]/.test(p) && /[^A-Za-z0-9]/.test(p)) s++;
-    return passwordProblem(p) ? Math.min(s, 1) : Math.max(s, 2);
+    // a password the rule refuses is weak, however long; one it accepts is at least okay
+    return passwordProblem(p) ? 1 : Math.max(s, 2);
   });
   protected readonly label = computed(() => ['', 'weak', 'okay', 'strong', 'excellent'][this.score()]);
   protected readonly color = computed(
