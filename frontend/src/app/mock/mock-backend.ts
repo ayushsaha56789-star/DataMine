@@ -68,6 +68,7 @@ import {
   CreatedColumn,
   CreatedTable,
   loadState,
+  seed,
   MockComparison,
   MockCompareTable,
   MockConnection,
@@ -106,6 +107,17 @@ const now = () => Date.now();
 const iso = (ms = now()) => new Date(ms).toISOString();
 const jitter = (min = 120, max = 380) => min + Math.floor(Math.random() * (max - min));
 const nextId = () => ++S.seq;
+
+/**
+ * Back to the demo as it starts. The unit tests begin each test with it: the Angular builder runs Vitest without
+ * isolation, so test files that share a worker share this module, and its state, too.
+ */
+export function resetDemo(): void {
+  const fresh = seed();
+  for (const key of Object.keys(S)) delete (S as unknown as Record<string, unknown>)[key];
+  Object.assign(S, fresh);
+  runningQueries.clear();
+}
 
 // ── Replies ────────────────────────────────────────────────────
 /** The demo answers after a moment, as a server would; the unit tests set the scale to 0 to answer at once. */

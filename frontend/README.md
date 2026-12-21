@@ -58,8 +58,10 @@ of a browser, in a few seconds. Each `*.spec.ts` sits next to the file it tests,
 
 * `setup.ts` runs before every test: empty `localStorage` and `sessionStorage`, and a `matchMedia` for jsdom.
 * `demo.ts`: `demoBackend()` gives a test the app's HTTP set-up with the demo backend behind it (the one demo mode
-  runs on, answering at once) and a router; `signIn('maya')` signs in as one of the demo users; `settle(fixture)`
-  waits until the backend has answered and the page shows it.
+  runs on, answering at once) and a router, and sets the demo back to how it starts, so no test sees what another
+  changed. (The Angular builder runs Vitest without isolation: test files that share a worker share the demo's
+  state, and a machine with few cores, such as CI's, puts several files in one worker.) `signIn('maya')` signs in
+  as one of the demo users; `settle(fixture)` waits until the backend has answered and the page shows it.
 * `dom.ts`: `type`, `press`, `key` and `text`, to use a component as a person would.
 * `profiles.ts`: a user's profile with the permissions a test needs; `tokenFor(user)` builds the answer of a sign-in
   for it, and `signInWith(backend, user)` signs it in through a test's HTTP stand-in (for tests of the sign-in code

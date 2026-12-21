@@ -7,7 +7,7 @@ import { provideRouter } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../app/core/auth.service';
 import { authInterceptor } from '../app/core/http';
-import { demoLatency, mockBackend } from '../app/mock/mock-backend';
+import { demoLatency, mockBackend, resetDemo } from '../app/mock/mock-backend';
 
 /** The demo's people: their role decides what they may do. */
 export type DemoUser = 'admin' | 'maya' | 'omar' | 'lena';
@@ -19,9 +19,13 @@ export const DEMO_ROLES: Record<DemoUser, string> = {
   lena: 'VIEWER',
 };
 
-/** The app's HTTP set-up (the sign-in interceptor included) with the demo backend behind it, and a router. */
+/**
+ * The app's HTTP set-up (the sign-in interceptor included) with the demo backend behind it, and a router. The demo
+ * starts again as it is first seen, whatever the tests before (in this file or another) changed.
+ */
 export function demoBackend(): (Provider | EnvironmentProviders)[] {
   demoLatency.scale = 0;
+  resetDemo();
   return [provideHttpClient(withInterceptors([authInterceptor, mockBackend])), provideRouter([])];
 }
 

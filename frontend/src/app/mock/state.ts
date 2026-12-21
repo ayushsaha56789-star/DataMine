@@ -435,7 +435,8 @@ function created(def: keyof typeof TABLES, target: DatabaseType, rows: number, d
   };
 }
 
-function seed(): MockState {
+/** The demo as it starts: a new object each time. */
+export function seed(): MockState {
   const roles: MockState['roles'] = [
     {
       id: 1,
