@@ -1,6 +1,6 @@
 {
   "name": "datamine-tests",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "End-to-end checks for DataMine: every engine pair through the API, the UI in a real browser, a screenshot tour",
   "type": "module",

@@ -2060,3 +2060,36 @@ Prometheus, Grafana and Jaeger with alerts. The user's side and the upgrade note
     than send the token unencrypted; Settings > System still shows whether it is up.
   * Jaeger keeps traces in memory: a trace is for looking a recent failure up; an installation that wants to keep
     them sends them to its own collector.
+
+## Release 1.2.0 — ready for a shared environment (21 December 2026)
+Phases 15 to 22 ([PLAN.md](PLAN.md), section 5; backlog 1.2 to 1.9 and 4.1). The list of changes and the upgrade
+steps are in [CHANGELOG.md](../CHANGELOG.md); the tag is `v1.2.0`.
+* **Version** 1.2.0 in the Maven build (the parent and nine module poms), `frontend/package.json` and
+  `tests/package.json` (and their lock files), and in the manual start steps of `docs/SETUP.md`.
+* **Phase 22's checks on GitHub**: for 130ba42 Backend, UI, Linux (JSON logs and `observability.mjs`), Windows in
+  PowerShell 5.1 and 7, macOS and Engines passed. Docker passed every check of the new stack on its first run
+  (Prometheus read all six services and raised `DataMineMigrationFailed`; Jaeger had the run's trace, 25 spans from
+  the gateway to the failed connection; Grafana had the dashboard and its Prometheus source) but one: Grafana's
+  Jaeger source answered 404. Jaeger 2.23 keeps only `/api/traces/{id}` and its v3 API, and Grafana 13's Jaeger
+  plugin uses the v3 API only with the feature `jaegerEnableGrpcEndpoint` (its search not yet). 295d57a turns it on
+  and has the test find the run's trace through Grafana: every job passed, the HTTPS restart and the recording
+  that must not hold the metrics token included. Windows PowerShell 5.1 passed both times; phase 21's one failure
+  there has not come back.
+* **Upgrading** keeps the data: each service brings its database up to date with Flyway at its first start
+  (sessions, passwords and run traces are version 2 or 3 of their service), makes the installation's key file and
+  moves saved passwords and webhooks from 1.1's development key to it; everyone signs in once more. The steps,
+  including the settings that changed, are in the CHANGELOG. The stack on this machine has kept its data since
+  17 December and was upgraded at every phase; it now runs 1.2.0.
+* **Verified** on GitHub at 295d57a, the last code of the release: CI, macOS and Engines, every job. The release
+  commit adds the version and the records; `v1.2.0` goes on it once its own CI, macOS and Engines runs pass.
+* **Verified** on this machine: the 1.2.0 build (the six services from their `-1.2.0.jar`, the production UI
+  through `scripts/serve-ui.mjs`) on the upgraded data, with a metrics token: `smoke.mjs`, `sessions.mjs`,
+  `passwords.mjs`, `cross-engine.mjs` and `incremental.mjs` on PostgreSQL, `schedules.mjs`, `notifications.mjs`,
+  `queries.mjs`, `retention.mjs`, `observability.mjs --logs` (20 checks, text logs), `headers.mjs`, and `ui-e2e.mjs`
+  with its 91 checks and only the three expected console errors: everything passed.
+* **Open**: phase 21 found that on the services' long-lived H2 files a copy of the file, H2's `BACKUP TO`, a
+  `CHECKPOINT` and the recovery after a killed process all missed changes committed just before, which a new
+  database did not show. Backups do not depend on it (they export SQL in one transaction), but it says H2 is for one
+  person's machine: for a team, DataMine's own data belongs in PostgreSQL (Docker's `platform-db`, or
+  `SPRING_PROFILES_ACTIVE=postgres`). Whether H2 itself loses committed changes when the process stops is not yet
+  known.

@@ -53,8 +53,8 @@ Suggested releases:
 * **1.1** (released, see [CHANGELOG.md](../CHANGELOG.md)): productivity. 3.3 and 3.4, 2.4 as a row-by-row
   comparison, and new work: insert-or-update and incremental copies (a first step towards 3.7, done in phase 9),
   a read-only SQL workspace (done in phase 13), search, bulk actions, shortcuts and reports (done in phase 14).
-* **1.2** (in progress, all eight phases done, see [PLAN.md](PLAN.md) section 5): 1.2 to 1.9 and 4.1, ready for a shared environment,
-  as phases 15 to 22.
+* **1.2** (released, see [CHANGELOG.md](../CHANGELOG.md)): 1.2 to 1.9 and 4.1, ready for a shared environment, as
+  phases 15 to 22.
 * **1.3**: the rest of section 2 and 4.2 to 4.5 (scale, reliability).
 * **2.0**: the rest of section 3, chosen by what users ask for.
 

@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.datamine</groupId>
         <artifactId>datamine-backend</artifactId>
-        <version>1.1.0</version>
+        <version>1.2.0</version>
     </parent>
     <artifactId>auth-service</artifactId>
     <name>DataMine auth service</name>

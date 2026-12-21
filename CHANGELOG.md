@@ -3,11 +3,13 @@
 What changed in each version of DataMine. The details of how each part was built and checked are in
 [docs/PHASES.md](docs/PHASES.md); what is still to come is in [docs/BACKLOG.md](docs/BACKLOG.md).
 
-## Unreleased (1.2.0, in progress)
+## 1.2.0 (21 December 2026)
 
-Release 1.2 makes DataMine ready for a shared environment: versioned database changes, its own secrets per
-installation, short sessions that can be ended, password rules, encrypted traffic, retention and backups, and
-metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
+Makes DataMine ready for a shared environment: versioned database changes, its own secrets per installation, UI
+unit tests, short sessions that can be ended, password rules and sign-in protection, encrypted traffic with
+security headers, retention and backups, and metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md),
+section 5. Read the upgrade steps below before upgrading: secrets, sign-in tokens, the gateway's port and old
+records change.
 
 ### Upgrading from 1.1.x or 1.0.x
 
@@ -88,7 +90,8 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 * **JSON logs**: `DATAMINE_LOG_FORMAT=json` (Elastic Common Schema), `logstash` or `gelf`, with the trace id.
 * **`compose.observability.yml`**: Prometheus (v3.17) with DataMine's alerts (a service down, a failed run, server
   errors above 5%, many failed sign-ins, webhook messages given up), Grafana (13.3) with a DataMine dashboard and its
-  Prometheus and Jaeger data sources provisioned, and Jaeger (2.23) for the traces; all on this computer only. With
+  Prometheus and Jaeger data sources provisioned (a trace shown by its id; searching for traces is on Jaeger's own
+  page), and Jaeger (2.23) for the traces; all on this computer only. With
   `DATAMINE_INTERNAL_TLS=on` Prometheus reads the services over HTTPS against the installation's authority, and the
   token never travels unencrypted.
 * **Checked**: new tests `tests/observability.mjs` in CI with the scripts (JSON logs) and in Docker over HTTP and

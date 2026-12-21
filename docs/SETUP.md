@@ -181,7 +181,7 @@ scripts/start.sh
 ```
 
 **By hand**, without the scripts: `cd backend && ./mvnw -DskipTests package`, then
-`java -jar <module>/target/<module>-1.1.0.jar` for discovery-server first, then auth-service,
+`java -jar <module>/target/<module>-1.2.0.jar` for discovery-server first, then auth-service,
 connection-service, schema-service, migration-service and api-gateway; and `cd frontend && npm start` for the UI
 (development server with live reload, forwards `/api` to the gateway).
 

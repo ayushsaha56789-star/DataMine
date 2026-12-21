@@ -49,10 +49,10 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > Status: version 1 is complete (backend, UI, setup, Docker, sample databases, tests), built in phases: see
 > [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
-> [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
-> changes, own secrets per installation, UI unit tests, short sessions you can end from anywhere, password rules and
-> sign-in protection, HTTPS with security headers, and retention and backups, done; metrics and traces next): see
-> [docs/PLAN.md](docs/PLAN.md). Later work is in the
+> [CHANGELOG.md](CHANGELOG.md). Release 1.2 (ready for a shared environment, tag `v1.2.0`) added versioned database
+> changes, its own secrets per installation, UI unit tests, short sessions you can end from anywhere, password rules
+> and sign-in protection, HTTPS with security headers, retention and backups, and metrics, traces and alerts: see
+> [CHANGELOG.md](CHANGELOG.md), with the upgrade steps. Later work is in the
 > [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start

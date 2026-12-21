@@ -3,9 +3,8 @@
 Cross-database schema sync and data migration platform for Oracle, SQL Server, PostgreSQL and IBM Db2.
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
-productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with all eight phases done; the version 1.2.0 comes next. Decisions
-confirmed (section 8).
+productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`, and so is release 1.2, ready for a shared
+environment (phases 15 to 22, section 5): tag `v1.2.0`. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -51,7 +50,7 @@ scheduling, notifications and data comparison come in release 1.1.
 | 19 | Passwords and sign-in protection | DONE | cb48327 |
 | 20 | Encryption in transit and security headers | DONE | 8ab9705 |
 | 21 | Retention and backups | DONE | 744b9b6 |
-| 22 | Observability: metrics, traces, logs, alerts | DONE | |
+| 22 | Observability: metrics, traces, logs, alerts | DONE | 130ba42 |
 
 ## 3. Architecture
 
@@ -362,7 +361,7 @@ the data matches, and quicker ways to look at data and move around. Hardening fo
   filter and a bulk delete) and `MigrationBulkApiTest` (filters, a result per migration, resume, permissions,
   validation).
 
-### Release 1.2 — ready for a shared environment (phases 15 to 22, DONE; version 1.2.0 next)
+### Release 1.2 — ready for a shared environment (phases 15 to 22, DONE, tag `v1.2.0`)
 Make DataMine safe to run for a team on a shared server: its own database changes under version control, no
 well-known secrets, sessions that can be ended, passwords nobody else chose, encrypted traffic, bounded storage
 with backups, and the means to see what it is doing. This is the hardening backlog's P1 part (backlog 1.2 to 1.9
