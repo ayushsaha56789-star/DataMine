@@ -25,7 +25,8 @@ npm run format         # Prettier; npm run format:check only checks
   `DATAMINE_ADMIN_PASSWORD` gave on the first start).
   With the development server, open the app at `http://localhost:4200` or `http://127.0.0.1:4200`: the gateway
   only accepts calls from the addresses in `DATAMINE_CORS_ORIGINS`.
-* **Docker**: [Dockerfile](Dockerfile) builds the bundle and serves it with nginx ([nginx.conf.template](nginx.conf.template)),
+* **Docker**: [Dockerfile](Dockerfile) builds the bundle and serves it with nginx ([nginx/](nginx): the site, the
+  security headers, and the start script that sets up HTTP or HTTPS),
   which forwards `/api` to `DATAMINE_GATEWAY_URL`.
 * **Demo mode**: sign in as `admin` / `Admin@123`. Other demo users (`maya` data engineer, `omar` operator,
   `lena` viewer, password `Demo@1234`) show how roles change the app; `priya` (same password) must first choose a
@@ -125,6 +126,11 @@ Motion and effects:
   `<dm-page-art icon="…" />` adds drifting aurora colours, a floating gradient tile with the page's icon and a large
   faded watermark. The sections of a page, and the first rows of every table, arrive one after another.
 * `index.html` shows a small branded splash until the app has started, and applies the saved theme before the
-  first paint (no dark flash for light-theme users).
+  first paint (no dark flash for light-theme users) with `public/theme.js`.
+* **Content-Security-Policy**: nginx and `scripts/serve-ui.mjs` let pages run scripts only from DataMine itself
+  (`script-src 'self'`), so `index.html` has no inline script (the theme is a file), and the production build does
+  not inline its critical CSS (`inlineCritical: false` in `angular.json`: that adds an inline script). Styles may be
+  inline (Angular adds component styles to the page); images and fonts come from DataMine or `data:`. Code that
+  needs `eval`, another site's script or font, or a frame would be refused: the browser test fails on any such error.
 * Overview polling: every 3 s while a migration is live (stats and the live migration's tables), the clock for
   elapsed time and time left every second. Both pause while the tab is hidden.

@@ -4,16 +4,17 @@ import com.datamine.gateway.security.SessionCheck;
 import com.datamine.gateway.security.SessionCheckingJwtDecoder;
 import com.datamine.gateway.web.ClientAddress;
 import com.datamine.gateway.web.RateLimitFilter;
+import com.datamine.keys.TlsEnvironmentPostProcessor;
 
-import io.netty.channel.ChannelOption;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.cloud.client.loadbalancer.Response;
 import org.springframework.cloud.loadbalancer.support.LoadBalancerClientFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.config.Customizer;
@@ -42,6 +43,7 @@ import org.springframework.security.web.server.authentication.ServerAuthenticati
 import org.springframework.security.web.server.authorization.AuthorizationContext;
 import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
+import org.springframework.security.web.server.header.CrossOriginResourcePolicyServerHttpHeadersWriter;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.web.cors.CorsConfiguration;
@@ -49,10 +51,10 @@ import org.springframework.web.cors.reactive.CorsConfigurationSource;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
-import reactor.netty.http.client.HttpClient;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.spec.SecretKeySpec;
+import javax.net.ssl.SSLException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -110,16 +112,27 @@ public class GatewaySecurityConfig {
         return new SessionCheckingJwtDecoder(decoder, sessions);
     }
 
+    /** The gateway's own calls to the services: over HTTPS with TLS between the services. */
+    @Bean
+    public InternalHttp internalHttp(
+            ObjectProvider<SslBundles> bundles,
+            @Value("${" + TlsEnvironmentPostProcessor.INTERNAL + ":false}") boolean internalTls)
+            throws SSLException {
+        if (!internalTls) return InternalHttp.plain();
+        return InternalHttp.trusting(bundles.getObject()
+                .getBundle(TlsEnvironmentPostProcessor.BUNDLE)
+                .getManagers()
+                .getTrustManagerFactory());
+    }
+
     /** Asks auth-service about sessions: found through Eureka, or at datamine.gateway.auth-service-url. */
     @Bean
     public SessionCheck sessionCheck(
-            JwtProperties security, GatewayProperties gateway, ObjectProvider<LoadBalancerClientFactory> balancers) {
-        HttpClient client = HttpClient.create()
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000)
-                .responseTimeout(Duration.ofSeconds(3));
-        WebClient http = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(client))
-                .build();
+            JwtProperties security,
+            GatewayProperties gateway,
+            ObjectProvider<LoadBalancerClientFactory> balancers,
+            InternalHttp internalHttp) {
+        WebClient http = internalHttp.client(Duration.ofSeconds(2), Duration.ofSeconds(3));
         String url = gateway.authServiceUrl();
         Supplier<Mono<URI>> authService;
         if (url != null && !url.isBlank()) {
@@ -178,6 +191,14 @@ public class GatewaySecurityConfig {
                 signIn.matches(exchange).flatMap(match -> match.isMatch() ? Mono.empty() : bearer.convert(exchange));
 
         return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
+                // An API answer is data, never a page: nothing in it may load or run, nor may a page frame it. Besides
+                // Spring Security's defaults (nosniff, no-store, X-Frame-Options DENY, Referrer-Policy no-referrer).
+                // Strict-Transport-Security comes from the UI's web server, which knows the address the browser used.
+                .headers(headers -> headers.contentSecurityPolicy(
+                                csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'"))
+                        .crossOriginResourcePolicy(corp -> corp.policy(
+                                CrossOriginResourcePolicyServerHttpHeadersWriter.CrossOriginResourcePolicy.SAME_ORIGIN))
+                        .hsts(ServerHttpSecurity.HeaderSpec.HstsSpec::disable))
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
                 .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
                 .logout(ServerHttpSecurity.LogoutSpec::disable)

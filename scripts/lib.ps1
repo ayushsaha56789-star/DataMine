@@ -28,6 +28,15 @@ function Write-Info([string]$Text) { Write-Host "  $Text" -ForegroundColor DarkG
 function Write-Title([string]$Text) { Write-Host ''; Write-Host $Text -ForegroundColor White }
 function Stop-WithError([string]$Text) { Write-Fail $Text; exit 1 }
 
+# on, true, yes or 1, in any case
+function Test-On([string]$Value) { return $Value -match '^(?i)(on|true|yes|1)$' }
+
+# The UI's address: HTTPS with DATAMINE_TLS=on (scripts/serve-ui.mjs).
+function Get-UiUrl {
+    $scheme = if (Test-On $env:DATAMINE_TLS) { 'https' } else { 'http' }
+    return "${scheme}://localhost:$UiPort"
+}
+
 # Reads KEY=VALUE lines from .env in the repository root (the file Docker Compose reads too). Variables already
 # set in the environment win; an empty value means "not set".
 function Import-EnvFile {
@@ -98,12 +107,28 @@ function Test-NodeCanBuildUi {
 # GET a URL; returns the body as text, or $null when it does not answer with success. Asks for $Accept: Spring
 # Boot otherwise answers health checks as application/vnd.spring-boot.actuator.v3+json, which PowerShell does not
 # treat as text (the body would come back as bytes).
+# The scripts only ask this computer's own services, whose certificate may come from DataMine's own authority: it is
+# not checked here.
 function Get-Http([string]$Url, [string]$Accept = 'application/json, text/html;q=0.9, */*;q=0.8') {
+    $request = @{ Uri = $Url; UseBasicParsing = $true; TimeoutSec = 3; Headers = @{ Accept = $Accept } }
+    $callback = [Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
-        $content = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 3 -Headers @{ Accept = $Accept }).Content
+        if ($Url -like 'https://*') {
+            if ($PSVersionTable.PSVersion.Major -ge 6) {
+                $request.SkipCertificateCheck = $true
+            } else {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+            }
+        }
+        $content = (Invoke-WebRequest @request).Content
         if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }
         return [string]$content
-    } catch { return $null }
+    } catch {
+        return $null
+    } finally {
+        if ($PSVersionTable.PSVersion.Major -lt 6) { [Net.ServicePointManager]::ServerCertificateValidationCallback = $callback }
+    }
 }
 
 # 127.0.0.1 rather than localhost: Windows tries IPv6 (::1) first.

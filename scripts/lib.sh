@@ -53,6 +53,19 @@ load_env_file() {
   done <"$file"
 }
 
+# on, true, yes or 1, in any case
+is_on() {
+  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
+    on | true | yes | 1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The UI's address: HTTPS with DATAMINE_TLS=on (scripts/serve-ui.mjs).
+ui_url() {
+  if is_on "${DATAMINE_TLS:-}"; then echo "https://localhost:$UI_PORT"; else echo "http://localhost:$UI_PORT"; fi
+}
+
 svc_name() { echo "${1%%:*}"; }
 svc_port() {
   local rest="${1#*:}"
@@ -96,12 +109,19 @@ node_can_build_ui() {
 }
 
 # HTTP GET; prints the body. Uses curl or wget when present, plain bash otherwise.
+# The scripts only ask this computer's own services, whose certificate may come from DataMine's own authority: it is
+# not checked here (curl -k).
 http_get() {
   local url="$1"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time 3 "$url" 2>/dev/null
+    curl -fsSk --max-time 3 "$url" 2>/dev/null
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO- --timeout=3 "$url" 2>/dev/null
+    wget -qO- --no-check-certificate --timeout=3 "$url" 2>/dev/null
+  elif [ "${url#https://}" != "$url" ]; then
+    # no client for HTTPS: something answers on the port
+    local hostport="${url#https://}"
+    hostport="${hostport%%/*}"
+    port_in_use "${hostport##*:}"
   else
     local hostport="${url#http://}" path
     path="/${hostport#*/}"

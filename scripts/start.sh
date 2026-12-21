@@ -30,6 +30,18 @@ load_env_file
 mkdir -p "$LOGS" "$PIDS" "$RUNTIME/data"
 export DATAMINE_DATA_DIR="${DATAMINE_DATA_DIR:-$RUNTIME/data}"
 
+# Encryption in transit (docs/SETUP.md): DATAMINE_TLS=on makes the UI's address HTTPS. The services all run on this
+# computer and talk to each other over its loopback interface, which no network reaches: no TLS between them here.
+if is_on "${DATAMINE_INTERNAL_TLS:-}"; then
+  warn "DATAMINE_INTERNAL_TLS is for Docker, where the services talk over a network: not used by these scripts."
+fi
+export DATAMINE_INTERNAL_TLS=off
+UI_URL="$(ui_url)"
+if [ "$dev_ui" = 1 ] && is_on "${DATAMINE_TLS:-}"; then
+  warn "--dev-ui serves the UI over HTTP: DATAMINE_TLS=on applies to the built UI."
+  UI_URL="http://localhost:$UI_PORT"
+fi
+
 title "DataMine"
 [ "$(java_major)" -ge 21 ] || die "Java 21 or later is needed (found: $(java_major)). Run scripts/check.sh."
 
@@ -150,7 +162,7 @@ if [ "$with_ui" = 1 ]; then
     fi
     echo $! >"$PIDS/ui.pid"
     waited=0
-    until http_get "http://localhost:$UI_PORT/" >/dev/null; do
+    until http_get "$UI_URL/" >/dev/null; do
       running_pid ui >/dev/null || {
         tail -n 25 "$LOGS/ui.log" >&2
         die "the UI stopped while starting"
@@ -159,7 +171,7 @@ if [ "$with_ui" = 1 ]; then
       sleep 1
       waited=$((waited + 1))
     done
-    ok "UI  http://localhost:$UI_PORT  ${C_DIM}(${waited}s)${C_0}"
+    ok "UI  $UI_URL  ${C_DIM}(${waited}s)${C_0}"
   fi
 fi
 
@@ -170,7 +182,7 @@ else
   first="with Admin@123, then choose your own"
 fi
 if [ "$with_ui" = 1 ]; then
-  info "Open http://localhost:$UI_PORT and sign in as admin (the first time $first)."
+  info "Open $UI_URL and sign in as admin (the first time $first)."
 else
   info "API gateway: http://localhost:8080 (sign in as admin, the first time $first: docs/API.md)."
 fi

@@ -7,7 +7,9 @@
 //
 //   cd tests && npm ci && npm run ui
 //
-// Needs: DataMine (scripts/start.sh), the sample PostgreSQL (scripts/sample-pg.sh start) and Chrome.
+// Needs: DataMine (scripts/start.sh), the sample PostgreSQL (scripts/sample-pg.sh start) and Chrome. The page runs
+// under DataMine's Content-Security-Policy: a script or style it refuses is an error in the console, and fails the
+// test. DATAMINE_URL=https://... runs it over HTTPS.
 // Each run empties the warehouse schema of the sample first and uses new names, so it can run again and again.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,6 +55,8 @@ const browser = await puppeteer.launch({
   executablePath: findChrome(),
   headless: true,
   args: ['--no-sandbox', '--window-size=1440,900'],
+  // over HTTPS with the certificate of DataMine's own authority, which this Chrome does not know
+  acceptInsecureCerts: BASE_URL.startsWith('https:'),
 });
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 900 });

@@ -10,7 +10,7 @@
     </parent>
     <artifactId>datamine-keys</artifactId>
     <name>DataMine keys</name>
-    <description>The secrets the services share: from the environment, from files, or from the installation's own key file, made on the first start; development and weak values refused</description>
+    <description>The secrets the services share: from the environment, from files, or from the installation's own key file, made on the first start; development and weak values refused. And the installation's own certificates, for TLS at the edge and between the services</description>
 
     <dependencies>
         <!-- EnvironmentPostProcessor and FailureAnalyzer only: no web stack, so the WebFlux gateway can use it too -->

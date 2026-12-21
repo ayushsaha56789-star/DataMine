@@ -35,6 +35,7 @@ releases when the project started (December 2026).
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
 | JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures and session cookies (a session id and generation, signed: nothing secret is stored) |
 | JDK `java.nio` file locks and `SecureRandom` | 21 | The key file: random secrets made at the first start, written once by whichever service gets the lock, readable by its owner only (POSIX) |
+| JDK `java.security` (EC keys, `Signature`, `CertificateFactory`) and Spring Boot SSL bundles | 21 / 4.2.0 | The installation's own certificate authority and certificates (ECDSA P-256, SHA-256), written as DER by `datamine-keys` (the JDK reads certificates but has no public API to make one) and read by every service from PEM files: Tomcat and Netty serve HTTPS with them, and the service clients (JDK `HttpClient`, Reactor Netty) trust that authority only |
 | JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
 | JDBC (each engine's driver) | 21 | SQL workspace: a statement check with each engine's rules (`ReadOnlySql`, in-house), then a read-only transaction that is always rolled back, `setQueryTimeout`, `setMaxRows` and `Statement.cancel` to stop |
 | Reactor Netty | 2026.0.0 train (Netty 4.2.20) | Gateway runtime |
@@ -84,7 +85,7 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | Docker Compose | v2 (Compose specification) | `compose.yml` (the platform), `compose.samples.yml` (sample databases) |
 | `eclipse-temurin` image | 21-jdk / 21-jre | Builds the backend; runs each service (non-root, healthcheck built in) |
 | `node` image | 24-alpine | Builds the UI |
-| `nginxinc/nginx-unprivileged` image | stable-alpine | Serves the UI as a non-root user, forwards `/api` |
+| `nginxinc/nginx-unprivileged` image | stable-alpine | Serves the UI as a non-root user, forwards `/api`; HTTPS (TLS 1.2 and 1.3, HTTP/2, plain HTTP redirected) with `DATAMINE_TLS=on`, and the security headers (Content-Security-Policy and others) |
 | `postgres` image | 17-alpine | DataMine's own database in Docker; the PostgreSQL sample |
 | `gvenzl/oracle-free` image | 23-slim (Oracle Database 23ai Free) | Oracle sample |
 | `mcr.microsoft.com/mssql/server` image | 2022-latest (Developer edition) | SQL Server sample |
@@ -117,11 +118,12 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
 | `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history, notifications and webhooks, data compare |
-| `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway); `npm start` for UI work |
+| `frontend` | 4200 | Angular UI, served by `scripts/serve-ui.mjs` or nginx in Docker (both forward `/api` to the gateway, send the security headers and serve HTTPS with `DATAMINE_TLS=on`); `npm start` for UI work |
 
 Shared modules: `datamine-dialect` (framework-free engine: dialects, metadata, type mapping, DDL, value
 conversion, transforms), `datamine-keys` (where each secret comes from: a setting, an environment variable, a
-`_FILE`, or the key file it makes; refuses development and short values before a service starts; used by every
-service and the gateway) and `datamine-common` (security, including refusing a sign-in that must choose a
+`_FILE`, or the key file it makes; refuses development and short values before a service starts; and the
+installation's certificate authority and certificates, made the same way, with the SSL bundle a service serves and
+calls the others with when TLS is on; used by every service and the gateway) and `datamine-common` (security, including refusing a sign-in that must choose a
 password first, errors with `Retry-After`, token relay, audit client, the AES-GCM cipher for secrets with key ids,
 older keys and re-encryption).

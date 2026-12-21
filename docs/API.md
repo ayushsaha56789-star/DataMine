@@ -1,7 +1,10 @@
 # DataMine REST API contract
 
-All browser traffic goes through the **API gateway** (`http://localhost:8080`). The Angular dev server
-proxies `/api/**` to the gateway. Every endpoint except signing in, renewing and signing out
+All browser traffic goes through the **API gateway** (`http://localhost:8080`; in Docker published on this
+computer only). The UI's address serves the API too, at `/api/**`: nginx in Docker, `scripts/serve-ui.mjs` with
+the scripts, the Angular dev server in development. With HTTPS on (`DATAMINE_TLS=on`) that address is
+`https://`; with `DATAMINE_INTERNAL_TLS=on` (Docker) the gateway itself answers HTTPS only, with a certificate of
+the installation's own authority ([SETUP.md](SETUP.md#encryption-in-transit)). Every endpoint except signing in, renewing and signing out
 (`POST /api/auth/login`, `/refresh`, `/logout`) needs `Authorization: Bearer <jwt>`; on those three a token is not
 looked at, so an expired one sent along does no harm.
 
@@ -19,6 +22,10 @@ Conventions
 * Paged lists take `?page=0&size=20` and return
   `{ "content": [...], "page": 0, "size": 20, "totalElements": 57, "totalPages": 3 }`.
 * `DatabaseType` is one of `ORACLE | SQLSERVER | POSTGRESQL | DB2`.
+* Every answer is data a browser must not run, show in a frame or keep: `Content-Security-Policy: default-src
+  'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin` (1.2).
+  Over HTTPS at a name other than `localhost`, the UI's address adds `Strict-Transport-Security: max-age=31536000`.
 
 ## Permissions
 
@@ -1021,7 +1028,9 @@ every service is `UP`, otherwise `DOWN`.
 ## Internal endpoints (service to service)
 
 Paths under `/internal/**` are never routed by the gateway. Callers must send the shared key in `X-Internal-Key`
-(`DATAMINE_INTERNAL_KEY`); without it the answer is `403`.
+(`DATAMINE_INTERNAL_KEY`); without it the answer is `403`. With `DATAMINE_INTERNAL_TLS=on` the services register
+their HTTPS port with Eureka and these calls, like the gateway's, go over HTTPS that trusts the installation's own
+certificate authority only.
 
 * `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
   "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in

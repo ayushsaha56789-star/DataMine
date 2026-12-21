@@ -26,7 +26,7 @@ Each phase is finished and verified before it is marked done. "Verified" means t
 | 17 | UI unit and component tests (release 1.2) | ✅ Done |
 | 18 | Sessions: short-lived tokens, refresh, revocation (release 1.2) | ✅ Done |
 | 19 | Passwords and sign-in protection (release 1.2) | ✅ Done |
-| 20 | Encryption in transit and security headers (release 1.2) | ⏳ Planned |
+| 20 | Encryption in transit and security headers (release 1.2) | ✅ Done |
 | 21 | Retention and backups (release 1.2) | ⏳ Planned |
 | 22 | Observability: metrics, traces, logs, alerts (release 1.2) | ⏳ Planned |
 
@@ -1738,3 +1738,114 @@ only. The gateway limits sign-ins per address and requests per user. The user's 
   * The forced change is enforced by the gateway and every service, not only by the UI's pages.
   * The test client chooses passwords for the users the tests make, but never for the administrator: changing an
     installation's admin password unasked would lock its owner out.
+
+## Phase 20 — Encryption in transit and security headers (21 December 2026)
+The sixth phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.7): HTTPS at the UI's address, HTTPS
+between the services in Docker with the installation's own certificate authority, and security headers on the UI
+and the API. The user's side and the upgrade steps are in [CHANGELOG.md](../CHANGELOG.md); how to turn it on, and
+the certificates, in [SETUP.md](SETUP.md#encryption-in-transit). New settings, none needed: `DATAMINE_TLS`,
+`DATAMINE_TLS_HOSTS`, `DATAMINE_TLS_CERT` and `DATAMINE_TLS_KEY` (the scripts), `DATAMINE_TLS_CERTS` (Docker),
+`DATAMINE_INTERNAL_TLS`, `DATAMINE_INTERNAL_TLS_HOSTS` and `DATAMINE_TLS_DIR`.
+* **datamine-keys**: the certificates, made by the first service to start, the way it makes the key file.
+  * `Der` and `CertificateMaker`: X.509 v3 certificates written as DER (the JDK reads certificates but cannot make
+    them), ECDSA P-256 keys and SHA-256 signatures. The authority may sign server certificates only
+    (`pathlen:0`, keyCertSign and cRLSign); a server certificate has its names (DNS names, IPv4 and IPv6
+    addresses), digitalSignature, serverAuth, and key identifiers. Keys are PKCS #8 PEM, which Java, OpenSSL and
+    Node.js read.
+  * `TlsFolder`: `ca.crt`/`ca.key`, `edge.crt`/`edge.key` (the UI's address, exactly `DATAMINE_TLS_HOSTS`) and
+    `service.crt`/`service.key` (every service's name, `localhost`, and the names services ask for, kept for the
+    others). Made again when missing, unreadable, signed by another authority, near their end (60 days; the
+    authority a year before) or, for the edge, when the names change. Written under a file lock and renamed into
+    place whole; keys readable by their owner only, `edge.key` by the owner's group too.
+  * `TlsEnvironmentPostProcessor`: with `DATAMINE_TLS` or `DATAMINE_INTERNAL_TLS` on, makes what is missing; with
+    `DATAMINE_INTERNAL_TLS` the SSL bundle `datamine` (the services' certificate, the authority to trust),
+    `server.ssl.bundle`, Eureka's secure port instead of the plain one, the gateway's HTTP client bundle and
+    `datamine.tls.internal`. Added after the configuration files, so a setting of your own wins. A value it does
+    not understand, or a name that is not a host name or an address, stops the service and says so.
+* **Clients**: `ServiceClients` (every service-to-service call) takes the bundle's `SSLContext`; the gateway's own
+  calls (session checks, health probes) go through the new `InternalHttp`, a Reactor Netty client that trusts the
+  authority and checks the host name; the registry is probed over plain HTTP.
+* **The gateway**: API answers get `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and
+  `Cross-Origin-Resource-Policy: same-origin` besides Spring Security's headers; no Strict-Transport-Security from
+  the gateway (the UI's web server knows the browser's address).
+* **The UI**: the theme script moved to `public/theme.js`, and the production builds no longer inline critical CSS
+  (`inlineCritical: false`), whose loader is an inline script. The page now loads only files.
+* **nginx** (`frontend/nginx/`): `default.conf` (was `nginx.conf.template`) with a map that sends
+  Strict-Transport-Security over HTTPS at any name but `localhost`, 127.0.0.1 and ::1; `headers.conf` with the
+  Content-Security-Policy (`script-src 'self'`, styles also inline, `frame-ancestors 'none'`, `object-src 'none'`),
+  X-Frame-Options, nosniff, Referrer-Policy `same-origin`, Permissions-Policy and Cross-Origin-Opener-Policy on every
+  page and file; `datamine.sh`, run by the image before nginx, writes the listen part (HTTP, or HTTPS on the same
+  port with TLS 1.2 and 1.3, HTTP/2, plain HTTP redirected with `error_page 497`) and the gateway part (with
+  `DATAMINE_INTERNAL_TLS`, `https://` and its certificate checked against `ca.crt`). Your `tls.crt`/`tls.key`
+  in `/etc/datamine/own` win over the made ones. A plain-HTTP health port on 127.0.0.1:8081 for Docker's check.
+* **`scripts/serve-ui.mjs`**: the same headers; with `DATAMINE_TLS=on`, HTTPS and the redirect on one port (the
+  first byte tells a TLS handshake from plain HTTP), with `DATAMINE_TLS_CERT`/`KEY` or the made `edge.crt`, and
+  `X-Forwarded-Proto: https`.
+* **Docker**: the backend image has `/app/tls` (the new `platform-tls` volume) and a fixed group id, 10001, which
+  the UI's nginx joins (`group_add`) to read `edge.key`, and nothing else there; its health check became a file
+  that uses OpenSSL with `DATAMINE_INTERNAL_TLS`. `compose.yml` passes the settings to the five services, the
+  gateway and the UI, mounts `docker/tls` for your certificate, and publishes the gateway and the registry on
+  127.0.0.1 only (the open item from phase 19).
+* **Scripts**: `start` and `status` (bash and PowerShell) know the UI's address is `https://` with `DATAMINE_TLS`,
+  and check it without verifying the certificate (their own computer). They set `DATAMINE_INTERNAL_TLS=off`: every
+  service runs on one computer and they talk over its loopback interface.
+* **Tests**:
+  * `TlsTest` (16): the authority's constraints, the edge certificate's names and a PKIX path to the authority, a
+    real handshake by name and by address and another installation's authority refused, what is up to date kept
+    (also with ::1 written as 0:0:0:0:0:0:0:1), new names from the same authority, hosts kept for other services,
+    renewal of the certificate and of the authority, broken files made again, permissions, six starts at once
+    sharing one authority, and the settings.
+  * The gateway's `InternalTlsTest` (2): it answers HTTPS only, and checks sessions with and routes to an HTTPS
+    stand-in whose certificate comes from the authority. `GatewayApiTest` +1: the headers on an answer of the
+    gateway and on a routed one. auth-service's `InternalTlsTest` (2): Tomcat over HTTPS from the PEM files, the
+    service clients trusting it, plain HTTP refused, and the session cookie `Secure` only when the browser used
+    HTTPS.
+  * New `tests/headers.mjs` (24 checks over HTTP, 26 over HTTPS): the page's policy and headers, a page with no
+    inline script or handler, a hashed file, an app route, the API through the UI and from the gateway, the
+    cookie, and over HTTPS TLS 1.2 or later with a trusted certificate, the redirect to the same page, and
+    Strict-Transport-Security at a name but not at `localhost`.
+  * `tests/ui-e2e.mjs` runs under the policy (any refusal is a browser error and fails it), and over HTTPS when
+    `DATAMINE_URL` is `https://`.
+  * CI: Linux runs `headers.mjs`, then `serve-ui.mjs` over HTTPS with a certificate made by OpenSSL, at
+    `datamine.test` and at `localhost` (`headers.mjs`, `smoke.mjs`). Docker runs `headers.mjs`; records the traffic
+    of `smoke.mjs` over plain HTTP and finds a token and the administrator's password in it (so the check can
+    tell); restarts with `DATAMINE_TLS`, `DATAMINE_INTERNAL_TLS` and `datamine.test`, keeping the data; runs
+    `headers.mjs` over HTTPS; and records all the traffic (the containers' network included) while
+    `sessions.mjs`, `passwords.mjs` and `cross-engine.mjs` run: the plain registry traffic is in it, and no token,
+    session cookie, administrator's password, internal key, saved database password or password the tests chose
+    (`.github/scripts/wire.sh`).
+* **Phase 19's checks on GitHub**: for cb48327, every job passed: Linux, Docker, Windows (PowerShell 5.1 and 7),
+  Backend, UI, macOS and Engines (all 16 directions).
+* **Verified** (this machine):
+  * The backend's tests: 352, none failing (21 need database servers and were skipped), and Spotless. The UI's
+    162 tests and its production build, whose page has two scripts, both files. OpenSSL verifies the made
+    certificates against `ca.crt` and reads their keys.
+  * The stack of the earlier phases, on its own data, with `DATAMINE_TLS` and `DATAMINE_INTERNAL_TLS` on: the
+    first service made the authority and the certificates; the five served HTTPS and registered only their secure
+    ports with Eureka; the image's health check script answered over TLS (and refused a plain port). Against the
+    gateway over HTTPS: `sessions.mjs`, `passwords.mjs`, `cross-engine.mjs`, `incremental.mjs`, `schedules.mjs`,
+    `notifications.mjs` and `queries.mjs` passed, and `smoke.mjs`'s six services UP (its UI check has no UI there).
+  * The first run showed every service making the services' certificate again: `::1` was compared as written,
+    and the certificate gives it back as 0:0:0:0:0:0:0:1. Addresses are now written one way, `TlsTest` checks it,
+    and the next start made nothing.
+  * With `DATAMINE_TLS` alone, as the scripts run it, from an empty folder: one service made the authority and the
+    edge certificate; `serve-ui.mjs` over HTTPS: `headers.mjs` (26 checks), Strict-Transport-Security at
+    `datamine.test` (curl) and not at `localhost`, `smoke.mjs`; with a certificate made by OpenSSL the same; with
+    none, the clear message. The browser test's 91 checks over HTTPS, then over HTTP, with no browser error.
+* **Decisions**:
+  * The services make the certificates, not a separate script: no tool to install (OpenSSL is not on every
+    Windows), the same on every system, and in Docker no root step or extra container; the code is small, and
+    checked against OpenSSL, Java's PKIX validation and real handshakes.
+  * One certificate for all the services, extended with the names they ask for: they already share one trust
+    domain (one key file); a certificate per service would add files and gain nothing against an attacker who has
+    one service.
+  * The shared internal key stays beside TLS (mutual TLS was the other option): it already works everywhere, and
+    TLS now keeps it off the network.
+  * The registry (Eureka) stays plain HTTP: it carries only addresses, and the CI recording shows it is what the
+    check expects to see.
+  * `style-src 'unsafe-inline'` stays: Angular adds its components' styles to the page; a nonce per page would
+    need nginx to write one into each answer.
+  * Strict-Transport-Security for a year, without `includeSubDomains` (DataMine cannot know what else runs under
+    the name), and never for `localhost`, where it would force HTTPS on every program on the computer.
+  * The gateway's and the registry's ports are published on 127.0.0.1 in Docker: the UI's address serves the API,
+    and a client elsewhere could otherwise claim any browser address to the gateway.

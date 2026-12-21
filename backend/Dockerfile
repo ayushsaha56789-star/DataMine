@@ -30,19 +30,18 @@ RUN test -n "$SERVICE" || { echo "Build with --build-arg SERVICE=<discovery-serv
       connection-service) port=8082 ;; schema-service) port=8083 ;; migration-service) port=8084 ;; \
       *) echo "Unknown service: $SERVICE"; exit 1 ;; \
     esac \
- && groupadd --system datamine && useradd --system --gid datamine --home-dir /app datamine \
- && mkdir -p /app/data /app/keys && chown datamine:datamine /app/data /app/keys && chmod 700 /app/keys \
- && echo "$port" > /app/port \
- && printf '%s\n' '#!/bin/bash' \
-      '# Healthy when the service answers /actuator/health with UP (bash only: no curl in the image).' \
-      'exec 3<>"/dev/tcp/127.0.0.1/${SERVER_PORT:-$(cat /app/port)}" || exit 1' \
-      'printf "GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3' \
-      'grep -q "\"UP\"" <&3' > /app/healthcheck.sh \
- && chmod 755 /app/healthcheck.sh
+ && groupadd --system --gid 10001 datamine && useradd --system --gid datamine --home-dir /app datamine \
+ && mkdir -p /app/data /app/keys /app/tls && chown datamine:datamine /app/data /app/keys /app/tls \
+ && chmod 700 /app/keys && chmod 750 /app/tls \
+ && echo "$port" > /app/port
+# The group has a fixed number (10001): the UI's nginx joins it (compose.yml, group_add) to read the edge
+# certificate's key in /app/tls, the platform-tls volume. The services' and the authority's keys stay the owner's.
+COPY --chmod=755 docker/healthcheck.sh /app/healthcheck.sh
 COPY --from=build /out/${SERVICE}.jar /app/app.jar
 WORKDIR /app
 USER datamine
 ENV DATAMINE_DATA_DIR=/app/data \
+    DATAMINE_TLS_DIR=/app/tls \
     JAVA_OPTS="-XX:MaxRAMPercentage=70 -XX:+UseSerialGC"
 HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 CMD ["/app/healthcheck.sh"]
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

@@ -2,6 +2,7 @@
 # Show what is running: each service and the UI, its process, port and health.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
+load_env_file
 
 row() { printf '  %-20s %-7s %-9s %s\n' "$@"; }
 
@@ -24,8 +25,8 @@ for entry in "${SERVICES[@]}"; do
 done
 
 pid="$(running_pid ui)" || pid="-"
-if http_get "http://localhost:$UI_PORT/" >/dev/null; then
-  state="${C_OK}UP${C_0}  http://localhost:$UI_PORT"
+if http_get "$(ui_url)/" >/dev/null || http_get "http://localhost:$UI_PORT/" >/dev/null; then
+  state="${C_OK}UP${C_0}  $(ui_url)"
 elif [ "$pid" != "-" ]; then
   state="${C_WARN}starting${C_0} ${C_DIM}(.runtime/logs/ui.log)${C_0}"
 else

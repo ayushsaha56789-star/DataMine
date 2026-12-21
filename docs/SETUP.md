@@ -315,9 +315,62 @@ it in `X-Forwarded-For`: the UI's nginx, or `scripts/serve-ui.mjs`. The gateway 
 machine and private networks, and takes the address the outermost of the last `DATAMINE_PROXY_HOPS` proxies saw:
 with a load balancer in front of DataMine's nginx, set `2`; with nothing in front of the gateway, `0`. On a shared
 network, let people reach DataMine through the UI's address only: a program that reaches the gateway's port (8080)
-or a service's port directly from a private network can claim any address. In Docker,
-`DATAMINE_GATEWAY_PORT=127.0.0.1:8080` keeps the gateway's port for this machine (the UI's address serves `/api`
-too); with the scripts, close ports 8080–8084 and 8761 in the firewall.
+or a service's port directly from a private network can claim any address. Docker publishes the gateway's port on
+this machine only (`127.0.0.1:8080`; the UI's address serves `/api` too); with the scripts, close ports 8080–8084
+and 8761 in the firewall.
+
+## Encryption in transit
+
+Out of the box DataMine answers plain HTTP. On a network other people share, turn on HTTPS, so that passwords,
+sign-in tokens and saved database passwords never cross it unencrypted.
+
+**HTTPS at the UI's address.** Set `DATAMINE_TLS=on` (in `.env` or the environment) and start DataMine. The UI's
+port then answers HTTPS, and plain HTTP sent to it is redirected: open `https://localhost:4200`. In Docker the UI's
+nginx does this; with the scripts, `scripts/serve-ui.mjs`. The certificate is:
+
+- **Your own**, best for a server people use. Docker: put `tls.crt` (followed by any intermediate certificates) and
+  `tls.key` in `docker/tls`, or set `DATAMINE_TLS_CERTS` to their folder, and let user 101 read the key
+  ([docker/tls/README.md](../docker/tls/README.md)). The scripts: set `DATAMINE_TLS_CERT` and `DATAMINE_TLS_KEY` to
+  the two PEM files.
+- **Made by DataMine**, without one of yours. The services make a certificate for the names in `DATAMINE_TLS_HOSTS`
+  (by default `localhost,127.0.0.1`; list every name and address people open DataMine at, such as
+  `datamine.example.com,10.0.0.5`), signed by the installation's own certificate authority. Browsers warn until they
+  trust that authority: import its `ca.crt` as a trusted certificate authority. Docker:
+  `docker compose cp api-gateway:/app/tls/ca.crt datamine-ca.crt`; the scripts: `.runtime/data/tls/ca.crt`. The
+  authority lasts 10 years and the certificate 825 days. Each is made again at a start when its end is near (60
+  days; for the authority a year), and the certificate when `DATAMINE_TLS_HOSTS` changes; restart the UI then.
+
+**Between the services (Docker).** `DATAMINE_INTERNAL_TLS=on` makes every service answer HTTPS only, with a
+certificate from the same authority, and the UI's nginx, the gateway and the services check each other's
+certificates against it. The service registry (Eureka, 8761) stays plain HTTP: it carries the services' addresses,
+no credentials. DataMine's own PostgreSQL in Docker checks passwords without receiving them (SCRAM). With the
+scripts every service runs on one computer and they talk over its loopback interface, which no network reaches: the
+scripts do not use this setting.
+
+CI starts DataMine in Docker with both settings on and records all the traffic while the tests sign in, renew and end
+sessions, change passwords and copy data. The recording has none of the administrator's password, the tokens, the
+session cookie, the services' internal key or the saved database password.
+
+**Security headers.** Each page of the UI tells the browser to run scripts only from DataMine itself (a
+Content-Security-Policy: no inline script, no code from other sites), never to show DataMine inside another site's
+frame, not to tell other sites which DataMine page linked to them, and to give pages no camera, microphone or
+location. API answers are data that nothing may run or frame, and are never stored. Over HTTPS at a name other
+than this computer's own (`localhost`), the browser is told to use only HTTPS for that name for a year
+(Strict-Transport-Security): once you turn HTTPS on for a name, keep it on.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DATAMINE_TLS` | `off` | HTTPS at the UI's address |
+| `DATAMINE_TLS_HOSTS` | `localhost,127.0.0.1` | The names and addresses in the certificate DataMine makes |
+| `DATAMINE_TLS_CERTS` | `./docker/tls` | Docker: the folder with your `tls.crt` and `tls.key` |
+| `DATAMINE_TLS_CERT`, `DATAMINE_TLS_KEY` | (none) | The scripts: your certificate and its key (PEM files) |
+| `DATAMINE_INTERNAL_TLS` | `off` | Docker: HTTPS between the services |
+| `DATAMINE_INTERNAL_TLS_HOSTS` | (none) | More names for the services' certificate, for services run outside `compose.yml` |
+| `DATAMINE_TLS_DIR` | `tls` in the data folder (Docker: `/app/tls`, the `platform-tls` volume) | Where the certificates DataMine makes are kept |
+
+With HTTPS on, set `DATAMINE_PUBLIC_URL` to the `https://` address, for the links in Slack, Teams and webhook
+messages. Behind a load balancer of your own that ends HTTPS, leave `DATAMINE_TLS` off and set
+`DATAMINE_COOKIE_SECURE=always` and `DATAMINE_PROXY_HOPS=2`; the balancer sends Strict-Transport-Security.
 
 ## Upgrading
 
@@ -358,6 +411,11 @@ give from now on. No account is locked after wrong passwords any more: sign-in w
 ([Passwords and sign-in protection](#passwords-and-sign-in-protection)); 1.1's settings
 `datamine.auth.max-failed-logins` and `lock-duration` are gone. Scripts that call the API may get `429`: wait the
 `Retry-After` seconds and send again. With a load balancer in front of DataMine's nginx, set `DATAMINE_PROXY_HOPS=2`.
+Docker now publishes the gateway (8080) and the service registry (8761) on this machine only: set
+`DATAMINE_GATEWAY_PORT=8080` to publish the gateway to the network as before. The UI image's nginx site moved to
+`frontend/nginx/` (`default.conf` instead of a template), and the image's health check uses port 8081 inside the
+container. The UI's page now loads its theme from `theme.js`: a proxy of your own in front of DataMine must pass it
+like the other files. HTTPS is new and off until you turn it on ([Encryption in transit](#encryption-in-transit)).
 
 **Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
 migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
@@ -414,6 +472,7 @@ first start and about 4 GB of memory.
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
 | Sign-in sessions through the API | `node tests/sessions.mjs` (DataMine running; about a minute) |
 | Passwords and sign-in protection | `node tests/passwords.mjs` (DataMine running; about 15 seconds) |
+| Security headers, and HTTPS when the address is `https://` | `node tests/headers.mjs` (DataMine running; a few seconds) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |
 | Screenshot tour (demo mode) | `cd tests && npm run shots` |
 | Formatting | `cd backend && ./mvnw spotless:check`, `cd frontend && npm run format:check` |
@@ -443,6 +502,12 @@ More in [tests/README.md](../tests/README.md).
 | Every request answers 401 after a restart, or Settings, System shows "Two different encryption keys" | The gateway and the services do not read the same secrets: give them the same `DATAMINE_DATA_DIR` or `DATAMINE_KEY_FILE` (the scripts do), or the same variables |
 | A webhook address is refused: "on a private or local network" | Webhooks may only reach public addresses. For a receiver inside your network, list its host or range in `DATAMINE_WEBHOOK_ALLOWED_HOSTS` (for example `hooks.corp.example,10.20.0.0/16`) and restart migration-service |
 | Links in Slack or Teams messages point to `localhost` | Set `DATAMINE_PUBLIC_URL` to the address people open DataMine at |
+| The browser warns about the certificate: "not private", `NET::ERR_CERT_AUTHORITY_INVALID` | The certificate DataMine made is signed by the installation's own authority: import `ca.crt` into the browser or the system as a trusted authority ([Encryption in transit](#encryption-in-transit)), or use a certificate of your own |
+| The browser says the certificate is for another name (`ERR_CERT_COMMON_NAME_INVALID`) | Add the name or address you open DataMine at to `DATAMINE_TLS_HOSTS` and restart DataMine (Docker: `docker compose up -d`) |
+| Docker: the UI stops with "HTTPS needs …, which this container cannot read" | Your `tls.key` in `docker/tls`: let user 101 read it (`sudo chown 101:101 docker/tls/tls.key`). No certificate of yours: the services make one when they start with `DATAMINE_TLS=on`, which `compose.yml` passes them from `.env` |
+| The scripts: the UI stops with "HTTPS needs a certificate" | Set `DATAMINE_TLS_CERT` and `DATAMINE_TLS_KEY`, or keep `DATAMINE_TLS=on` for the services too: they make one at their start (`scripts/start.sh` starts them first) |
+| HTTPS is off again, but the browser still opens `https://` | The browser was told to use only HTTPS for that name (Strict-Transport-Security), for a year. Turn HTTPS back on, or remove the name in the browser's settings (Chrome: `chrome://net-internals/#hsts`) |
+| Docker: a program elsewhere cannot reach the gateway at port 8080 any more | From 1.2 Docker publishes it on this machine only. Use the UI's address (`/api`), or set `DATAMINE_GATEWAY_PORT=8080` |
 | Docker: "permission denied ... docker.sock" (Linux) | `sudo usermod -aG docker $USER`, then sign out and in |
 | Docker: a sample database stays "starting" | Oracle and SQL Server need 1 to 3 minutes, Db2 5 to 10 (`docker compose -f compose.samples.yml logs -f db2`). SQL Server needs 2 GB of memory for itself |
 | Little disk space | A first build needs about 1.5 GB: Maven's files (`~/.m2`, move with `MAVEN_ARGS=-Dmaven.repo.local=/elsewhere`), `frontend/node_modules`, the jars. `DATAMINE_RUNTIME_DIR` moves logs and data |

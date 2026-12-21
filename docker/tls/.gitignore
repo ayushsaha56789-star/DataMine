@@ -1,0 +1,4 @@
+# your certificate and key stay on this computer
+*
+!.gitignore
+!README.md

@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phases 15 to 19 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 to 20 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -47,8 +47,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 16 | Secrets: own keys per installation, key rotation | DONE | f694dff |
 | 17 | UI unit and component tests | DONE | f426ccd |
 | 18 | Sessions: short-lived tokens, refresh, revocation | DONE | 3588695 |
-| 19 | Passwords and sign-in protection | DONE | |
-| 20 | Encryption in transit and security headers | PLANNED (1.2) | |
+| 19 | Passwords and sign-in protection | DONE | cb48327 |
+| 20 | Encryption in transit and security headers | DONE | |
 | 21 | Retention and backups | PLANNED (1.2) | |
 | 22 | Observability: metrics, traces, logs, alerts | PLANNED (1.2) | |
 
@@ -470,16 +470,26 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   end-to-end test, on the earlier phases' data upgraded in place, whose administrator had to replace the built-in
   password first.
 
-**Phase 20 — Encryption in transit and security headers (backlog 1.7).**
-* HTTPS at the edge: the UI container (nginx) serves HTTPS with your certificate, or one it generates on the
-  first start, and sends HTTP on to HTTPS; the local start scripts can do the same.
-* Optional TLS between the services (Spring Boot SSL bundles and a private certificate authority made by a
-  script), so the internal key and database credentials never cross a network in clear.
+**Phase 20 — Encryption in transit and security headers (backlog 1.7; DONE, 21 December 2026; details in
+[PHASES.md](PHASES.md)).**
+* HTTPS at the edge: the UI container (nginx) serves HTTPS with your certificate, or one DataMine makes, and sends
+  HTTP on to HTTPS on the same port; the scripts' UI server (`serve-ui.mjs`) does the same.
+* Optional TLS between the services (Spring Boot SSL bundles), with the installation's own certificate authority:
+  the first service to start makes it and the certificates, as it makes the key file, so the internal key, tokens
+  and database credentials never cross a network in clear. The service registry stays plain HTTP (no credentials).
 * Headers for the browser: Content-Security-Policy (scripts only from DataMine itself), Strict-Transport-Security
   over HTTPS, Referrer-Policy, Permissions-Policy, frame-ancestors and X-Content-Type-Options, on the UI and the
-  API.
+  API. Docker publishes the gateway and the registry on this computer only.
 * Done when: with TLS on, no credential or token crosses a network unencrypted (checked in Docker in CI), and a
-  security-header check of the UI and the API passes in CI.
+  security-header check of the UI and the API passes in CI. Checked by: `TlsTest` (16 tests: the authority and the
+  certificates, a real TLS handshake by name and by address and another installation's authority refused,
+  renewal, names written two ways, permissions, six services starting at once sharing one authority, the
+  settings), the gateway's `InternalTlsTest` (HTTPS served, session checks and routes over HTTPS) and a header test,
+  auth-service's `InternalTlsTest` (Tomcat over HTTPS, the service clients, the cookie following the browser's
+  protocol); OpenSSL verifying the certificates; the whole stack run here with TLS between the services (every
+  end-to-end suite passing) and with HTTPS at the edge (the new `tests/headers.mjs`, 26 checks, and the browser
+  test's 91 checks over HTTPS under the policy); and in CI, Docker over HTTPS with a recording of all the traffic
+  that must hold no password, token, cookie or key.
 
 **Phase 21 — Retention and backups (backlog 1.8).**
 * Retention, set on the System page or in settings: for example the audit trail 365 days, migration logs 90,

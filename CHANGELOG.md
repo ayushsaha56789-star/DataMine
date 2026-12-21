@@ -45,6 +45,53 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
 * **The gateway limits requests** and answers `429` with `Retry-After` above the limits: scripts wait that long and
   send again. With a load balancer in front of DataMine's nginx, set `DATAMINE_PROXY_HOPS=2`, or everyone shares
   the balancer's address ([docs/SETUP.md](docs/SETUP.md#passwords-and-sign-in-protection)).
+* **Docker publishes the gateway (8080) and the service registry (8761) on this computer only.** Everyone else uses
+  the UI's address, which serves `/api` too. To publish the gateway to the network as before, set
+  `DATAMINE_GATEWAY_PORT=8080`.
+* The UI image's nginx site moved from `frontend/nginx.conf.template` to `frontend/nginx/default.conf` (with the
+  headers in `headers.conf` and a start script that sets up HTTP or HTTPS), and the image's health check now asks
+  port 8081 inside the container. `DATAMINE_GATEWAY_URL` works as before.
+* The UI's page loads its theme from `theme.js` instead of an inline script; a proxy of your own in front of
+  DataMine passes it like the other files.
+* HTTPS is new and stays off until you turn it on ([docs/SETUP.md](docs/SETUP.md#encryption-in-transit)). With it
+  on at a name, browsers keep to HTTPS for that name for a year: keep it on.
+
+### Encryption in transit and security headers (phase 20)
+
+* **HTTPS at the UI's address.** `DATAMINE_TLS=on` makes the UI's port answer HTTPS (TLS 1.2 and 1.3), and plain
+  HTTP sent to it is redirected to the same page over HTTPS: nginx in Docker, `scripts/serve-ui.mjs` with the
+  scripts. Bring your own certificate (Docker: `tls.crt` and `tls.key` in `docker/tls`; the scripts:
+  `DATAMINE_TLS_CERT` and `DATAMINE_TLS_KEY`), or let DataMine make one for `DATAMINE_TLS_HOSTS`.
+* **The installation's own certificate authority.** The first service to start makes it, as it makes the key file,
+  in the data folder's `tls` (Docker: the new `platform-tls` volume), and signs the certificates with it: ECDSA
+  P-256 keys, the authority for 10 years, the UI's certificate for 825 days (what browsers accept), renewed at a
+  start before their end or when the names change. Trust its `ca.crt` in a browser to open DataMine without a
+  warning. The keys are readable by their owner only (the UI's key also by the group nginx joins in Docker).
+* **HTTPS between the services (Docker).** `DATAMINE_INTERNAL_TLS=on` makes every service answer HTTPS only and
+  register that port with Eureka; the UI's nginx, the gateway (its routes, session checks and health probes) and
+  the services' calls to each other check the certificate and its name against the installation's authority.
+  The service registry stays plain HTTP: it carries addresses, no credentials. The image's health check uses
+  OpenSSL then.
+* **Proved in CI.** Docker runs over HTTPS at the UI and between the services while all the traffic is recorded,
+  and the recording holds none of the administrator's password, the tokens, the session cookie, the internal key or
+  a saved database password; the same recording over plain HTTP holds them.
+* **Security headers on every page and file of the UI**: a Content-Security-Policy that lets scripts, styles,
+  fonts and requests come only from DataMine itself (no inline script, no `eval`, no other site's code) and lets no
+  site frame DataMine, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
+  a `Permissions-Policy` without camera, microphone, location, payment or USB, and
+  `Cross-Origin-Opener-Policy: same-origin`. Over HTTPS at a name other than `localhost`,
+  `Strict-Transport-Security` for a year. The page's theme script became a file and the production build no longer
+  inlines critical CSS, so nothing inline is left for the policy to refuse.
+* **And on every API answer**: `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`,
+  `Cross-Origin-Resource-Policy: same-origin`, besides nosniff, `X-Frame-Options: DENY`, `no-store` and
+  `Referrer-Policy: no-referrer`.
+* **Docker publishes the gateway and the registry on this computer only**: a client elsewhere reaching the gateway
+  directly could claim any browser address.
+* New test `tests/headers.mjs` (the headers, the cookie, and with an `https://` address TLS, the redirect and
+  Strict-Transport-Security); the browser test runs under the policy and over HTTPS too. 20 new backend tests:
+  certificates OpenSSL and Java accept (a real TLS handshake, by name and by address; another installation's
+  authority refused), renewal, concurrent first starts sharing one authority, permissions, and the gateway and a
+  service running with HTTPS between them.
 
 ### Passwords and sign-in protection (phase 19)
 

@@ -5,6 +5,11 @@
 #   open http://localhost:4200      sign in as admin / Admin@123, then choose a password of your own
 #   docker compose ps | logs -f auth-service | down (keeps data) | down -v (deletes data)
 #
+# HTTPS (docs/SETUP.md, "Encryption in transit"): DATAMINE_TLS=on for the UI's address, DATAMINE_INTERNAL_TLS=on between
+# the services. Without a certificate of your own in docker/tls, the services make the installation's own certificate
+# authority and certificates in the platform-tls volume. The gateway (8080) and the registry (8761) are published on
+# this computer only: everyone else uses the UI's address.
+#
 # Databases to migrate are reached from inside the containers: "localhost" is the container itself, so use
 # host.docker.internal for a database on this machine (for example the samples: compose.samples.yml).
 name: datamine
@@ -24,6 +29,11 @@ x-service-env: &service-env
   SPRING_PROFILES_ACTIVE: postgres
   DATAMINE_DB_USER: datamine
   DATAMINE_DB_PASSWORD: ${DATAMINE_DB_PASSWORD:-datamine}
+  # Encryption in transit: the services make the certificates (platform-tls volume) and, with DATAMINE_INTERNAL_TLS,
+  # answer HTTPS only, to each other and to the gateway.
+  DATAMINE_TLS: ${DATAMINE_TLS:-off}
+  DATAMINE_TLS_HOSTS: ${DATAMINE_TLS_HOSTS:-localhost,127.0.0.1}
+  DATAMINE_INTERNAL_TLS: ${DATAMINE_INTERNAL_TLS:-off}
 
 x-after-platform: &after-platform
   discovery-server:
@@ -56,7 +66,8 @@ services:
       DATAMINE_HOST: discovery-server
       JAVA_OPTS: -Xmx192m -XX:+UseSerialGC
     ports:
-      - "${DATAMINE_DISCOVERY_PORT:-8761}:8761"
+      # on this computer only (DATAMINE_DISCOVERY_PORT=8761 publishes it to the network)
+      - "${DATAMINE_DISCOVERY_PORT:-127.0.0.1:8761}:8761"
 
   auth-service:
     <<: *service
@@ -80,6 +91,7 @@ services:
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
+      - platform-tls:/app/tls
     depends_on: *after-platform
 
   connection-service:
@@ -95,6 +107,7 @@ services:
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
+      - platform-tls:/app/tls
     depends_on: *after-platform
 
   schema-service:
@@ -108,6 +121,7 @@ services:
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
+      - platform-tls:/app/tls
     depends_on: *after-platform
 
   migration-service:
@@ -127,6 +141,7 @@ services:
       JAVA_OPTS: -Xmx512m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
+      - platform-tls:/app/tls
     depends_on: *after-platform
 
   api-gateway:
@@ -146,11 +161,17 @@ services:
       DATAMINE_SIGN_IN_LIMIT: ${DATAMINE_SIGN_IN_LIMIT:-20}
       DATAMINE_REQUEST_LIMIT: ${DATAMINE_REQUEST_LIMIT:-1200}
       DATAMINE_PROXY_HOPS: ${DATAMINE_PROXY_HOPS:-1}
+      DATAMINE_TLS: ${DATAMINE_TLS:-off}
+      DATAMINE_TLS_HOSTS: ${DATAMINE_TLS_HOSTS:-localhost,127.0.0.1}
+      DATAMINE_INTERNAL_TLS: ${DATAMINE_INTERNAL_TLS:-off}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
+      - platform-tls:/app/tls
     ports:
-      - "${DATAMINE_GATEWAY_PORT:-8080}:8080"
+      # On this computer only: a client elsewhere reaching the gateway directly could claim any browser address
+      # (X-Forwarded-For). DATAMINE_GATEWAY_PORT=8080 publishes it to the network.
+      - "${DATAMINE_GATEWAY_PORT:-127.0.0.1:8080}:8080"
     depends_on:
       discovery-server:
         condition: service_healthy
@@ -161,6 +182,15 @@ services:
     restart: unless-stopped
     environment:
       DATAMINE_GATEWAY_URL: http://api-gateway:8080
+      DATAMINE_TLS: ${DATAMINE_TLS:-off}
+      DATAMINE_INTERNAL_TLS: ${DATAMINE_INTERNAL_TLS:-off}
+    # the group of the services' user: it may read the edge certificate's key the services made
+    group_add:
+      - "10001"
+    volumes:
+      - platform-tls:/etc/datamine/tls:ro
+      # your own certificate for the UI's address: tls.crt and tls.key (docker/tls/README.md)
+      - ${DATAMINE_TLS_CERTS:-./docker/tls}:/etc/datamine/own:ro
     ports:
       - "${DATAMINE_UI_PORT:-4200}:8080"
     depends_on:
@@ -171,3 +201,6 @@ volumes:
   platform-data:
   # The installation's keys (datamine.keys): without them saved passwords and webhooks cannot be read.
   platform-keys:
+  # The installation's certificate authority and certificates (DATAMINE_TLS, DATAMINE_INTERNAL_TLS): made again when
+  # missing, but browsers that trusted the old authority must then trust the new one.
+  platform-tls:

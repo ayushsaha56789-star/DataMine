@@ -5,6 +5,7 @@ import com.datamine.common.audit.AuditRecorder;
 import com.datamine.common.audit.RemoteAuditRecorder;
 import com.datamine.common.client.ConnectionDirectory;
 import com.datamine.common.client.ServiceClients;
+import com.datamine.keys.TlsEnvironmentPostProcessor;
 
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.ssl.SslBundles;
 import org.springframework.cloud.client.loadbalancer.DeferringLoadBalancerInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.client.RestClient;
@@ -26,11 +28,18 @@ public class DatamineClientAutoConfiguration {
     public ServiceClients serviceClients(
             ObjectProvider<RestClient.Builder> builder,
             ObjectProvider<DeferringLoadBalancerInterceptor> loadBalancer,
-            DatamineProperties properties) {
+            DatamineProperties properties,
+            ObjectProvider<SslBundles> bundles,
+            @Value("${" + TlsEnvironmentPostProcessor.INTERNAL + ":false}") boolean internalTls) {
         return new ServiceClients(
                 builder.getIfAvailable(RestClient::builder),
                 loadBalancer.getIfAvailable(),
-                properties.getSecurity().getInternalKey());
+                properties.getSecurity().getInternalKey(),
+                internalTls
+                        ? bundles.getObject()
+                                .getBundle(TlsEnvironmentPostProcessor.BUNDLE)
+                                .createSslContext()
+                        : null);
     }
 
     /** Used unless the service stores audit events itself (auth-service). */

@@ -1,18 +1,16 @@
 package com.datamine.gateway.web;
 
 import com.datamine.gateway.config.GatewayProperties;
+import com.datamine.gateway.config.InternalHttp;
 
-import io.netty.channel.ChannelOption;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.client.ServiceInstance;
 import org.springframework.cloud.client.discovery.ReactiveDiscoveryClient;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.netty.http.client.HttpClient;
 
 import java.net.URI;
 import java.time.Duration;
@@ -45,24 +43,26 @@ public class SystemHealthController {
     private final String ownHost;
     private final int ownPort;
     private final WebClient http;
+    /** The service registry answers plain HTTP: it carries no credentials. */
+    private final WebClient registry;
+
+    private final String ownScheme;
 
     public SystemHealthController(
             ReactiveDiscoveryClient discovery,
             GatewayProperties properties,
             @Value("${eureka.client.service-url.defaultZone}") String eurekaZone,
             @Value("${eureka.instance.hostname:localhost}") String ownHost,
-            @Value("${server.port:8080}") int ownPort) {
+            @Value("${server.port:8080}") int ownPort,
+            InternalHttp internalHttp) {
         this.discovery = discovery;
         this.properties = properties;
         this.discoveryUri = URI.create(eurekaZone.replaceAll("/eureka/?$", ""));
         this.ownHost = ownHost;
         this.ownPort = ownPort;
-        HttpClient client = HttpClient.create()
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000)
-                .responseTimeout(PROBE_TIMEOUT);
-        this.http = WebClient.builder()
-                .clientConnector(new ReactorClientHttpConnector(client))
-                .build();
+        this.http = internalHttp.client(Duration.ofSeconds(2), PROBE_TIMEOUT);
+        this.registry = InternalHttp.plain().client(Duration.ofSeconds(2), PROBE_TIMEOUT);
+        this.ownScheme = internalHttp.secure() ? "https" : "http";
     }
 
     @GetMapping("/api/system/health")
@@ -78,7 +78,7 @@ public class SystemHealthController {
 
     private Mono<ServiceHealth> service(String name) {
         if (name.equals(GATEWAY)) {
-            String uri = "http://" + ownHost + ":" + ownPort;
+            String uri = ownScheme + "://" + ownHost + ":" + ownPort;
             return Mono.just(new ServiceHealth(
                     name,
                     "UP",
@@ -86,7 +86,7 @@ public class SystemHealthController {
         }
         if (name.equals(DISCOVERY)) {
             int port = discoveryUri.getPort() < 0 ? 80 : discoveryUri.getPort();
-            return probe(discoveryUri.toString())
+            return probe(registry, discoveryUri.toString())
                     .map(status -> new ServiceHealth(
                             name,
                             status,
@@ -108,14 +108,14 @@ public class SystemHealthController {
 
     private Mono<InstanceHealth> instance(ServiceInstance instance) {
         String uri = instance.getUri().toString();
-        return probe(uri)
+        return probe(http, uri)
                 .map(status -> new InstanceHealth(
                         instance.getInstanceId(), instance.getHost(), instance.getPort(), status, uri));
     }
 
     /** Status reported by {@code /actuator/health}; DOWN when the instance does not answer in time. */
-    private Mono<String> probe(String baseUri) {
-        return http.get()
+    private Mono<String> probe(WebClient client, String baseUri) {
+        return client.get()
                 .uri(baseUri + "/actuator/health")
                 .exchangeToMono(response -> response.bodyToMono(Map.class).defaultIfEmpty(Map.of()))
                 .map(body -> {

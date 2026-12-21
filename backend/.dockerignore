@@ -8,3 +8,5 @@ Dockerfile
 **/datamine.keys
 **/datamine.keys.lock
 **/.datamine.keys-*.tmp
+**/tls
+**/internal-tls-test

@@ -139,11 +139,29 @@ jobs:
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
       - name: SQL workspace through the API
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (91 checks)
+      - name: Security headers of the UI and the API
+        run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
+      - name: Browser test (91 checks, under the UI's Content-Security-Policy)
         working-directory: tests
         run: |
           npm ci
           ../.github/scripts/noted.sh "Browser test" npm run ui
+      - name: HTTPS from the scripts' UI server, with a certificate of your own
+        run: |
+          echo "127.0.0.1 datamine.test" | sudo tee -a /etc/hosts >/dev/null
+          mkdir -p .runtime/own-tls
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=datamine.test \
+            -addext subjectAltName=DNS:datamine.test,DNS:localhost \
+            -keyout .runtime/own-tls/tls.key -out .runtime/own-tls/tls.crt 2>/dev/null
+          DATAMINE_TLS=on DATAMINE_TLS_CERT=.runtime/own-tls/tls.crt DATAMINE_TLS_KEY=.runtime/own-tls/tls.key \
+            nohup node scripts/serve-ui.mjs --port 4443 > .runtime/logs/ui-https.log 2>&1 &
+          echo $! > .runtime/ui-https.pid
+          for i in $(seq 20); do curl -sfk https://localhost:4443/ >/dev/null && break; sleep 1; done
+          export NODE_EXTRA_CA_CERTS=$PWD/.runtime/own-tls/tls.crt
+          DATAMINE_URL=https://datamine.test:4443 .github/scripts/noted.sh "Headers over HTTPS" node tests/headers.mjs
+          DATAMINE_URL=https://localhost:4443 .github/scripts/noted.sh "HTTPS on localhost" node tests/headers.mjs
+          DATAMINE_URL=https://datamine.test:4443 .github/scripts/noted.sh "Smoke test over HTTPS" node tests/smoke.mjs
+          kill "$(cat .runtime/ui-https.pid)"
       - name: Status and stop
         if: always()
         run: |
@@ -161,9 +179,9 @@ jobs:
           retention-days: 7
 
   docker:
-    name: Docker · platform in containers, restart keeps data
+    name: Docker · platform in containers, then over HTTPS (nothing secret unencrypted), restart keeps data
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       NOTE_ON_FAILURE: docker compose ps -a; docker compose logs --no-color --tail 15
       # The webhook receiver of tests/notifications.mjs runs on the runner, outside the containers.
@@ -211,7 +229,16 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (91 checks)
+      - name: Security headers of the UI and the API
+        run: .github/scripts/noted.sh "Headers" node tests/headers.mjs
+      - name: Over plain HTTP a recording of the traffic shows the secrets (so the check over HTTPS can tell)
+        run: |
+          .github/scripts/wire.sh start plain.pcap
+          node tests/smoke.mjs > /dev/null
+          .github/scripts/wire.sh stop plain.pcap
+          .github/scripts/wire.sh some plain.pcap "a sign-in token=Bearer ey" \
+            "the administrator's password=$DATAMINE_ADMIN_PASSWORD"
+      - name: Browser test (91 checks, under the UI's Content-Security-Policy)
         working-directory: tests
         env:
           SAMPLE_HOST: host.docker.internal
@@ -220,11 +247,44 @@ jobs:
         run: |
           npm ci
           ../.github/scripts/noted.sh "Browser test" npm run ui
-      - name: A restart keeps the data
+      # HTTPS at the UI's address and between the services, with the certificates the services make: the UI at a
+      # name of its own (datamine.test, for Strict-Transport-Security), the gateway on this computer at localhost.
+      - name: A restart with HTTPS keeps the data
+        env:
+          DATAMINE_TLS: 'on'
+          DATAMINE_INTERNAL_TLS: 'on'
+          DATAMINE_TLS_HOSTS: localhost,127.0.0.1,datamine.test
         run: |
           docker compose down
-          .github/scripts/noted.sh "docker compose up again" docker compose up -d --wait --wait-timeout 600
-          .github/scripts/noted.sh "Data after the restart" node tests/smoke.mjs --expect-data
+          echo "127.0.0.1 datamine.test" | sudo tee -a /etc/hosts >/dev/null
+          .github/scripts/noted.sh "docker compose up with HTTPS" docker compose up -d --wait --wait-timeout 600
+          docker compose cp api-gateway:/app/tls/ca.crt datamine-ca.crt
+          {
+            echo "NODE_EXTRA_CA_CERTS=$PWD/datamine-ca.crt"
+            echo "DATAMINE_URL=https://datamine.test:4200"
+            echo "DATAMINE_GATEWAY=https://localhost:8080"
+          } >> "$GITHUB_ENV"
+          NODE_EXTRA_CA_CERTS=$PWD/datamine-ca.crt DATAMINE_URL=https://datamine.test:4200 \
+            DATAMINE_GATEWAY=https://localhost:8080 \
+            .github/scripts/noted.sh "Data after the restart" node tests/smoke.mjs --expect-data
+      - name: Security headers and HTTPS
+        run: .github/scripts/noted.sh "Headers over HTTPS" node tests/headers.mjs
+      - name: Nothing secret crosses a network unencrypted
+        env:
+          SAMPLE_HOST: host.docker.internal
+        run: |
+          key="$(docker compose exec -T api-gateway sed -n 's/^internal-key=//p' /app/keys/datamine.keys)"
+          echo "::add-mask::$key"
+          .github/scripts/wire.sh start tls.pcap
+          .github/scripts/noted.sh "Sessions over HTTPS" node tests/sessions.mjs
+          .github/scripts/noted.sh "Passwords over HTTPS" node tests/passwords.mjs
+          .github/scripts/noted.sh "Cross-engine over HTTPS" node tests/cross-engine.mjs --engines postgresql --require
+          .github/scripts/wire.sh stop tls.pcap
+          # the recording has the containers' network: the services' registry stays plain HTTP (no credentials)
+          .github/scripts/wire.sh some tls.pcap "the services' registry=GET /eureka/apps"
+          .github/scripts/wire.sh none tls.pcap "a sign-in token=Bearer ey" "the session cookie=datamine_session=" \
+            "the administrator's password=$DATAMINE_ADMIN_PASSWORD" "the services' internal key=$key" \
+            "a saved database password=DataMine2026" "a password the tests chose=Given-"
       - name: Container logs
         if: failure()
         run: |

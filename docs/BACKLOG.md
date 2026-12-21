@@ -23,7 +23,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 1.4 | ✅ Short-lived tokens with refresh and revocation (done in 1.2, phase 18) | P1 | M–L |
 | 1.5 | ✅ First sign-in password change, password history (done in 1.2, phase 19) | P1 | S |
 | 1.6 | ✅ Sign-in rate limiting instead of account locks (done in 1.2, phase 19) | P1 | S–M |
-| 1.7 | TLS everywhere and security headers (planned in 1.2, phase 20) | P1 | M |
+| 1.7 | ✅ TLS everywhere and security headers (done in 1.2, phase 20) | P1 | M |
 | 1.8 | Retention and backups (audit trail, migration logs, platform database) (planned in 1.2, phase 21) | P1 | S–M |
 | 1.9 | Observability: metrics, tracing, structured logs, alerts (planned in 1.2, phase 22) | P1 | M |
 | 2.1 | Highly available migration runner | P2 | L |
@@ -194,7 +194,7 @@ not look like theft; used after that, it ends the session. And a sign-out or "si
 rather than raising the token version: the gateway checks the session of every token as well as its version
 (cached 30 seconds), so a role change keeps you signed in and renews your permissions, while a disabled user, an
 administrator's "sign out everywhere" and a new password end the sessions. Profile shows where you are signed in;
-the Users page counts and ends a user's sessions. The Content Security Policy is still to come with 1.7. Along the
+the Users page counts and ends a user's sessions. The Content Security Policy came with 1.7 (phase 20). Along the
 way: the gateway passed neither the browser's address nor its protocol to the services, so since 1.0 the audit
 trail recorded the gateway's own address, and a cookie could not have known it came over HTTPS; both reach the
 services now.
@@ -249,6 +249,22 @@ the internal endpoint that hands out database credentials, which is protected by
   `Permissions-Policy` and `frame-ancestors`.
 
 **Done when.** No credential or token crosses a network unencrypted, and a security-header scan passes.
+
+**Status: done in 1.2, phase 20.** `DATAMINE_TLS=on` makes the UI's address HTTPS (nginx in Docker,
+`serve-ui.mjs` with the scripts; plain HTTP to that port is redirected), with your certificate or one signed by the
+installation's own certificate authority. The first service to start makes the authority and the certificates, as
+it makes the key file; no separate script or tool is needed, and the Java code that writes them (DER, ECDSA P-256)
+is checked against OpenSSL and a real handshake. `DATAMINE_INTERNAL_TLS=on` (Docker) puts the services, the
+gateway and the UI's nginx on HTTPS to each other, each checking the other's certificate and name against that
+authority; the shared internal key stays as well (mutual TLS was not needed for the goal). The service registry
+stays plain HTTP: it carries addresses only. Headers: a Content-Security-Policy with scripts only from DataMine
+itself (the inline theme script became a file, and the build no longer inlines critical CSS, which needs an inline
+script), Strict-Transport-Security over HTTPS except at `localhost`, Referrer-Policy, Permissions-Policy,
+frame-ancestors, X-Content-Type-Options and Cross-Origin-Opener-Policy on the UI, and `default-src 'none'` with
+nosniff and `no-store` on the API. Styles may still be inline (`style-src 'unsafe-inline'`: Angular adds component
+styles to the page); a nonce per page would remove that. Docker publishes the gateway and the registry on this
+computer only. CI records all the traffic of Docker over HTTPS while sign-ins, sessions, password changes and a copy
+run, and finds no password, token, cookie or key in it.
 
 ### 1.8 Retention and backups — P1, S–M
 **Why.** The audit trail and the migration logs only grow (a large migration can write thousands of log lines), and

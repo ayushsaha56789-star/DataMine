@@ -36,6 +36,10 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
   migrations started, resumed, stopped or deleted at once; migrations filtered by engine and connection; and a
   migration report to print or save as PDF, with its tables as CSV.
 * **Admin**: users, roles, a permission matrix, an audit trail and microservice health.
+* **Security**: short sign-in sessions you can end from anywhere, passwords of your own (not the last five), waits
+  after wrong passwords instead of locked accounts, limits at the gateway, HTTPS at the UI's address and between the
+  services (your certificate, or one from the installation's own certificate authority), and browser security
+  headers: scripts only from DataMine itself.
 * **UI**: Angular 22 with dark/light themes, five accent colours, glass design and floating animations, a live
   overview (data flowing between the engines, the running migration table by table, a first-run checklist), plus
   a demo mode that runs entirely in the browser.
@@ -44,8 +48,9 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
 > [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
-> changes, own secrets per installation, UI unit tests, and short sessions you can end from anywhere, done; password
-> rules, HTTPS, retention and backups, metrics and traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the
+> changes, own secrets per installation, UI unit tests, short sessions you can end from anywhere, password rules and
+> sign-in protection, and HTTPS with security headers, done; retention and backups, metrics and traces): see
+> [docs/PLAN.md](docs/PLAN.md). Later work is in the
 > [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
@@ -82,7 +87,7 @@ and Linux**. The full guide, with troubleshooting: **[docs/SETUP.md](docs/SETUP.
 DataMine/
 ├── backend/                     Maven multi-module project (Java 21, Spring Boot 4.2)
 │   ├── datamine-dialect/        Framework-free engine: dialects, metadata, type mapping, DDL, transforms
-│   ├── datamine-keys/           Where each secret comes from; the key file made at the first start
+│   ├── datamine-keys/           Where each secret comes from; the key file and certificates made at the first start
 │   ├── datamine-common/         Shared security, errors, token relay, audit client, encryption
 │   ├── discovery-server/        Eureka registry                 :8761
 │   ├── api-gateway/             Spring Cloud Gateway             :8080
@@ -96,6 +101,7 @@ DataMine/
 ├── samples/                     The sample database for each engine (+ Docker init scripts)
 ├── tests/                       End-to-end tests (cross-engine API, UI in Chrome, screenshot tour)
 ├── docker/platform-db/          Creates DataMine's own databases in Docker
+├── docker/tls/                  Your certificate for HTTPS in Docker (tls.crt, tls.key; not committed)
 ├── compose.yml                  The whole platform in Docker
 ├── compose.samples.yml          Sample Oracle, SQL Server, PostgreSQL and Db2 databases
 ├── .env.example                 Settings for the scripts and Docker (copy to .env)
@@ -191,6 +197,11 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_TOKEN_TTL` | auth-service: how long a sign-in token lasts; the UI renews it with the session cookie a minute before | `15m` |
 | `DATAMINE_SESSION_IDLE` / `DATAMINE_SESSION_MAX` | auth-service: a session ends this long after its last use / after signing in | `8h` / `24h` |
 | `DATAMINE_COOKIE_SECURE` | auth-service: the session cookie is `Secure` when the request came over HTTPS (`auto`), `always` or `never`. Behind HTTPS that ends before DataMine's own proxy, use `always` | `auto` |
+| `DATAMINE_TLS` | the UI's nginx and `scripts/serve-ui.mjs`: HTTPS at the UI's address (plain HTTP is redirected); the services then make the certificate when there is none of yours ([docs/SETUP.md](docs/SETUP.md#encryption-in-transit)) | `off` |
+| `DATAMINE_TLS_HOSTS` | all services: the names and addresses in the certificate DataMine makes | `localhost,127.0.0.1` |
+| `DATAMINE_TLS_CERT` / `DATAMINE_TLS_KEY` | `scripts/serve-ui.mjs`: your certificate and key, PEM files (Docker: `tls.crt` and `tls.key` in `docker/tls`, or `DATAMINE_TLS_CERTS`) | the one DataMine makes |
+| `DATAMINE_INTERNAL_TLS` / `DATAMINE_INTERNAL_TLS_HOSTS` | Docker: the services answer each other over HTTPS only, checking certificates against the installation's authority / more names for the services' certificate | `off` / none |
+| `DATAMINE_TLS_DIR` | all services: where the certificates DataMine makes are kept | `tls` in `DATAMINE_DATA_DIR` |
 | `DATAMINE_DATA_DIR` | services using the H2 database, and the key file | `./.runtime/data` |
 | `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL` / `DATAMINE_MIGRATION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema / migration service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |

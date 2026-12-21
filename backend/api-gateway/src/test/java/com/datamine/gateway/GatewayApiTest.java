@@ -96,6 +96,26 @@ class GatewayApiTest {
     }
 
     @Test
+    void apiAnswersAreDataThatNoPageMayRunOrFrame() throws Exception {
+        HttpResponse<String> refused = send(get("/api/users"));
+        HttpResponse<String> routed = send(
+                get("/api/schema/echo").header("Authorization", "Bearer " + token(List.of("SCHEMA_READ"), SECRET)));
+        assertThat(routed.statusCode()).isEqualTo(200);
+        for (HttpResponse<String> r : List.of(refused, routed)) {
+            assertThat(r.headers().firstValue("Content-Security-Policy"))
+                    .hasValue("default-src 'none'; frame-ancestors 'none'");
+            assertThat(r.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+            assertThat(r.headers().firstValue("X-Frame-Options")).hasValue("DENY");
+            assertThat(r.headers().firstValue("Referrer-Policy")).hasValue("no-referrer");
+            assertThat(r.headers().firstValue("Cross-Origin-Resource-Policy")).hasValue("same-origin");
+            assertThat(r.headers().firstValue("Cache-Control"))
+                    .hasValueSatisfying(v -> assertThat(v).contains("no-store"));
+            // the UI's web server decides about Strict-Transport-Security: it knows the address the browser used
+            assertThat(r.headers().firstValue("Strict-Transport-Security")).isEmpty();
+        }
+    }
+
+    @Test
     void tokenSignedWithAnotherKeyIsRejected() throws Exception {
         String forged = token(List.of("SYSTEM_MONITOR"), "another-secret-that-is-long-enough-0123456789");
         HttpResponse<String> r = send(get("/api/system/health").header("Authorization", "Bearer " + forged));

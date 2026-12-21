@@ -22,6 +22,18 @@ New-Item -ItemType Directory -Force -Path $Logs, $Pids, (Join-Path $Runtime 'dat
 if (-not $env:DATAMINE_DATA_DIR) { $env:DATAMINE_DATA_DIR = Join-Path $Runtime 'data' }
 $withUi = -not $NoUi
 
+# Encryption in transit (docs\SETUP.md): DATAMINE_TLS=on makes the UI's address HTTPS. The services all run on this
+# computer and talk to each other over its loopback interface, which no network reaches: no TLS between them here.
+if (Test-On $env:DATAMINE_INTERNAL_TLS) {
+    Write-Warn 'DATAMINE_INTERNAL_TLS is for Docker, where the services talk over a network: not used by these scripts.'
+}
+$env:DATAMINE_INTERNAL_TLS = 'off'
+$UiUrl = Get-UiUrl
+if ($DevUi -and (Test-On $env:DATAMINE_TLS)) {
+    Write-Warn '-DevUi serves the UI over HTTP: DATAMINE_TLS=on applies to the built UI.'
+    $UiUrl = "http://localhost:$UiPort"
+}
+
 Write-Title 'DataMine'
 $javaMajor = Get-JavaMajor
 if ($javaMajor -lt 21) { Stop-WithError "Java 21 or later is needed (found: $javaMajor). Run .\scripts\check.ps1." }
@@ -143,7 +155,7 @@ if ($withUi) {
             Start-Background $node.Source @($serve, '--root', $UiDist, '--port', "$UiPort", '--api', $GatewayUrl) $Root 'ui' | Out-Null
         }
         $waited = 0
-        while (-not (Get-Http "http://127.0.0.1:$UiPort/")) {
+        while (-not (Get-Http (($UiUrl -replace '//localhost:', '//127.0.0.1:') + '/'))) {
             if (-not (Get-RunningPid 'ui')) {
                 Get-Content (Join-Path $Logs 'ui.log') -Tail 25 -ErrorAction SilentlyContinue
                 Get-Content (Join-Path $Logs 'ui.err.log') -Tail 25 -ErrorAction SilentlyContinue
@@ -153,14 +165,14 @@ if ($withUi) {
             Start-Sleep -Seconds 1
             $waited += 1
         }
-        Write-Ok "UI  http://localhost:$UiPort  (${waited}s)"
+        Write-Ok "UI  $UiUrl  (${waited}s)"
     }
 }
 
 Write-Title 'Ready'
 $first = if ($env:DATAMINE_ADMIN_PASSWORD) { 'with DATAMINE_ADMIN_PASSWORD' } else { 'with Admin@123, then choose your own' }
 if ($withUi) {
-    Write-Info "Open http://localhost:$UiPort and sign in as admin (the first time $first)."
+    Write-Info "Open $UiUrl and sign in as admin (the first time $first)."
 } else {
     Write-Info "API gateway: http://localhost:8080 (sign in as admin, the first time ${first}: docs/API.md)."
 }

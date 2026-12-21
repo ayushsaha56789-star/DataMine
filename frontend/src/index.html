@@ -8,25 +8,8 @@
     <meta name="theme-color" content="#07060e" />
     <meta name="description" content="DataMine — cross-database schema sync & data migration studio" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-    <script>
-      // Apply the saved theme and accent before the first paint (no dark flash for light-theme users).
-      (function () {
-        try {
-          var mode = localStorage.getItem('dm.theme');
-          var accent = localStorage.getItem('dm.accent');
-          var dark =
-            mode === 'light'
-              ? false
-              : mode === 'dark' || !mode
-                ? true
-                : !matchMedia('(prefers-color-scheme: light)').matches;
-          document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-          if (/^(violet|lime|sunset|ocean|mint)$/.test(accent || '')) {
-            document.documentElement.setAttribute('data-accent', accent);
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <!-- the saved theme and accent before the first paint; a file, as the Content-Security-Policy allows no inline script -->
+    <script src="theme.js"></script>
     <style>
       /* Shown until the app has started (Angular replaces the content of <dm-root>). */
       .dm-splash {
