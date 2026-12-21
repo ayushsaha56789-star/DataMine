@@ -508,7 +508,7 @@ docker compose -f compose.yml -f compose.observability.yml up -d --build
 | | Address | |
 |---|---|---|
 | Grafana | http://localhost:3000 | `admin` and `DATAMINE_GRAFANA_PASSWORD` (with the default, `admin`, Grafana asks for a new password at the first sign-in). The DataMine dashboard: the services, the alerts firing, requests, errors, answer times, migrations, rows copied, database calls, sign-ins, webhooks, memory |
-| Jaeger | http://localhost:16686 | The traces: paste a reference in the search box at the top |
+| Jaeger | http://localhost:16686 | The traces: paste a reference in the search box at the top. Grafana shows one too (Explore, Jaeger, TraceID); searching for traces is on Jaeger's page |
 | Prometheus | http://localhost:9090 | The metrics, and the alerts |
 
 The three are on this computer only (`DATAMINE_GRAFANA_PORT`, `DATAMINE_JAEGER_PORT`, `DATAMINE_PROMETHEUS_PORT`, like

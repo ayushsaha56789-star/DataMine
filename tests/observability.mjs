@@ -10,7 +10,7 @@
 //     log lines about that run carry the trace id, and are JSON when DATAMINE_LOG_FORMAT=json;
 //   - with --stack (compose.observability.yml): Prometheus reads every service and raises DataMineMigrationFailed;
 //     Jaeger has the run's trace, with spans of the gateway and of migration-service and the failed connection to
-//     the database; Grafana has DataMine's dashboard, and both its data sources answer.
+//     the database; Grafana has DataMine's dashboard, both its data sources answer, and it finds the trace by its id.
 //
 // DataMine must run with DATAMINE_METRICS_TOKEN set, and this script with the same value. The metrics are read at
 // DATAMINE_METRICS_AT (addresses separated by commas; by default the six services on this computer, as the scripts
@@ -62,8 +62,12 @@ async function until(what, ms, step = 1000) {
 }
 
 /** A request with fetch, for its status and headers; the body as JSON when it is JSON. */
-async function request(url, headers = {}, method = 'GET') {
-  const res = await fetch(url, { method, headers });
+async function request(url, headers = {}, method = 'GET', json = undefined) {
+  const res = await fetch(url, {
+    method,
+    headers: json === undefined ? headers : { ...headers, 'Content-Type': 'application/json' },
+    body: json === undefined ? undefined : JSON.stringify(json),
+  });
   const text = await res.text();
   let body = null;
   try {
@@ -318,6 +322,20 @@ async function stack(id) {
       `${h.status}: ${h.body?.message}`,
     );
   }
+  // what an administrator does with a reference: the trace, found through Grafana by its id
+  const now = Date.now();
+  const looked = await request(`${GRAFANA}/api/ds/query`, { Authorization: GRAFANA_AUTH }, 'POST', {
+    from: String(now - 3_600_000),
+    to: String(now + 60_000),
+    queries: [{ refId: 'A', datasource: { uid: 'datamine-jaeger', type: 'jaeger' }, query: id }],
+  });
+  const frame = looked.body?.results?.A?.frames?.[0];
+  const spans = frame?.data?.values?.[0]?.length ?? 0;
+  check(
+    "Grafana finds the run's trace by its reference",
+    looked.status === 200 && spans > 0,
+    `${looked.status}: ${spans} spans${looked.body?.results?.A?.error ? `, ${looked.body.results.A.error}` : ''}`,
+  );
 }
 
 const seconds = ((Date.now() - began) / 1000).toFixed(0);
