@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } fr
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRouteSnapshot, provideRouter, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
-import { profile, remember } from '../../testing/profiles';
+import { profile, signInWith, tokenFor } from '../../testing/profiles';
 import { AuthService, silent } from './auth.service';
 import { authGuard, authInterceptor, guestGuard, permissionGuard } from './http';
 import { ToastService } from './ui.services';
@@ -13,7 +13,6 @@ describe('the sign-in interceptor', () => {
   let toast: ToastService;
 
   const start = (signedIn = true) => {
-    if (signedIn) remember(profile('maya'));
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(withInterceptors([authInterceptor])),
@@ -26,7 +25,11 @@ describe('the sign-in interceptor', () => {
     toast = TestBed.inject(ToastService);
     vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     for (const kind of ['success', 'error', 'warn', 'info'] as const) vi.spyOn(toast, kind);
+    if (signedIn) signInWith(backend, profile('maya'));
   };
+
+  const refused = { detail: 'Your session has expired or is not valid. Please sign in again.' };
+  const ended = { detail: 'Your session has ended. Please sign in again.' };
 
   /** Sends a request that fails with this status and body; the caller still gets the error. */
   const failing = (status: number, body: object | string | null = null, quiet = false) => {
@@ -38,14 +41,18 @@ describe('the sign-in interceptor', () => {
 
   afterEach(() => backend.verify());
 
-  it('sends the token with the API’s requests only', () => {
+  it('sends the token with the API’s requests only, and never with signing in, renewing or signing out', () => {
     start();
     http.get('/api/migrations').subscribe();
-    http.post('/api/auth/login', {}).subscribe();
+    http.get('/api/auth/me').subscribe();
     http.get('https://hooks.example.com/api/x').subscribe();
     expect(backend.expectOne('/api/migrations').request.headers.get('Authorization')).toBe('Bearer token-of-maya');
-    expect(backend.expectOne('/api/auth/login').request.headers.has('Authorization')).toBe(false);
+    expect(backend.expectOne('/api/auth/me').request.headers.get('Authorization')).toBe('Bearer token-of-maya');
     expect(backend.expectOne('https://hooks.example.com/api/x').request.headers.has('Authorization')).toBe(false);
+    for (const path of ['/api/auth/login', '/api/auth/refresh', '/api/auth/logout']) {
+      http.post(path, {}).subscribe({ error: () => undefined });
+      expect(backend.expectOne(path).request.headers.has('Authorization')).toBe(false);
+    }
   });
 
   it('sends no token for someone not signed in', () => {
@@ -54,11 +61,72 @@ describe('the sign-in interceptor', () => {
     expect(backend.expectOne('/api/migrations').request.headers.has('Authorization')).toBe(false);
   });
 
-  it('signs out when the server no longer accepts the token', () => {
+  it('renews a refused token once and sends the request again', () => {
     start();
-    failing(401);
+    let answer: unknown;
+    http.get('/api/things').subscribe((a) => (answer = a));
+    backend.expectOne('/api/things').flush(refused, { status: 401, statusText: 'Unauthorized' });
+    backend.expectOne('/api/auth/refresh').flush(tokenFor(profile('maya'), 900, 'renewed'));
+    const again = backend.expectOne('/api/things');
+    expect(again.request.headers.get('Authorization')).toBe('Bearer renewed');
+    again.flush({ ok: true });
+
+    expect(answer).toEqual({ ok: true });
+    expect(toast.warn).not.toHaveBeenCalled();
+    expect(TestBed.inject(AuthService).isAuthenticated()).toBe(true);
+  });
+
+  it('renews once for every request that was refused at the same time', () => {
+    start();
+    const answers: unknown[] = [];
+    for (const path of ['/api/a', '/api/b', '/api/c']) http.get(path).subscribe((a) => answers.push(a));
+    for (const path of ['/api/a', '/api/b', '/api/c']) {
+      backend.expectOne(path).flush(refused, { status: 401, statusText: 'Unauthorized' });
+    }
+    backend.expectOne('/api/auth/refresh').flush(tokenFor(profile('maya'), 900, 'renewed'));
+    for (const path of ['/api/a', '/api/b', '/api/c']) backend.expectOne(path).flush(path);
+    expect(answers).toEqual(['/api/a', '/api/b', '/api/c']);
+  });
+
+  it('goes back to the sign-in page, once, when the session has ended', () => {
+    start();
+    const errors: number[] = [];
+    for (const path of ['/api/a', '/api/b']) http.get(path).subscribe({ error: (e) => errors.push(e.status) });
+    for (const path of ['/api/a', '/api/b']) {
+      backend.expectOne(path).flush(refused, { status: 401, statusText: 'Unauthorized' });
+    }
+    backend.expectOne('/api/auth/refresh').flush(ended, { status: 401, statusText: 'Unauthorized' });
+
+    expect(errors).toEqual([401, 401]);
     expect(TestBed.inject(AuthService).isAuthenticated()).toBe(false);
-    expect(toast.warn).toHaveBeenCalledWith('Session expired', 'Please sign in again.');
+    expect(toast.warn).toHaveBeenCalledTimes(1);
+    expect(toast.warn).toHaveBeenCalledWith('Session ended', 'Please sign in again.');
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when the renewal cannot reach DataMine, and stays signed in', () => {
+    start();
+    let error: HttpErrorResponse | undefined;
+    http.get('/api/things').subscribe({ error: (e) => (error = e) });
+    backend.expectOne('/api/things').flush(refused, { status: 401, statusText: 'Unauthorized' });
+    backend.expectOne('/api/auth/refresh').error(new ProgressEvent('error'));
+
+    expect(error?.status).toBe(0);
+    expect(toast.error).toHaveBeenCalledWith('Cannot reach DataMine', expect.stringContaining('API gateway'));
+    expect(TestBed.inject(AuthService).isAuthenticated()).toBe(true);
+  });
+
+  it('leaves a failed sign-in to the sign-in page', () => {
+    start(false);
+    let error: HttpErrorResponse | undefined;
+    http.post('/api/auth/login', {}).subscribe({ error: (e) => (error = e) });
+    backend
+      .expectOne('/api/auth/login')
+      .flush({ detail: 'Invalid username or password' }, { status: 401, statusText: 'No' });
+    expect(error?.status).toBe(401);
+    backend.expectNone('/api/auth/refresh');
+    expect(toast.warn).not.toHaveBeenCalled();
+    expect(TestBed.inject(Router).navigate).not.toHaveBeenCalled();
   });
 
   it('turns failures into a message that says what happened', () => {
@@ -91,8 +159,8 @@ describe('the page guards', () => {
   const path = (result: unknown) => TestBed.inject(Router).serializeUrl(result as UrlTree);
 
   const start = (permissions: string[] | null) => {
-    if (permissions) remember(profile('maya', permissions));
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
+    if (permissions) signInWith(TestBed.inject(HttpTestingController), profile('maya', permissions));
   };
 
   it('sends someone not signed in to the sign-in page, and back afterwards', () => {

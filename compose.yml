@@ -67,7 +67,12 @@ services:
       DATAMINE_HOST: auth-service
       DATAMINE_AUTH_DB_URL: jdbc:postgresql://platform-db:5432/datamine_auth
       DATAMINE_ADMIN_PASSWORD: ${DATAMINE_ADMIN_PASSWORD:-Admin@123}
-      DATAMINE_TOKEN_TTL: ${DATAMINE_TOKEN_TTL:-8h}
+      # Sign-in sessions (docs/SETUP.md): tokens last DATAMINE_TOKEN_TTL and are renewed with the session cookie; a
+      # session ends after DATAMINE_SESSION_IDLE without use, and DATAMINE_SESSION_MAX after signing in.
+      DATAMINE_TOKEN_TTL: ${DATAMINE_TOKEN_TTL:-15m}
+      DATAMINE_SESSION_IDLE: ${DATAMINE_SESSION_IDLE:-8h}
+      DATAMINE_SESSION_MAX: ${DATAMINE_SESSION_MAX:-24h}
+      DATAMINE_COOKIE_SECURE: ${DATAMINE_COOKIE_SECURE:-auto}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC
     volumes:
       - platform-keys:/app/keys
@@ -127,7 +132,9 @@ services:
     environment:
       EUREKA_URL: http://discovery-server:8761/eureka/
       DATAMINE_HOST: api-gateway
+      # the gateway checks tokens with the JWT secret, and asks auth-service about their sessions with the internal key
       DATAMINE_JWT_SECRET: ${DATAMINE_JWT_SECRET:-}
+      DATAMINE_INTERNAL_KEY: ${DATAMINE_INTERNAL_KEY:-}
       DATAMINE_KEY_FILE: /app/keys/datamine.keys
       DATAMINE_CORS_ORIGINS: ${DATAMINE_CORS_ORIGINS:-http://localhost:4200,http://127.0.0.1:4200}
       JAVA_OPTS: -Xmx256m -XX:+UseSerialGC

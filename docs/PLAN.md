@@ -4,7 +4,7 @@ Cross-database schema sync and data migration platform for Oracle, SQL Server, P
 Version 2.1, December 2026. Status: phases 0 to 8 done, and release 1.0.1 proved them on every system (checks on
 GitHub for every push, all four engines in all 16 directions, Windows, macOS and Docker). Release 1.1,
 productivity (phases 9 to 14, section 5), is done too: tag `v1.1.0`. In progress: release 1.2, ready for a shared
-environment (phases 15 to 22, section 5), with phases 15 to 17 done. Decisions confirmed (section 8).
+environment (phases 15 to 22, section 5), with phases 15 to 18 done. Decisions confirmed (section 8).
 
 ## 1. What we are building
 
@@ -45,8 +45,8 @@ scheduling, notifications and data comparison come in release 1.1.
 | 14 | Faster everyday work: search, bulk actions, shortcuts, reports | DONE | bb42094 |
 | 15 | Versioned database changes (Flyway) | DONE | fffeb8c |
 | 16 | Secrets: own keys per installation, key rotation | DONE | f694dff |
-| 17 | UI unit and component tests | DONE | |
-| 18 | Sessions: short-lived tokens, refresh, revocation | PLANNED (1.2) | |
+| 17 | UI unit and component tests | DONE | f426ccd |
+| 18 | Sessions: short-lived tokens, refresh, revocation | DONE | |
 | 19 | Passwords and sign-in protection | PLANNED (1.2) | |
 | 20 | Encryption in transit and security headers | PLANNED (1.2) | |
 | 21 | Retention and backups | PLANNED (1.2) | |
@@ -85,9 +85,11 @@ Design rules:
 
 ### 4.1 Login and permissions
 
-1. The user signs in on the Login page; auth-service checks the BCrypt password and issues a JWT (8 hours)
-   that carries the user's roles and permission codes.
-2. Every request goes to the gateway with `Authorization: Bearer <token>`; the gateway validates it and routes the call.
+1. The user signs in on the Login page; auth-service checks the BCrypt password, starts a session and issues a
+   JWT for 15 minutes that carries the user's roles and permission codes, plus an HttpOnly session cookie that
+   gets the next token (the UI renews a minute before the end; phase 18).
+2. Every request goes to the gateway with `Authorization: Bearer <token>`; the gateway validates it, checks that
+   its session is still on (asking auth-service at most every 30 seconds per session) and routes the call.
 3. Each service validates the token again and checks the permission on every endpoint
    (for example `MIGRATION_RUN` to start a job). The UI hides buttons and pages the user may not use.
 4. Important actions (logins, connection changes, schema applies, migration starts/stops) are written to the audit trail.
@@ -424,18 +426,28 @@ and 4.1). Flyway comes first, because the later phases add tables and columns, e
   and the two bugs the tests found (the strength meter, and the keys card when a service is down), seen before and
   after the fix in Chrome against the real backend, followed by the browser test's 79 checks.
 
-**Phase 18 — Sessions (backlog 1.4).**
+**Phase 18 — Sessions (backlog 1.4; DONE, 21 December 2026; details in [PHASES.md](PHASES.md)).**
 * Access tokens valid for 15 minutes and kept in memory only, not in `localStorage`. A refresh token in an
   `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS) renews them; it is replaced on every use, and an old
-  one used again ends that session (a sign of theft). Tabs share one renewal, so several open tabs do not trip it.
-* Revocation: each user has a token version, raised when they sign out everywhere, are disabled or deleted, or
-  their password, roles or a role's permissions change. The gateway checks it, cached for at most 30 seconds.
-* Profile → Sessions: where you are signed in (browser, address, last use), to sign out one session or all;
-  administrators can end a user's sessions.
+  one used again ends that session (a sign of theft). The one before still renews for 30 seconds, so two tabs
+  renewing at once, or a lost answer, do not trip it; a tab renews for all its requests at once.
+* Revocation: sessions end when the user signs out (everywhere), is disabled or deleted, or a password changes;
+  each user also has a token version, raised by a new role, a role's changed permissions, disabling and a new
+  password, which makes older tokens too old to use. The gateway checks both, cached for at most 30 seconds.
+* Profile → "Where you're signed in" (browser and system, address, last use, end), to sign out one session or
+  all the others; administrators can end a user's sessions on the Users page, which shows how many they have.
 * API clients and the tests keep working: sign-in still returns the access token, and the test client renews it.
 * Done when: disabling a user or changing their role takes effect within a minute, no long-lived credential is
   readable from JavaScript, and the browser test renews a session, signs out everywhere and sees the old
-  session refused.
+  session refused. Checked by: `SessionApiTest` (13 tests: the cookie, renewal and its 30 seconds, reuse, idle and
+  longest life, signing out, the sessions list, every change that ends a session or makes its tokens too old, the
+  clean-up) and the gateway's tests (a token without a session, an ended session within the interval, too old a
+  version, a renewed one checked at once, auth-service down or refusing the key, and what of the proxies' headers
+  reaches a service); the UI's 152 tests; the new
+  `tests/sessions.mjs` against the real stack (seven parts at once, 62 seconds: the gateway refused ended and too
+  old tokens 30 seconds after the change, at once for a disabled user); the browser test's 87 checks (a reload
+  keeps the sign-in, nothing readable by a script, sign out everywhere else, sign out); and every other end-to-end
+  test, on the earlier phases' data folder upgraded in place (its auth database from version 1.1 to 2 at start).
 
 **Phase 19 — Passwords and sign-in protection (backlog 1.5 and 1.6).**
 * Accounts whose password someone else chose (created or reset by an administrator, and the first admin while it

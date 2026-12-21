@@ -45,7 +45,7 @@ npm run format         # Prettier; npm run format:check only checks
 | `/migrations/new` | Wizard with the per-table transform editor and before/after preview | `MIGRATION_RUN` |
 | `/migrations/:id` | Live detail: progress ring, per-table status, job log, stop / resume / run again | `MIGRATION_READ` |
 | `/admin/users` · `/admin/roles` · `/admin/audit` · `/admin/system` | Users, roles & permission matrix, audit trail, service health | `USER_MANAGE` · `ROLE_MANAGE` · `AUDIT_READ` · `SYSTEM_MONITOR` |
-| `/profile` | Name, email, theme and accent, password, own permissions | — |
+| `/profile` | Name, email, theme and accent, password, own permissions, where you are signed in (sign out one or everywhere else) | — |
 
 Menu entries, buttons and routes follow the signed-in user's permissions; the services check them again.
 `Ctrl K` (`⌘ K`) opens the command palette.
@@ -61,8 +61,9 @@ of a browser, in a few seconds. Each `*.spec.ts` sits next to the file it tests,
   runs on, answering at once) and a router; `signIn('maya')` signs in as one of the demo users; `settle(fixture)`
   waits until the backend has answered and the page shows it.
 * `dom.ts`: `type`, `press`, `key` and `text`, to use a component as a person would.
-* `profiles.ts`: a user's profile with the permissions a test needs, and `remember(user)`, which leaves a sign-in
-  in the browser's storage as a reload finds it (for tests of the sign-in code and the guards, with no backend).
+* `profiles.ts`: a user's profile with the permissions a test needs; `tokenFor(user)` builds the answer of a sign-in
+  for it, and `signInWith(backend, user)` signs it in through a test's HTTP stand-in (for tests of the sign-in code
+  and the guards, with no backend).
 
 Tests use the demo backend wherever a component needs data, so they see what the demo shows: its connections, its
 migrations and its users. For answers the demo never gives (a service that is down, values on an older key),
@@ -90,6 +91,13 @@ Conventions:
 
 * Standalone components, `OnPush`, signals for state, no Zone.js (zoneless change detection).
 * Every page is lazy-loaded (`app.routes.ts`); guards check sign-in and permissions.
+* Sign-in (`core/auth.service.ts`): the token lives only in memory, never in `localStorage`, so no script in the
+  page can take it. Signing in also sets the session cookie (HttpOnly, sent only to `/api/auth`); at start the app
+  asks for a token with it (`restore()`, run before the first route), so a reload keeps you signed in. The token
+  lasts 15 minutes and is renewed a minute before it ends; a request answered 401 is renewed once and sent again
+  (`core/http.ts`), which also picks up permissions changed by an administrator. Signing out in one tab signs out
+  the others (a `BroadcastChannel`); a session that ended elsewhere (signed out everywhere, the user disabled)
+  shows a message and the sign-in page.
 * Server errors are RFC 7807 problems: field errors are shown next to the fields, other errors as toasts
   (`core/http.ts`); background polling uses the `silent()` context so it never raises toasts.
 * Live screens poll: migration detail every 2 s while a run is active (logs with `afterId`), lists every 3 s while

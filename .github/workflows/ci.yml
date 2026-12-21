@@ -122,6 +122,8 @@ jobs:
         run: .github/scripts/noted.sh "start.sh" scripts/start.sh
       - name: Smoke test
         run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
+      - name: Sign-in sessions through the API
+        run: .github/scripts/noted.sh "Sessions" node tests/sessions.mjs
       - name: Schema sync, migration and data compare through the API
         run: .github/scripts/noted.sh "Cross-engine" node tests/cross-engine.mjs --engines postgresql --require
       - name: Incremental copies through the API
@@ -132,7 +134,7 @@ jobs:
         run: .github/scripts/noted.sh "Notifications" node tests/notifications.mjs
       - name: SQL workspace through the API
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (78 checks)
+      - name: Browser test (87 checks)
         working-directory: tests
         run: |
           npm ci
@@ -176,6 +178,8 @@ jobs:
           --wait-timeout 300 postgres
       - name: Smoke test
         run: .github/scripts/noted.sh "Smoke test" node tests/smoke.mjs
+      - name: Sign-in sessions through the API
+        run: .github/scripts/noted.sh "Sessions" node tests/sessions.mjs
       - name: Schema sync, migration and data compare through the API
         env:
           SAMPLE_HOST: host.docker.internal
@@ -197,7 +201,7 @@ jobs:
         env:
           SAMPLE_HOST: host.docker.internal
         run: .github/scripts/noted.sh "Queries" node tests/queries.mjs --engines postgresql --require
-      - name: Browser test (78 checks)
+      - name: Browser test (87 checks)
         working-directory: tests
         env:
           SAMPLE_HOST: host.docker.internal

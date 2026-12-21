@@ -11,6 +11,7 @@ import com.datamine.auth.domain.Role;
 import com.datamine.auth.domain.UserAccount;
 import com.datamine.auth.repository.RoleRepository;
 import com.datamine.auth.repository.UserRepository;
+import com.datamine.auth.repository.UserSessionRepository;
 import com.datamine.common.data.OldDatabase;
 import com.datamine.common.security.Permission;
 
@@ -78,7 +79,7 @@ class UpgradeTest {
                             "select \"version\" from \"flyway_schema_history\""
                                     + " where \"success\" and \"version\" is not null order by \"installed_rank\"",
                             String.class))
-                    .containsExactly("0", "1", "1.1");
+                    .containsExactly("0", "1", "1.1", "2");
 
             // the old rows, read through Hibernate
             UserRepository users = app.getBean(UserRepository.class);
@@ -91,6 +92,10 @@ class UpgradeTest {
                             "select details from audit_event where username = 'ed' and outcome = 'FAILURE'",
                             String.class))
                     .isEqualTo("Bad credentials");
+
+            // 1.2's sessions: nobody is signed in yet, and every token version starts at 0
+            assertThat(users.findAll()).extracting(UserAccount::getTokenVersion).containsOnly(0);
+            assertThat(app.getBean(UserSessionRepository.class).count()).isZero();
 
             RoleRepository roles = app.getBean(RoleRepository.class);
             // ADMIN gets every permission at each start: values 1.0's enum columns refused included

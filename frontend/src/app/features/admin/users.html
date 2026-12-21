@@ -87,7 +87,15 @@
                   <span class="chip"><dm-icon name="block" /> Disabled</span>
                 }
               </td>
-              <td class="small text-2">{{ u.lastLoginAt ? (u.lastLoginAt | ago) : 'never' }}</td>
+              <td class="small text-2">
+                {{ u.lastLoginAt ? (u.lastLoginAt | ago) : 'never' }}
+                @if (u.activeSessions) {
+                  <div class="text-3 nowrap" data-test="sessions">
+                    <dm-icon name="devices" [size]="13" />
+                    {{ u.activeSessions === 1 ? '1 session' : u.activeSessions + ' sessions' }} on
+                  </div>
+                }
+              </td>
               <td class="right nowrap">
                 <button class="icon-btn" (click)="openEdit(u)" aria-label="Edit user" data-tip="Edit">
                   <dm-icon name="edit" />
@@ -99,6 +107,21 @@
                   [attr.data-tip]="u.locked ? 'Reset & unlock' : 'Reset password'"
                 >
                   <dm-icon [name]="u.locked ? 'lock_open' : 'key'" />
+                </button>
+                <button
+                  class="icon-btn"
+                  (click)="endSessions(u)"
+                  [disabled]="!u.activeSessions || u.username === me()"
+                  aria-label="Sign out everywhere"
+                  [attr.data-tip]="
+                    u.username === me()
+                      ? 'Your own sessions: on your profile'
+                      : u.activeSessions
+                        ? 'Sign out everywhere'
+                        : 'Not signed in anywhere'
+                  "
+                >
+                  <dm-icon name="logout" />
                 </button>
                 <button
                   class="icon-btn danger"

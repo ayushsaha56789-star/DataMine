@@ -30,10 +30,10 @@ releases when the project started (December 2026).
 | Jackson | 3.1.8 | JSON |
 | HikariCP | 7.1.0 | Connection pools (platform DB and source/target databases) |
 | springdoc-openapi | 3.2.1 | OpenAPI docs + Swagger UI per service |
-| Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists) |
+| Caffeine | 3.3.1 | Cache behind Spring Cloud LoadBalancer (service instance lists), and the gateway's answers about sign-in sessions (30 seconds) |
 | Micrometer / Spring Boot Actuator | 1.18.0 / 4.2.0 | Health and metrics endpoints |
 | Embedded Tomcat | 11.0.27 | Servlet container (MVC services) |
-| JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures |
+| JDK `java.net.http` and `javax.crypto` | 21 | Webhook delivery (HTTP/1.1, timeouts, no redirects); AES-256-GCM for saved passwords and webhook secrets, each value marked with the id of its key so keys can be rotated; HMAC-SHA256 webhook signatures and session cookies (a session id and generation, signed: nothing secret is stored) |
 | JDK `java.nio` file locks and `SecureRandom` | 21 | The key file: random secrets made at the first start, written once by whichever service gets the lock, readable by its owner only (POSIX) |
 | JDK XML (DOM, `javax.xml.parsers`) | 21 | Data compare of XML values by content, parsed securely (no DTDs, no external entities, secure processing) |
 | JDBC (each engine's driver) | 21 | SQL workspace: a statement check with each engine's rules (`ReadOnlySql`, in-house), then a read-only transaction that is always rolled back, `setQueryTimeout`, `setMaxRows` and `Statement.cancel` to stop |
@@ -65,7 +65,9 @@ Charts, animations and the design system are written in-house (SVG + CSS), so no
 workspace's editor is in-house too: a `<textarea>` over a highlighted copy of its text, with completion, so no
 editor library is needed and the browser's own undo, selection and accessibility stay. The migration report is a
 page styled for print (`@media print`): the browser's own "Save as PDF" makes the PDF, so no PDF library is needed
-either. Keyboard shortcuts and the command palette's search use only Angular and RxJS.
+either. Keyboard shortcuts and the command palette's search use only Angular and RxJS. Sign-in needs no library
+either: the token stays in a signal, the browser keeps the HttpOnly session cookie, an app initializer gets a token
+with it at start, and a `BroadcastChannel` signs out the other tabs.
 Exact versions are pinned in `frontend/package.json` and `package-lock.json`. Demo mode (`npm run start:mock`)
 uses an in-browser fake backend that is swapped in at build time and never ships in the production bundle; its
 SQL workspace answers with a small SQL engine written for the demo (one table per query, each engine's dialect and
@@ -110,8 +112,8 @@ no mock library: Vitest's own `vi.spyOn` replaces an answer where a test needs o
 | Service | Port | Responsibility |
 |---|---|---|
 | `discovery-server` | 8761 | Eureka registry |
-| `api-gateway` | 8080 | Routes `/api/**`, validates JWTs, CORS, aggregated health |
-| `auth-service` | 8081 | Login, users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
+| `api-gateway` | 8080 | Routes `/api/**`, validates JWTs and checks their sign-in session, CORS, aggregated health |
+| `auth-service` | 8081 | Login, sessions (15-minute tokens, an HttpOnly cookie that renews them), users, roles, permissions, audit trail, one-minute tokens for scheduled runs |
 | `connection-service` | 8082 | Encrypted connection profiles, test, metadata explorer |
 | `schema-service` | 8083 | Type mapping, schema compare, DDL generation & apply |
 | `migration-service` | 8084 | Spring Batch migrations with data transforms, schedules and run history, notifications and webhooks, data compare |

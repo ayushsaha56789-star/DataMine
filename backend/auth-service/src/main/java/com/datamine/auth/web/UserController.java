@@ -1,5 +1,6 @@
 package com.datamine.auth.web;
 
+import com.datamine.auth.dto.SessionDtos.EndedSessions;
 import com.datamine.auth.dto.UserDtos.CreateUserRequest;
 import com.datamine.auth.dto.UserDtos.ResetPasswordRequest;
 import com.datamine.auth.dto.UserDtos.UpdateUserRequest;
@@ -60,6 +61,12 @@ public class UserController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void resetPassword(@PathVariable Long id, @Valid @RequestBody ResetPasswordRequest request) {
         userService.resetPassword(id, request);
+    }
+
+    /** Signs the user out everywhere: their sessions end, and their tokens stop working within a minute. */
+    @DeleteMapping("/{id}/sessions")
+    public EndedSessions endSessions(@PathVariable Long id) {
+        return userService.endSessions(id);
     }
 
     @DeleteMapping("/{id}")

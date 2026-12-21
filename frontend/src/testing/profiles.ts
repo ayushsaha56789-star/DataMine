@@ -1,4 +1,7 @@
-import { UserProfile } from '../app/core/models';
+import { HttpTestingController } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { AuthService } from '../app/core/auth.service';
+import { LoginResponse, UserProfile } from '../app/core/models';
 
 /** A signed-in person's profile, with the permissions a test needs. */
 export function profile(username: string, permissions: string[] = [], more: Partial<UserProfile> = {}): UserProfile {
@@ -17,9 +20,13 @@ export function profile(username: string, permissions: string[] = [], more: Part
   };
 }
 
-/** Signs a person in the way a reload finds them: a token and a profile in this browser's storage. */
-export function remember(user: UserProfile, expiresAt = Date.now() + 3_600_000): void {
-  localStorage.setItem('dm.token', `token-of-${user.username}`);
-  localStorage.setItem('dm.user', JSON.stringify(user));
-  localStorage.setItem('dm.expiresAt', String(expiresAt));
+/** auth-service's answer to signing in and renewing: a token, how long it lasts, and the profile. */
+export function tokenFor(user: UserProfile, expiresIn = 900, accessToken = `token-of-${user.username}`): LoginResponse {
+  return { accessToken, tokenType: 'Bearer', expiresIn, user };
+}
+
+/** Signs a person in through a test backend: the sign-in request, answered with their token. */
+export function signInWith(backend: HttpTestingController, user: UserProfile, expiresIn = 900): void {
+  TestBed.inject(AuthService).login(user.username, 'Secret123').subscribe();
+  backend.expectOne('/api/auth/login').flush(tokenFor(user, expiresIn));
 }

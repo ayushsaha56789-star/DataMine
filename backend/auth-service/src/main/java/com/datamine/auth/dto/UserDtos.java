@@ -24,7 +24,9 @@ public final class UserDtos {
     }
 
     /**
-     * @param locked true while the account is locked after too many wrong passwords (a password reset unlocks it)
+     * @param locked         true while the account is locked after too many wrong passwords (a password reset unlocks
+     *                       it)
+     * @param activeSessions where the user is signed in now
      */
     public record UserDto(
             Long id,
@@ -35,9 +37,10 @@ public final class UserDtos {
             boolean locked,
             List<RoleRef> roles,
             Instant createdAt,
-            Instant lastLoginAt) {
+            Instant lastLoginAt,
+            long activeSessions) {
 
-        public static UserDto from(UserAccount user, Instant now) {
+        public static UserDto from(UserAccount user, Instant now, long activeSessions) {
             return new UserDto(
                     user.getId(),
                     user.getUsername(),
@@ -50,7 +53,8 @@ public final class UserDtos {
                             .map(RoleRef::from)
                             .toList(),
                     user.getCreatedAt(),
-                    user.getLastLoginAt());
+                    user.getLastLoginAt(),
+                    activeSessions);
         }
     }
 

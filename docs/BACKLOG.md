@@ -20,7 +20,7 @@ shared environment. **P2**: scale and reliability. **P3**: new features.
 | 1.1 | ✅ Continuous integration (GitHub Actions) (done in 1.0.1) | P1 | S–M |
 | 1.2 | ✅ Versioned database changes with Flyway (done in 1.2, phase 15) | P1 | M |
 | 1.3 | ✅ Secrets: refuse development values, secret files, key rotation (done in 1.2, phase 16) | P1 | M |
-| 1.4 | Short-lived tokens with refresh and revocation (planned in 1.2, phase 18) | P1 | M–L |
+| 1.4 | ✅ Short-lived tokens with refresh and revocation (done in 1.2, phase 18) | P1 | M–L |
 | 1.5 | First sign-in password change, password history (planned in 1.2, phase 19) | P1 | S |
 | 1.6 | Sign-in rate limiting instead of only account locks (planned in 1.2, phase 19) | P1 | S–M |
 | 1.7 | TLS everywhere and security headers (planned in 1.2, phase 20) | P1 | M |
@@ -186,6 +186,18 @@ role does not invalidate tokens already issued.
 
 **Done when.** Disabling a user or changing their role takes effect within a minute, and no long-lived credential
 is readable from JavaScript.
+
+**Status: done in 1.2, phase 18.** Tokens last 15 minutes and stay in the UI's memory; the refresh token is a
+`datamine_session` cookie (HttpOnly, SameSite=Strict, `/api/auth` only, `Secure` over HTTPS), replaced on every
+use. Two differences from the plan. The cookie before still renews for 30 seconds, so two tabs or a lost answer do
+not look like theft; used after that, it ends the session. And a sign-out or "sign out everywhere" ends sessions
+rather than raising the token version: the gateway checks the session of every token as well as its version
+(cached 30 seconds), so a role change keeps you signed in and renews your permissions, while a disabled user, an
+administrator's "sign out everywhere" and a new password end the sessions. Profile shows where you are signed in;
+the Users page counts and ends a user's sessions. The Content Security Policy is still to come with 1.7. Along the
+way: the gateway passed neither the browser's address nor its protocol to the services, so since 1.0 the audit
+trail recorded the gateway's own address, and a cookie could not have known it came over HTTPS; both reach the
+services now.
 
 ### 1.5 Password rules on first sign-in — P1, S
 **Why.** The first administrator is created with `Admin@123` unless `DATAMINE_ADMIN_PASSWORD` is set (decision 4 in

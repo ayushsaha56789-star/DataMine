@@ -1,31 +1,46 @@
-import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn, HttpRequest } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
-import { catchError, throwError } from 'rxjs';
+import { catchError, switchMap, throwError } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { AuthService, SILENT } from './auth.service';
+import { AuthService, SESSION_PATHS, SILENT, sessionHasEnded } from './auth.service';
 import { problemMessage } from './format';
 import { ToastService } from './ui.services';
 
-/** Adds the bearer token and turns HTTP failures into friendly toasts / logout. */
+/**
+ * Adds the token to the API's requests and turns HTTP failures into friendly toasts. A request refused with 401 (its
+ * token expired, or the gateway refused it after a change to its user) is sent again once with a renewed token; when
+ * the session itself has ended, back to the sign-in page.
+ */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
   const toast = inject(ToastService);
 
-  const token = auth.token();
   const isApi = req.url.startsWith(environment.apiBase);
-  const isLogin = req.url.endsWith('/auth/login');
-  if (token && isApi && !isLogin) {
-    req = req.clone({ setHeaders: { Authorization: `Bearer ${token}` } });
-  }
+  const bySession = isApi && SESSION_PATHS.includes(apiPath(req));
+  const send = (token: string | null) =>
+    next(token && isApi && !bySession ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
 
-  return next(req).pipe(
+  const sentWith = auth.token();
+  return send(sentWith).pipe(
+    catchError((err: unknown) => {
+      if (!(err instanceof HttpErrorResponse) || err.status !== 401 || !isApi || bySession || !sentWith) {
+        return throwError(() => err);
+      }
+      return auth.renew().pipe(
+        catchError((renewal: unknown) => {
+          // ended: this request's 401 stands; otherwise the renewal's own failure says more ("cannot reach")
+          if (sessionHasEnded(renewal)) auth.sessionEnded();
+          return throwError(() => (sessionHasEnded(renewal) ? err : renewal));
+        }),
+        switchMap((token) => send(token)),
+      );
+    }),
     catchError((err: unknown) => {
       if (err instanceof HttpErrorResponse && isApi) {
         const quiet = req.context.get(SILENT);
-        if (err.status === 401 && !isLogin) {
-          if (auth.token()) toast.warn('Session expired', 'Please sign in again.');
-          auth.logout();
+        if (err.status === 401) {
+          if (!bySession) auth.sessionEnded();
         } else if (!quiet) {
           if (err.status === 0) {
             toast.error('Cannot reach DataMine', 'Is the API gateway running on http://localhost:8080?');
@@ -35,7 +50,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             toast.error('Server error', problemMessage(err));
           } else if (err.status === 400 && hasFieldErrors(err)) {
             // Forms show field errors next to the fields; a toast would only repeat them.
-          } else if (err.status !== 401) {
+          } else {
             toast.warn(err.status === 404 ? 'Not found' : 'Check that', problemMessage(err));
           }
         }
@@ -44,6 +59,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     }),
   );
 };
+
+/** The request's path under the API ("/auth/login"), without its query. */
+function apiPath(req: HttpRequest<unknown>): string {
+  return req.url.slice(environment.apiBase.length).split('?')[0];
+}
 
 function hasFieldErrors(err: HttpErrorResponse): boolean {
   const body = err.error as { errors?: Record<string, string> } | null;

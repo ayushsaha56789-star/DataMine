@@ -213,8 +213,8 @@ Databases elsewhere are reached by their usual name or address.
 
 ## Secrets and keys
 
-DataMine has three secrets: the **JWT secret** signs sign-in tokens, the **internal key** lets the services call
-each other, and the **encryption key** encrypts saved database passwords and webhook addresses and secrets
+DataMine has three secrets: the **JWT secret** signs sign-in tokens and session cookies, the **internal key** lets
+the services call each other (and the gateway ask auth-service about sign-in sessions), and the **encryption key** encrypts saved database passwords and webhook addresses and secrets
 (AES-256-GCM). Every service and the gateway need the same values. For each one, the first of these wins:
 
 1. its environment variable: `DATAMINE_JWT_SECRET`, `DATAMINE_INTERNAL_KEY`, `DATAMINE_ENCRYPTION_KEY`;
@@ -247,7 +247,39 @@ A value saved with a key DataMine no longer has cannot be read: Settings, System
 concerned. Add that key to the old keys and restart, or enter those passwords and addresses again.
 
 Changing the **JWT secret** (in the key file or the variable, then restart everything) signs everyone out.
-Changing the **internal key** needs a restart of every service.
+Changing the **internal key** needs a restart of every service and the gateway.
+
+## Sign-in sessions
+
+Signing in gives two things: a **token** for 15 minutes, which the UI keeps in memory only and sends with each
+request, and a **session cookie**, `datamine_session`, which gets the next token. No script in the page can read
+either: the cookie is HttpOnly, SameSite=Strict and sent only to `/api/auth`. The UI renews its token a minute
+before it ends, so you stay signed in while you work, across reloads and tabs. Each renewal gives a new cookie too.
+
+A session ends:
+
+* when you sign out (in one tab, and the other tabs of that browser with it);
+* after 8 hours without use, and a day after signing in, whatever happens (`DATAMINE_SESSION_IDLE`,
+  `DATAMINE_SESSION_MAX`);
+* when you sign out of it on your profile ("Where you're signed in"), or change your password (your other
+  sessions end);
+* when an administrator disables or deletes you, sets a new password for you, or uses "Sign out everywhere" on the
+  Users page;
+* when a cookie that was already replaced is used again, after the 30 seconds two tabs renewing at once may take:
+  someone has a copy of it. The audit trail records `SESSION_REUSE`.
+
+A new role or a role's changed permissions make the tokens from before too old: the UI renews its token and goes
+on with the new permissions. The gateway asks auth-service about a session at most every 30 seconds
+(`datamine.gateway.session-check`), so the token of an ended session stops working within that time, and renewing
+stops at once.
+
+**API clients** (scripts, curl) sign in the same way: keep the cookie and `POST /api/auth/refresh` with it for the
+next token, or sign in again ([README](../README.md#using-the-api), [API.md](API.md#sessions-and-tokens-12)).
+
+**Behind HTTPS.** The cookie is `Secure` when the request reached DataMine over HTTPS (`DATAMINE_COOKIE_SECURE=auto`).
+When HTTPS ends at a proxy or load balancer in front of DataMine's own nginx, set `DATAMINE_COOKIE_SECURE=always`.
+Over plain HTTP from another machine, leave it at `auto`: browsers drop a `Secure` cookie that comes over HTTP, and
+every reload would sign you out.
 
 ## Upgrading
 
@@ -278,7 +310,11 @@ The keys go back with `docker compose exec -T auth-service sh -c 'umask 077 && c
 
 **From 1.1 to 1.2.** 1.1's development secrets are refused: remove any `dev-only-…` value from `.env` or the
 environment (with nothing set, DataMine makes its own keys). Saved passwords and webhooks encrypted with the
-development key move to the new key at the first start, and everyone signs in again once.
+development key move to the new key at the first start, and everyone signs in again once. Tokens now last 15
+minutes instead of 8 hours: scripts that call the API keep the session cookie and renew with it ([Sign-in
+sessions](#sign-in-sessions)). If `.env` still sets `DATAMINE_TOKEN_TTL=8h` from 1.1, remove it: it works, but
+short tokens are the point. The gateway now needs the internal key too: the scripts and
+`compose.yml` give it the key file; if you set `DATAMINE_INTERNAL_KEY` yourself, give it to the gateway as well.
 
 **Changing DataMine's tables** (for developers). The tables of auth-, connection-, schema- and
 migration-service come only from the scripts in `backend/<service>/src/main/resources/db/migration/`, one
@@ -329,10 +365,11 @@ first start and about 4 GB of memory.
 
 | What | How |
 |---|---|
-| Backend unit and integration tests (about 280) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
-| UI unit and component tests (125, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
+| Backend unit and integration tests (about 300) | `cd backend && ./mvnw verify` (or `scripts/build.sh --tests`) |
+| UI unit and component tests (152, a few seconds) | `cd frontend && npm test` (`npm run test:watch` while you work) |
 | Backend tests against a real PostgreSQL too | set `DATAMINE_IT_PG_HOST`, `DATAMINE_IT_PG_PORT`, `DATAMINE_IT_PG_DB`, `DATAMINE_IT_PG_USER`, `DATAMINE_IT_PG_PASSWORD` (e.g. the sample: `localhost`, `55432`, `sample`, `datamine`, `DataMine2026`), then `./mvnw verify` |
 | Every engine pair through the API | `node tests/cross-engine.mjs` (DataMine and the samples running) |
+| Sign-in sessions through the API | `node tests/sessions.mjs` (DataMine running; about a minute) |
 | The UI in a real browser | `cd tests && npm ci && npm run ui` |
 | Screenshot tour (demo mode) | `cd tests && npm run shots` |
 | Formatting | `cd backend && ./mvnw spotless:check`, `cd frontend && npm run format:check` |
@@ -351,6 +388,9 @@ More in [tests/README.md](../tests/README.md).
 | A service stops: "… is DataMine 1.1's development value" or "… is too short" | Remove that value from `.env` or the environment, so that DataMine uses its key file, or set a longer one (`openssl rand -base64 48`). The message says where the value came from |
 | "Enter the password again" on a saved connection | It was saved with an encryption key this installation does not have: add that key to `DATAMINE_ENCRYPTION_OLD_KEYS` and restart, or edit the connection and type the password ([Secrets and keys](#secrets-and-keys)) |
 | A webhook's deliveries fail with "cannot be read" | The same for a webhook: add the old key and restart, or edit the webhook, enter its address again and make a new secret |
+| Every request answers 503 "auth-service refused the gateway's internal key" | The gateway and auth-service read different internal keys: give the gateway the same `DATAMINE_INTERNAL_KEY`, or the same key file, and restart it |
+| A reload signs you out | The browser does not keep the session cookie. `DATAMINE_COOKIE_SECURE=always` over plain HTTP: use `auto`. Or the UI reaches the API at another site: open the UI's own address, which passes `/api` to the gateway (the scripts, Docker and `npm start` do) |
+| "Your session has ended" | Someone signed you out (an administrator, your other sign-in, a new password), the session was unused for 8 hours or is a day old, or its cookie was used twice (see the audit trail: `SESSION_REUSE`). Sign in again |
 | Every request answers 401 after a restart, or Settings, System shows "Two different encryption keys" | The gateway and the services do not read the same secrets: give them the same `DATAMINE_DATA_DIR` or `DATAMINE_KEY_FILE` (the scripts do), or the same variables |
 | A webhook address is refused: "on a private or local network" | Webhooks may only reach public addresses. For a receiver inside your network, list its host or range in `DATAMINE_WEBHOOK_ALLOWED_HOSTS` (for example `hooks.corp.example,10.20.0.0/16`) and restart migration-service |
 | Links in Slack or Teams messages point to `localhost` | Set `DATAMINE_PUBLIC_URL` to the address people open DataMine at |

@@ -3,6 +3,7 @@ package com.datamine.gateway.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -10,6 +11,9 @@ import java.util.List;
  *
  * @param corsAllowedOrigins browser origins allowed to call the API (the Angular app)
  * @param services           services listed by {@code /api/system/health}, in display order
+ * @param authServiceUrl     where to ask auth-service about sessions; empty: found through Eureka
+ * @param sessionCheck       how long an answer about a session is kept: a session that ends, and a token made too
+ *                           old by a change to its user, stop working within this time
  */
 @ConfigurationProperties(prefix = "datamine.gateway")
 public record GatewayProperties(
@@ -24,4 +28,8 @@ public record GatewayProperties(
             "schema-service",
             "migration-service"
         })
-        List<String> services) {}
+        List<String> services,
+
+        String authServiceUrl,
+
+        @DefaultValue("30s") Duration sessionCheck) {}

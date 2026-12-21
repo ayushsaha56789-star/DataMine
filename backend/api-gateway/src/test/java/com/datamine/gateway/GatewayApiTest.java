@@ -2,6 +2,9 @@ package com.datamine.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -10,27 +13,74 @@ import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** Gateway security, CORS, error messages and system health, with no services registered. */
+/**
+ * Gateway security, sign-in sessions, CORS, error messages and system health, with a stand-in for the one auth-service
+ * endpoint the gateway itself calls (what it says about a session). The only service registered is schema-service,
+ * whose route leads to the same stand-in, to see what a service is sent.
+ */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"eureka.client.enabled=false", "eureka.client.service-url.defaultZone=http://localhost:1/eureka/"
+        properties = {
+            "eureka.client.enabled=false",
+            "eureka.client.service-url.defaultZone=http://localhost:1/eureka/",
+            "datamine.gateway.session-check=2s"
         })
 class GatewayApiTest {
 
     private static final String SECRET = "test-only-jwt-secret-for-the-automated-tests";
+    private static final String INTERNAL_KEY = "test-only-internal-key-for-tests";
+    private static final Duration SESSION_CHECK = Duration.ofSeconds(2);
+
+    /** The sessions the stand-in knows, with their user's token version; any other has ended. */
+    private static final Map<String, Integer> SESSIONS = new ConcurrentHashMap<>();
+    /** How often the gateway asked about each session. */
+    private static final Map<String, AtomicInteger> ASKED = new ConcurrentHashMap<>();
+    /** A session id the stand-in fails on, as an auth-service that is in trouble would. */
+    private static final String BROKEN = "broken-session";
+    /** A session the stand-in answers as auth-service does when the gateway's internal key is not its own. */
+    private static final String OTHER_KEY = "other-key-session";
+
+    private static final HttpServer AUTH_SERVICE = authService();
+
+    @DynamicPropertySource
+    static void authServiceUrl(DynamicPropertyRegistry registry) {
+        registry.add(
+                "datamine.gateway.auth-service-url",
+                () -> "http://localhost:" + AUTH_SERVICE.getAddress().getPort());
+        // schema-service's route leads to the stand-in, which answers with the forwarded headers it was sent
+        registry.add(
+                "spring.cloud.discovery.client.simple.instances.schema-service[0].uri",
+                () -> "http://localhost:" + AUTH_SERVICE.getAddress().getPort());
+    }
+
+    @AfterAll
+    static void stopAuthService() {
+        AUTH_SERVICE.stop(0);
+    }
 
     @LocalServerPort
     int port;
@@ -103,6 +153,126 @@ class GatewayApiTest {
     }
 
     @Test
+    void aTokenWithoutASessionIsRefused() throws Exception {
+        // DataMine 1.1's tokens have none: their users sign in again
+        String old = plainToken(List.of("SYSTEM_MONITOR"), Map.of());
+        HttpResponse<String> r = send(get("/api/system/health").header("Authorization", "Bearer " + old));
+        assertThat(r.statusCode()).isEqualTo(401);
+        assertThat(json(r).get("detail").asString())
+                .isEqualTo("Your session has expired or is not valid. Please sign in again.");
+    }
+
+    @Test
+    void aSessionIsAskedAboutOnceInAWhileAndItsEndIsNoticedWithinThatTime() throws Exception {
+        String sid = session(0);
+        String token = token(List.of("SYSTEM_MONITOR"), sid, 0);
+        for (int i = 0; i < 10; i++) assertThat(health(token)).isEqualTo(200);
+        assertThat(ASKED.get(sid).get()).as("asked about the session").isLessThanOrEqualTo(2);
+
+        SESSIONS.remove(sid); // signed out, say
+        long start = System.nanoTime();
+        int status = health(token);
+        while (status == 200
+                && System.nanoTime() - start < SESSION_CHECK.multipliedBy(3).toNanos()) {
+            Thread.sleep(100);
+            status = health(token);
+        }
+        assertThat(status).isEqualTo(401);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(SESSION_CHECK.plusSeconds(1));
+    }
+
+    @Test
+    void aTokenOlderThanItsUsersLastChangeIsRefused() throws Exception {
+        String sid = session(3); // the user's roles changed three times since the session began
+        assertThat(health(token(List.of("SYSTEM_MONITOR"), sid, 2))).isEqualTo(401);
+        assertThat(health(token(List.of("SYSTEM_MONITOR"), sid, 3))).isEqualTo(200);
+    }
+
+    @Test
+    void aRenewedTokenAfterAChangeIsCheckedAgainAtOnce() throws Exception {
+        String sid = session(0);
+        String before = token(List.of("SYSTEM_MONITOR"), sid, 0);
+        assertThat(health(before)).isEqualTo(200);
+
+        SESSIONS.put(sid, 1); // a new password, say; the UI renews its token at once
+        assertThat(health(token(List.of("SYSTEM_MONITOR"), sid, 1))).isEqualTo(200);
+        // and the token from before stops at once too: the gateway knows the new version now
+        assertThat(health(before)).isEqualTo(401);
+    }
+
+    @Test
+    void whenAuthServiceCannotSayNoTokenIsTrusted() throws Exception {
+        HttpResponse<String> r = send(get("/api/system/health")
+                .header("Authorization", "Bearer " + token(List.of("SYSTEM_MONITOR"), BROKEN, 0)));
+        assertThat(r.statusCode()).isEqualTo(503);
+        assertThat(json(r).get("detail").asString()).startsWith("auth-service is not running");
+    }
+
+    @Test
+    void anInternalKeyAuthServiceRefusesIsReportedAsSuch() throws Exception {
+        HttpResponse<String> r = send(get("/api/system/health")
+                .header("Authorization", "Bearer " + token(List.of("SYSTEM_MONITOR"), OTHER_KEY, 0)));
+        assertThat(r.statusCode()).isEqualTo(503);
+        assertThat(json(r).get("detail").asString())
+                .startsWith("auth-service refused the gateway's internal key")
+                .contains("DATAMINE_INTERNAL_KEY");
+    }
+
+    @Test
+    void signingInRenewingAndSigningOutNeedNoTokenAndIgnoreAnOldOne() throws Exception {
+        Instant now = Instant.now();
+        String expired = sign(
+                List.of(),
+                SECRET,
+                Map.of("iat", now.minusSeconds(900), "exp", now.minusSeconds(600), "sid", session(0)));
+        for (String path : new String[] {"/api/auth/login", "/api/auth/refresh", "/api/auth/logout"}) {
+            for (String authorization : new String[] {null, "Bearer " + expired, "Bearer not-a-token"}) {
+                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .POST(HttpRequest.BodyPublishers.noBody());
+                if (authorization != null) request.header("Authorization", authorization);
+                HttpResponse<String> r = send(request);
+                // let through to auth-service, which is not registered here
+                assertThat(r.statusCode()).as("%s with %s", path, authorization).isEqualTo(503);
+                assertThat(json(r).get("detail").asString()).startsWith("auth-service is not running");
+            }
+        }
+        // anywhere else a token is needed
+        HttpResponse<String> me = send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/me"))
+                .GET()
+                .header("Authorization", "Bearer " + expired));
+        assertThat(me.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void theBrowsersAddressAndProtocolReachTheServicesAndNothingElseOfTheProxies() throws Exception {
+        String sid = session(0);
+        String token = token(List.of(), sid, 0);
+        // behind the UI's nginx, which ended HTTPS
+        JsonNode seen = json(send(get("/api/schema/echo")
+                .header("Authorization", "Bearer " + token)
+                .header("X-Forwarded-For", "203.0.113.77")
+                .header("X-Forwarded-Proto", "https")
+                .header("X-Forwarded-Host", "datamine.example")
+                .header("X-Forwarded-Port", "443")
+                .header("X-Forwarded-Prefix", "/elsewhere")
+                .header("Forwarded", "for=198.51.100.1;proto=https")
+                .header("X-Internal-Key", INTERNAL_KEY)));
+        // the services' Tomcat reads the browser's address from the right, past the proxies it trusts
+        assertThat(field(seen, "x-forwarded-for")).isEqualTo("203.0.113.77,127.0.0.1");
+        // as it came: "https,http" would be plain HTTP to Tomcat, and the session cookie would never be Secure
+        assertThat(field(seen, "x-forwarded-proto")).isEqualTo("https");
+        for (String gone : new String[] {
+            "x-forwarded-host", "x-forwarded-port", "x-forwarded-prefix", "forwarded", "x-internal-key"
+        }) {
+            assertThat(seen.has(gone)).as(gone).isFalse();
+        }
+        // with no proxy in front: the caller's own address, and no protocol to believe
+        JsonNode direct = json(send(get("/api/schema/echo").header("Authorization", "Bearer " + token)));
+        assertThat(field(direct, "x-forwarded-for")).isEqualTo("127.0.0.1");
+        assertThat(direct.has("x-forwarded-proto")).isFalse();
+    }
+
+    @Test
     void corsPreflightFromTheUiIsAllowed() throws Exception {
         // The dev server can be opened as localhost or 127.0.0.1; both are allowed by default.
         for (String origin : new String[] {"http://localhost:4200", "http://127.0.0.1:4200"}) {
@@ -115,6 +285,9 @@ class GatewayApiTest {
             HttpResponse<String> r = send(preflight);
             assertThat(r.statusCode()).isEqualTo(200);
             assertThat(r.headers().firstValue("Access-Control-Allow-Origin")).hasValue(origin);
+            // the session cookie may go with the request (renewing and signing out need it)
+            assertThat(r.headers().firstValue("Access-Control-Allow-Credentials"))
+                    .hasValue("true");
         }
 
         HttpRequest evil = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/users"))
@@ -142,11 +315,33 @@ class GatewayApiTest {
         return JsonMapper.builder().build().readTree(response.body());
     }
 
+    private int health(String token) throws Exception {
+        return send(get("/api/system/health").header("Authorization", "Bearer " + token))
+                .statusCode();
+    }
+
+    /** A token of a new session the stand-in knows (at token version 0), signed with this secret. */
     private static String token(List<String> permissions, String secret) {
         return token(permissions, secret, Map.of());
     }
 
     private static String token(List<String> permissions, String secret, Map<String, Object> extra) {
+        Map<String, Object> claims = new HashMap<>(extra);
+        claims.put("sid", session(0));
+        claims.put("ver", 0);
+        return sign(permissions, secret, claims);
+    }
+
+    private static String token(List<String> permissions, String sid, int version) {
+        return sign(permissions, SECRET, Map.of("sid", sid, "ver", version));
+    }
+
+    /** A token signed with the right secret but no session (as DataMine 1.1 made them). */
+    private static String plainToken(List<String> permissions, Map<String, Object> extra) {
+        return sign(permissions, SECRET, extra);
+    }
+
+    private static String sign(List<String> permissions, String secret, Map<String, Object> extra) {
         NimbusJwtEncoder encoder = NimbusJwtEncoder.withSecretKey(
                         new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"))
                 .algorithm(MacAlgorithm.HS256)
@@ -163,5 +358,64 @@ class GatewayApiTest {
         return encoder.encode(JwtEncoderParameters.from(
                         JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();
+    }
+
+    /** A session the stand-in knows from now on. */
+    /** A field's text, or null when it is missing. */
+    private static String field(JsonNode node, String name) {
+        JsonNode value = node.get(name);
+        return value == null ? null : value.asString();
+    }
+
+    private static String session(int tokenVersion) {
+        String sid = UUID.randomUUID().toString();
+        SESSIONS.put(sid, tokenVersion);
+        return sid;
+    }
+
+    /** auth-service's GET /internal/auth/sessions/{id}, as far as the gateway uses it. */
+    private static HttpServer authService() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            server.createContext("/api/schema/echo", exchange -> {
+                Map<String, String> seen = new HashMap<>();
+                exchange.getRequestHeaders().forEach((name, values) -> {
+                    String n = name.toLowerCase(Locale.ROOT);
+                    if (n.startsWith("x-forwarded") || n.equals("forwarded") || n.equals("x-internal-key")) {
+                        seen.put(n, String.join(",", values));
+                    }
+                });
+                answer(exchange, 200, JsonMapper.shared().writeValueAsString(seen));
+            });
+            server.createContext("/internal/auth/sessions/", exchange -> {
+                String sid = exchange.getRequestURI().getPath().substring("/internal/auth/sessions/".length());
+                ASKED.computeIfAbsent(sid, k -> new AtomicInteger()).incrementAndGet();
+                if (!INTERNAL_KEY.equals(exchange.getRequestHeaders().getFirst("X-Internal-Key"))
+                        || sid.equals(OTHER_KEY)) {
+                    answer(exchange, 403, "{\"detail\":\"This endpoint is only for DataMine services\"}");
+                } else if (sid.equals(BROKEN)) {
+                    answer(exchange, 500, "{}");
+                } else if (SESSIONS.containsKey(sid)) {
+                    answer(
+                            exchange,
+                            200,
+                            "{\"sessionId\":\"" + sid + "\",\"userId\":7,\"tokenVersion\":" + SESSIONS.get(sid) + "}");
+                } else {
+                    answer(exchange, 404, "{\"detail\":\"Session " + sid + " not found\"}");
+                }
+            });
+            server.start();
+            return server;
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
+
+    private static void answer(HttpExchange exchange, int status, String json) throws IOException {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+        exchange.close();
     }
 }

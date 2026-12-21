@@ -1,4 +1,10 @@
-import { ApplicationConfig, DOCUMENT, inject, provideBrowserGlobalErrorListeners } from '@angular/core';
+import {
+  ApplicationConfig,
+  DOCUMENT,
+  inject,
+  provideAppInitializer,
+  provideBrowserGlobalErrorListeners,
+} from '@angular/core';
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import {
   ActivatedRouteSnapshot,
@@ -10,6 +16,7 @@ import {
 } from '@angular/router';
 import { backendInterceptors } from '../environments/backend';
 import { routes } from './app.routes';
+import { AuthService } from './core/auth.service';
 import { authInterceptor } from './core/http';
 import { UnreadTitleStrategy } from './core/title';
 
@@ -44,6 +51,8 @@ export const appConfig: ApplicationConfig = {
     ),
     // backendInterceptors is empty for the real backend; demo builds add the in-browser fake backend.
     provideHttpClient(withFetch(), withInterceptors([authInterceptor, ...backendInterceptors])),
+    // a reload keeps you signed in: the session cookie gets a token before the first page opens
+    provideAppInitializer(() => inject(AuthService).restore()),
     // page titles carry the number of unread messages
     { provide: TitleStrategy, useExisting: UnreadTitleStrategy },
   ],

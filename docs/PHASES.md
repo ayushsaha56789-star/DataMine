@@ -1448,3 +1448,141 @@ setup step: `npm ci` installs the two new packages with the others.
     through, and read its state only where the page shows it in passing.
   * `scripts/build.sh --tests` still means the backend's tests. `npm test` is one command, and CI runs it on every
     push.
+
+## Phase 18 — Sign-in sessions (21 December 2026)
+The fourth phase of release 1.2 ([PLAN.md](PLAN.md), section 5; backlog 1.4): a sign-in token lasts 15 minutes and
+no script can read it, a session cookie renews it, and sessions can be ended, by their user, by an administrator,
+and by DataMine when a cookie is used twice. The user's side and the upgrade steps are in
+[CHANGELOG.md](../CHANGELOG.md); how sessions work and end is in [SETUP.md](SETUP.md#sign-in-sessions), the
+endpoints in [API.md](API.md#sessions-and-tokens-12). No new setup step: the gateway reads the internal key from the
+key file, as the services do.
+* **auth-service**:
+  * Flyway `V2__sessions` (H2 and PostgreSQL): a `user_session` table (user, generation, created, last used,
+    rotated, longest life, browser, address; deleted with its user) and `token_version` on each user.
+  * `SessionService`: a session starts at sign-in; renewing checks the cookie, replaces it, and gives a token; a
+    session that nothing renewed for 8 hours (`DATAMINE_SESSION_IDLE`) or that is a day old (`DATAMINE_SESSION_MAX`)
+    has ended, and a purge every 10 minutes deletes it.
+  * The refresh token is `<session id>.<generation>.<signature>`, an HMAC-SHA256 with a key of its own derived
+    from the JWT secret (`RefreshTokens`). Nothing secret is stored: a copy of the sessions table renews nothing.
+    The current generation renews; the one before gets the same answer again for 30 seconds (two tabs at once, a
+    lost answer); any older one, or the one before after that, ends the session and is audited as
+    `SESSION_REUSE`.
+  * The cookie (`RefreshCookie`): `datamine_session`, HttpOnly, SameSite=Strict, `Path=/api/auth`, `Max-Age` until
+    the session would end, and `Secure` as `DATAMINE_COOKIE_SECURE` says (`auto`: when the browser came over
+    HTTPS).
+  * Tokens carry their session (`sid`) and their user's token version (`ver`), and never outlive their session.
+    The version rises with a new role, a role's changed permissions or name (one update for all its users),
+    disabling, and a new password; disabling, a password set by an administrator, an administrator's "sign out
+    everywhere" and deleting a user end the sessions; a user's own new password ends their other sessions.
+  * Endpoints: `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/sessions`, `DELETE
+    /api/auth/sessions/{id}`, `DELETE /api/auth/sessions` (everywhere else), `DELETE /api/users/{id}/sessions`,
+    `activeSessions` on each user, and `GET /internal/auth/sessions/{id}` for the gateway (internal key). Audited:
+    `LOGOUT`, `SESSION_END`, `SESSIONS_END_OTHERS`, `USER_SESSIONS_END`, `SESSION_REUSE`.
+* **The gateway** checks the session of every token (`SessionCheckingJwtDecoder` around the JWT decoder, and
+  `SessionCheck`):
+  * A token without a session, 1.1's included, is refused. What auth-service says about a session is kept in a
+    Caffeine cache for 30 seconds (`datamine.gateway.session-check`); requests for the same session meanwhile wait
+    for one answer. A token of a newer version than the kept answer makes the gateway ask again at once; an older
+    one is refused, so a renewed token works at once and the one before stops.
+  * When auth-service does not answer, no token is trusted: 503, "auth-service is not running or not registered
+    yet". When it refuses the gateway's internal key: 503 with that reason.
+  * `/api/auth/login`, `/refresh` and `/logout` need no token and ignore one sent along (an expired token must not
+    stand in the way of renewing it). CORS allows credentials, for the development server.
+  * The gateway needs the internal key now (`needed: jwt-secret, internal-key`); `compose.yml` passes
+    `DATAMINE_INTERNAL_KEY` to it too.
+* **The services** ignore a token on their public paths (`datamine-common`), so an expired one sent along does not
+  turn a sign-in into a 401.
+* **UI**:
+  * `AuthService` keeps the token in memory only. At start it asks for a token with the cookie (`restore()`, an app
+    initializer, only when `dm.signedIn` says there may be a session), so a reload keeps you signed in. It renews
+    a minute before the token ends (at the end for tokens of two minutes or less), every 15 seconds after a
+    failure that is not a 401, once for all the requests that need it, and ignores a renewal that answers after a
+    sign-out. Signing out in one tab signs out the others (a `BroadcastChannel`). 1.1's `dm.token`, `dm.user` and
+    `dm.expiresAt` are removed.
+  * The interceptor sends the token to `/api` only, and not to the three sign-in paths. A 401 is renewed once and
+    the request sent again; when renewing fails with a 401 too, "Your session has ended" shows once and the
+    sign-in page opens.
+  * Profile: "Where you're signed in": each session's browser and system (`core/user-agent.ts`; also curl,
+    Node.js, Java, Python, PowerShell and API clients), address, when it started, last use and end, "Sign out" for
+    one and "Sign out everywhere else". After a password change the message says the other sessions ended.
+  * Users: each user's sessions under the last sign-in, and "Sign out everywhere".
+  * The audit filter lists every action the services record: 1.1's schedule, webhook, data compare, SQL workspace
+    and run-as actions were missing. The new actions have icons, on the audit page and the overview.
+  * The demo backend has sessions: the cookie is a value in `sessionStorage`, tokens carry the session and the
+    version, and three sample sessions (two for admin, one for maya) show the profile and the Users page.
+* **Found and fixed on the way**:
+  * **The gateway passed neither the browser's address nor its protocol to the services.** Spring Cloud Gateway
+    drops `X-Forwarded-*` unless `trusted-proxies` is set, and with a pattern it keeps of `X-Forwarded-For` only
+    the addresses that match it, which leaves out the browser's own. So since 1.0 the audit trail recorded the
+    gateway's address (127.0.0.1 with the scripts, its container in Docker) for every request through it, and the
+    session cookie could not have known it came over HTTPS. Found by sending a sign-in with `X-Forwarded-Proto:
+    https` through the gateway: no `Secure`. Now the gateway trusts every hop and leaves the decision to the
+    services' Tomcat, which takes the browser's address past the proxies it trusts (loopback and private
+    networks); `X-Forwarded-Proto` goes on as it came (the gateway's own `http` added after it makes it plain
+    HTTP to Tomcat), and `X-Forwarded-Host`, `-Port`, `-Prefix` and `Forwarded` are removed.
+  * The profile page's role chips were drawn as cards since 1.0: the accent picker's `.accent` rule matched the
+    `chip accent` class too. It is scoped to the picker now. Seen as a full-width "this browser" badge in the
+    browser test's screenshot.
+  * The sessions list showed headless Chrome as "Linux"; it is "Headless Chrome on Linux" now, worth telling apart
+    from a person's browser.
+* **Tests**:
+  * auth-service: `SessionApiTest`, 13 tests with a movable clock: the cookie's flags; renewal; the 30 seconds and
+    the same answer; reuse after them (audited); cookies that are refused; an old token sent along to sign-in,
+    renewal and sign-out; signing out; the sessions list, ending one, everywhere else, and another user's session;
+    the internal status and its key; every change that raises the version or ends the sessions; the Users page's
+    counts; idle and longest life; the purge. `UpgradeTest`: databases of 1.0.1 and 1.1.0 upgrade to version 2,
+    with token version 0 and no sessions.
+  * Gateway: 8 new tests in `GatewayApiTest` (15), against a stand-in for auth-service (the JDK's HTTP server):
+    a token without a session, a session asked about once in a while and its end noticed within that time, an
+    older version, a renewed token checked at once, auth-service failing and refusing the key, the sign-in paths
+    with an old token, and what of the proxies' headers reaches a service (schema-service's route leads to the
+    stand-in, which answers with the headers it got). Taking out `trusted-proxies` or `proto-enabled: false` makes
+    that test fail.
+  * UI: 152 tests in 19 files (125 before): `auth.service.spec.ts` 12 (restoring, renewing early and once,
+    retrying, the late answer after a sign-out, another tab signing out), `http.spec.ts` 13 (renew and send again,
+    one renewal for many requests, the session ended once), and new `user-agent.spec.ts` (12), `profile.spec.ts`
+    (3) and `users.spec.ts` (1). `src/testing/profiles.ts` now signs in through a test's HTTP stand-in
+    (`signInWith`) instead of leaving a token in storage.
+  * `tests/lib/common.mjs`: the API client keeps the session cookie, sends it only to `/auth/...`, and renews once
+    on a 401, as the UI does.
+  * New `tests/sessions.mjs`: seven parts with users of their own, run at the same time so the waits for the
+    gateway overlap: the cookie, renewing (a new cookie each time, the one before for 30 seconds, then reuse ends
+    the session), the sessions list and ending one, a disabled user, an administrator's "sign out everywhere", a
+    new role (the token before refused, then renewed with the new permission), signing out; then the audit trail.
+    In CI on Linux and in Docker, after the smoke test.
+  * `tests/ui-e2e.mjs`, 87 checks (79): a reload keeps you signed in; nothing in storage and the cookie not
+    readable; the profile lists this browser and the test's API client, with "this browser" as a badge; "Sign out
+    everywhere else", after which the API client cannot renew; signing out from the account menu, after which a
+    reload stays on the sign-in page.
+* **CI**: a "Sign-in sessions through the API" step in the Linux and Docker jobs; the browser test steps say 87
+  checks.
+* **Verified** (this machine):
+  * The backend's tests: 296, none failing (21 need database servers and were skipped). The UI's 152 tests,
+    Prettier, and the production (445.75 kB initial) and demo builds.
+  * The stack of the earlier phases, on its own data: auth-service upgraded it from version 1.1 to 2 at start.
+    Against it: `smoke.mjs`; `sessions.mjs`, all checks in 62 seconds (the gateway refused ended and too old tokens
+    about 30 seconds after the change, a disabled user's at once, since auth-service refuses them itself); the
+    browser test, 87 checks; `cross-engine.mjs`, `incremental.mjs`, `schedules.mjs`, `notifications.mjs` and
+    `queries.mjs` on PostgreSQL.
+  * The README's curl example: signing in keeps the cookie, the renewal gives a new token that works, signing out
+    answers 204, and renewing after it 401.
+  * Through the gateway, after the fix: a sign-in over plain HTTP gets no `Secure`, one with `X-Forwarded-Proto:
+    https` does; the session and the audit trail record the browser's address (203.0.113.77 in the test), where
+    the entries before the fix show 127.0.0.1.
+  * The browser test's first run failed twice: it looked for "Sign out" before the account menu had opened (it
+    opens a frame after the click, without Zone.js), and so went on signed in. The test now waits for the menu.
+* **Decisions**:
+  * The access token in memory and the refresh token in an HttpOnly cookie, rather than either in `localStorage`:
+    a script injected into the page can use the session while the page is open, but cannot take anything away
+    that works later. SameSite=Strict, `Path=/api/auth` and an answer only a page of DataMine can read keep other
+    sites from using the cookie.
+  * Rotation with 30 seconds for the cookie before, rather than a lock between tabs: it covers tabs, lost
+    answers and slow networks alike, and still ends a session whose cookie someone copied.
+  * A signed refresh token rather than a random one stored as a hash: nothing secret in the database, and the
+    answer within the 30 seconds can be given again exactly.
+  * The gateway checks sessions, the services only the token's signature: one place, one cache, and services
+    that need no change. An ended session's token stops within 30 seconds at the gateway; renewing stops at once.
+  * Token versions for changes of permissions, ending sessions for everything that should sign someone out: a new
+    role should not send anyone to the sign-in page, a disabled user should.
+  * When auth-service cannot answer, the gateway refuses (503) rather than trusting tokens it cannot check.
+  * 1.1's tokens are refused: everyone signs in again once, as phase 16's own JWT secret already required.

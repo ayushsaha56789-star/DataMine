@@ -1,7 +1,8 @@
 // End-to-end check of the DataMine UI in a real browser (headless Chrome) against the real backend and the sample
 // PostgreSQL: sign-in, a connection, the explorer, the SQL workspace, schema sync, a migration with transforms and its
 // preview, watching it and the bell, a data compare (equal, then three rows changed on the target), users, roles, a
-// webhook, audit, system health and the encryption keys, and what a viewer may not see. 79 checks; screenshots go to
+// webhook, audit, system health and the encryption keys, sessions (a reload keeps the sign-in, which no script can
+// read; signing out everywhere else; signing out), and what a viewer may not see. 86 checks; screenshots go to
 // tests/output/ui.
 //
 //   cd tests && npm ci && npm run ui
@@ -571,8 +572,54 @@ check(
 );
 await shot('11-system');
 
+// 7b. Sessions: a reload keeps the sign-in, which no script in the page can read; the profile lists where you are
+// signed in and signs out everywhere else (here: this test's API client); signing out ends the session
+await page.reload({ waitUntil: 'networkidle2' });
+check(
+  'a reload keeps you signed in',
+  (await waitText('Saved database passwords', 15000)) && page.url().includes('/admin/system'),
+  page.url(),
+);
+const readable = await page.evaluate(() => ({
+  tokens: [...Object.values(localStorage), ...Object.values(sessionStorage)].filter((v) => /eyJ[\w-]+\.eyJ/.test(v))
+    .length,
+  cookie: document.cookie,
+}));
+check(
+  'no script in the page can read the sign-in: no token stored, and the session cookie is HttpOnly',
+  readable.tokens === 0 && !readable.cookie.includes('datamine_session'),
+  `${readable.tokens} token(s); document.cookie: "${readable.cookie}"`,
+);
+await page.goto(`${BASE_URL}/profile`, { waitUntil: 'networkidle2' });
+check(
+  'the profile lists where you are signed in: this browser, and this test’s API client',
+  (await waitText('this browser', 15000)) && (await text()).includes('Node.js'),
+);
+const badge = await page.evaluate(() => {
+  const chip = document.querySelector('[data-test=sessions] .chip');
+  return chip ? Math.round(chip.getBoundingClientRect().width) : 0;
+});
+check('... with "this browser" as a small badge beside the name', badge > 0 && badge < 160, `${badge} px wide`);
+await click('Sign out everywhere else', '[data-test=sessions] button');
+await click('Sign out everywhere else', 'dm-confirm-host button');
+check(
+  'signing out everywhere else keeps this browser signed in',
+  (await waitText('Signed out everywhere else', 10000)) && !page.url().includes('/login'),
+);
+const apiRenewal = await api.renew().catch(() => null);
+check('... and the API client can no longer renew its token', apiRenewal === null);
+await shot('11b-sessions');
+await page.click('button[aria-label="Account menu"]');
+await page.waitForSelector('.menu-item.danger', { visible: true, timeout: 5000 }); // the menu opens a frame later
+await click('Sign out', '.menu-item');
+check('signing out goes to the sign-in page', await becomes(() => location.pathname === '/login', 10000));
+await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle2' });
+check(
+  '... and a reload stays there: the session has ended',
+  await becomes(() => location.pathname === '/login', 10000),
+);
+
 // 8. Roles: the viewer sees and may do less
-await page.evaluate(() => localStorage.clear());
 await page.goto(`${BASE_URL}/login`, { waitUntil: 'networkidle2' });
 await page.type('#username', VIEWER);
 await page.type('#password', 'Viewer123x');

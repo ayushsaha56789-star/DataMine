@@ -41,6 +41,7 @@ import {
   TablePlan,
   TableSpec,
   SavedQuery,
+  SessionInfo,
   UserProfile,
   Webhook,
   WebhookDelivery,
@@ -76,6 +77,7 @@ import {
   MockRun,
   MockSavedQuery,
   MockSchedule,
+  MockSession,
   MockState,
   MockUser,
   MockWebhook,
@@ -187,6 +189,7 @@ function userDto(u: MockUser) {
       .map((r) => ({ id: r.id, name: r.name, color: r.color })),
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
+    activeSessions: sessionsList().filter((x) => x.username === u.username && sessionEnds(x) > now()).length,
   };
 }
 function roleDto(r: MockState['roles'][number]) {
@@ -201,6 +204,54 @@ function need(u: MockUser, ...perms: string[]): void {
   if (!perms.every((p) => have.includes(p)))
     throw new Problem(403, `This needs the permission ${perms.filter((p) => !have.includes(p)).join(', ')}`);
 }
+// ── Sign-in sessions ──────────────────────────────────────────
+/** The demo's stand-in for the HttpOnly session cookie: kept per tab, as the demo's data is. */
+const COOKIE = 'dm.mock.session';
+const SESSION_IDLE = 8 * 3_600_000;
+const SESSION_MAX = 24 * 3_600_000;
+const sessionsList = () => (S.sessions ??= []);
+const sessionEnds = (x: MockSession) => Math.min(x.lastUsedAt + SESSION_IDLE, x.createdAt + SESSION_MAX);
+const sessionCount = (n: number) => (n === 1 ? '1 session' : `${n} sessions`);
+const cookie = {
+  get: () => sessionStorage.getItem(COOKIE),
+  set: (id: string) => sessionStorage.setItem(COOKIE, id),
+  clear: () => sessionStorage.removeItem(COOKIE),
+};
+/** The session that has this id and has not ended; an ended one goes. */
+function liveSession(id: string | null): MockSession | null {
+  const found = id ? sessionsList().find((x) => x.id === id) : undefined;
+  if (!found) return null;
+  if (sessionEnds(found) > now()) return found;
+  endSessions((x) => x.id === found.id);
+  return null;
+}
+function endSessions(which: (x: MockSession) => boolean): number {
+  const before = sessionsList().length;
+  S.sessions = sessionsList().filter((x) => !which(x));
+  return before - S.sessions.length;
+}
+/** A token for this session, at the user's token version: valid 15 minutes, never past the session's end. */
+function tokenReply(u: MockUser, x: MockSession, ms?: number): Reply {
+  const expiresIn = Math.max(1, Math.min(900, Math.floor((x.createdAt + SESSION_MAX - now()) / 1000)));
+  const accessToken = `mock.${btoa(u.username)}.${x.id}.${u.tokenVersion ?? 0}`;
+  return ok({ accessToken, tokenType: 'Bearer', expiresIn, user: profile(u) }, ms);
+}
+function sessionDto(x: MockSession): SessionInfo {
+  return {
+    id: x.id,
+    current: x.id === mySession,
+    createdAt: iso(x.createdAt),
+    lastUsedAt: iso(x.lastUsedAt),
+    endsAt: iso(sessionEnds(x)),
+    userAgent: x.userAgent,
+    address: x.address,
+  };
+}
+/** A change the user's tokens must not outlive: the next request with an older one is refused, and renewed. */
+function raiseTokenVersion(u: MockUser): void {
+  u.tokenVersion = (u.tokenVersion ?? 0) + 1;
+}
+
 function audit(
   user: string | null,
   service: string,
@@ -2385,6 +2436,8 @@ const webhooksList = () => (S.webhooks ??= []);
 const deliveriesList = () => (S.deliveries ??= []);
 /** Who is asking in the request being answered (the detail page shows whether they watch). */
 let me: string | null = null;
+/** The session of the request being answered. */
+let mySession: string | null = null;
 /** Seeding replays old runs: they are not news. */
 let quiet = false;
 
@@ -2936,8 +2989,44 @@ on('PUT', '/auth/me', ({ user, body }) => {
 on('POST', '/auth/change-password', ({ user, body }) => {
   if (body['currentPassword'] !== user.password) throw invalid({ currentPassword: 'The current password is wrong' });
   user.password = String(body['newPassword']);
-  audit(user.username, 'auth-service', 'PASSWORD_CHANGE', user.username);
+  raiseTokenVersion(user);
+  const ended = endSessions((x) => x.username === user.username && x.id !== mySession);
+  audit(
+    user.username,
+    'auth-service',
+    'PASSWORD_CHANGE',
+    user.username,
+    'SUCCESS',
+    ended ? `Signed out of ${ended === 1 ? '1 other session' : `${ended} other sessions`}` : null,
+  );
   return noContent();
+});
+on('GET', '/auth/sessions', ({ user }) => {
+  endSessions((x) => sessionEnds(x) <= now());
+  return sessionsList()
+    .filter((x) => x.username === user.username)
+    .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    .map(sessionDto);
+});
+on('DELETE', '/auth/sessions/:id', ({ user, m }) => {
+  const id = decodeURIComponent(m[1]);
+  const x = sessionsList().find((y) => y.id === id && y.username === user.username);
+  if (!x) throw new Problem(404, `Session ${id} not found`);
+  endSessions((y) => y.id === id);
+  audit(
+    user.username,
+    'auth-service',
+    'SESSION_END',
+    user.username,
+    'SUCCESS',
+    `From ${x.address ?? 'an unknown address'}`,
+  );
+  return noContent();
+});
+on('DELETE', '/auth/sessions', ({ user }) => {
+  const ended = endSessions((x) => x.username === user.username && x.id !== mySession);
+  audit(user.username, 'auth-service', 'SESSIONS_END_OTHERS', user.username, 'SUCCESS', sessionCount(ended));
+  return { ended };
 });
 
 // Users, roles, audit, stats
@@ -2979,13 +3068,25 @@ on('PUT', '/users/:id', ({ user, m, body }) => {
   const u = S.users.find((x) => x.id === Number(m[1]));
   if (!u) throw new Problem(404, 'No such user');
   if (u.id === user.id && body['enabled'] === false) throw new Problem(409, 'You cannot disable yourself');
+  const roleIds = (body['roleIds'] as number[] | undefined) ?? [];
+  const disabling = u.enabled && body['enabled'] === false;
+  const rolesChange = [...roleIds].sort().join() !== [...u.roleIds].sort().join();
   Object.assign(u, {
     fullName: body['fullName'],
     email: (body['email'] as string) || null,
-    roleIds: body['roleIds'] ?? [],
+    roleIds,
     enabled: body['enabled'] !== false,
   });
-  audit(user.username, 'auth-service', 'USER_UPDATE', u.username);
+  if (disabling || rolesChange) raiseTokenVersion(u);
+  const ended = disabling ? endSessions((x) => x.username === u.username) : 0;
+  audit(
+    user.username,
+    'auth-service',
+    'USER_UPDATE',
+    u.username,
+    'SUCCESS',
+    disabling ? `Disabled; signed out of ${sessionCount(ended)}` : null,
+  );
   return userDto(u);
 });
 on('POST', '/users/:id/reset-password', ({ user, m, body }) => {
@@ -2993,14 +3094,32 @@ on('POST', '/users/:id/reset-password', ({ user, m, body }) => {
   const u = S.users.find((x) => x.id === Number(m[1]));
   if (!u) throw new Problem(404, 'No such user');
   Object.assign(u, { password: String(body['newPassword']), failed: 0, lockedUntil: 0 });
-  audit(user.username, 'auth-service', 'USER_PASSWORD_RESET', u.username);
+  raiseTokenVersion(u);
+  const ended = endSessions((x) => x.username === u.username);
+  audit(
+    user.username,
+    'auth-service',
+    'USER_PASSWORD_RESET',
+    u.username,
+    'SUCCESS',
+    `Signed out of ${sessionCount(ended)}`,
+  );
   return noContent();
+});
+on('DELETE', '/users/:id/sessions', ({ user, m }) => {
+  need(user, 'USER_MANAGE');
+  const u = S.users.find((x) => x.id === Number(m[1]));
+  if (!u) throw new Problem(404, 'No such user');
+  const ended = endSessions((x) => x.username === u.username);
+  audit(user.username, 'auth-service', 'USER_SESSIONS_END', u.username, 'SUCCESS', sessionCount(ended));
+  return { ended };
 });
 on('DELETE', '/users/:id', ({ user, m }) => {
   need(user, 'USER_MANAGE');
   if (Number(m[1]) === user.id) throw new Problem(409, 'You cannot delete yourself');
   const u = S.users.find((x) => x.id === Number(m[1]));
   S.users = S.users.filter((x) => x.id !== Number(m[1]));
+  if (u) endSessions((x) => x.username === u.username);
   audit(user.username, 'auth-service', 'USER_DELETE', u?.username ?? m[1]);
   return noContent();
 });
@@ -3035,10 +3154,14 @@ on('PUT', '/roles/:id', ({ user, m, body }) => {
   need(user, 'ROLE_MANAGE');
   const r = S.roles.find((x) => x.id === Number(m[1]));
   if (!r) throw new Problem(404, 'No such role');
+  const before = `${r.name} ${[...r.permissions].sort().join()}`;
   if (!r.system) r.name = String(body['name']).trim().toUpperCase().replace(/\s+/g, '_');
   r.description = (body['description'] as string) || null;
   r.color = String(body['color']);
   if (r.name !== 'ADMIN') r.permissions = (body['permissions'] as string[]) ?? [];
+  if (`${r.name} ${[...r.permissions].sort().join()}` !== before) {
+    S.users.filter((u) => u.roleIds.includes(r.id)).forEach(raiseTokenVersion);
+  }
   audit(user.username, 'auth-service', 'ROLE_UPDATE', r.name);
   return roleDto(r);
 });
@@ -4474,17 +4597,55 @@ function login(body: Record<string, unknown>): Reply {
   if (!u.enabled) return fail(401, 'This account is disabled. Ask an administrator to enable it.');
   u.failed = 0;
   u.lastLoginAt = iso();
+  const session: MockSession = {
+    id: `demo-${nextId()}-${Math.random().toString(36).slice(2, 8)}`,
+    username,
+    createdAt: now(),
+    lastUsedAt: now(),
+    userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent.slice(0, 400) || null,
+    address: '127.0.0.1',
+  };
+  sessionsList().push(session);
+  cookie.set(session.id);
   audit(username, 'auth-service', 'LOGIN', null);
-  return ok({ accessToken: `mock.${btoa(username)}`, tokenType: 'Bearer', expiresIn: 28800, user: profile(u) }, 500);
+  return tokenReply(u, session, 500);
 }
 
-function currentUser(req: HttpRequest<unknown>): MockUser | null {
+/** A new token for the session of the "cookie", as long as the session and its user are on. */
+function refresh(): Reply {
+  const id = cookie.get();
+  const session = liveSession(id);
+  const u = session && S.users.find((x) => x.username === session.username);
+  if (!session || !u || !u.enabled) {
+    if (session) endSessions((x) => x.id === session.id);
+    cookie.clear();
+    return fail(401, id ? 'Your session has ended. Please sign in again.' : 'Please sign in to continue');
+  }
+  session.lastUsedAt = now();
+  return tokenReply(u, session);
+}
+
+function logout(): Reply {
+  const session = liveSession(cookie.get());
+  if (session) {
+    endSessions((x) => x.id === session.id);
+    audit(session.username, 'auth-service', 'LOGOUT', session.username);
+  }
+  cookie.clear();
+  return noContent();
+}
+
+/** The user of a token whose session is on, at the user's token version (as the gateway checks). */
+function currentUser(req: HttpRequest<unknown>): { user: MockUser; session: string } | null {
   const token = req.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
-  if (!token.startsWith('mock.')) return null;
+  const [kind, name64, sid, version] = token.split('.');
+  if (kind !== 'mock' || !sid) return null;
   try {
-    const name = atob(token.slice(5));
+    const name = atob(name64);
+    const session = liveSession(sid);
     const u = S.users.find((x) => x.username === name);
-    return u && u.enabled ? u : null;
+    if (!session || session.username !== name || !u || !u.enabled) return null;
+    return Number(version) === (u.tokenVersion ?? 0) ? { user: u, session: sid } : null;
   } catch {
     return null;
   }
@@ -4514,9 +4675,13 @@ export const mockBackend: HttpInterceptorFn = (req, next) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   try {
     if (req.method === 'POST' && path === '/auth/login') return login(body);
-    const user = currentUser(req);
-    if (!user) return fail(401, 'Sign in first');
+    if (req.method === 'POST' && path === '/auth/refresh') return refresh();
+    if (req.method === 'POST' && path === '/auth/logout') return logout();
+    const signedIn = currentUser(req);
+    if (!signedIn) return fail(401, 'Your session has expired or is not valid. Please sign in again.');
+    const user = signedIn.user;
     me = user.username;
+    mySession = signedIn.session;
     for (const [method, re, handler] of routes) {
       const m = re.exec(path);
       if (m && method === req.method) {

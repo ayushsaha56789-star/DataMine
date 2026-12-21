@@ -35,6 +35,11 @@ public final class CurrentUser {
         return jwt().map(j -> j.getClaim(JwtClaims.USER_ID)).map(v -> ((Number) v).longValue());
     }
 
+    /** The sign-in session of the current request's token, if it has one. */
+    public static Optional<String> sessionId() {
+        return jwt().map(j -> j.getClaimAsString(JwtClaims.SESSION_ID));
+    }
+
     public static boolean has(Permission permission) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null) return false;

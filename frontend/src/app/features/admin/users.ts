@@ -182,6 +182,30 @@ export class UsersPage {
     });
   }
 
+  /** Ends every session of the user: their open pages stop working within a minute, until they sign in again. */
+  async endSessions(u: UserDto): Promise<void> {
+    const ok = await this.confirm.ask({
+      title: `Sign ${u.username} out everywhere?`,
+      message:
+        `Their ${u.activeSessions === 1 ? 'session ends' : u.activeSessions + ' sessions end'}, and pages they have ` +
+        'open stop working within a minute. They can sign in again.',
+      confirmText: 'Sign out everywhere',
+      danger: true,
+      icon: 'logout',
+    });
+    if (!ok) return;
+    this.api.endUserSessions(u.id).subscribe({
+      next: (r) => {
+        this.toast.success(
+          'Signed out everywhere',
+          `${u.username}: ${r.ended === 1 ? '1 session' : r.ended + ' sessions'} ended`,
+        );
+        this.load(this.page()?.page ?? 0);
+      },
+      error: () => undefined,
+    });
+  }
+
   async remove(u: UserDto): Promise<void> {
     const ok = await this.confirm.ask({
       title: `Delete ${u.username}?`,

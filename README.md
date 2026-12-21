@@ -44,8 +44,9 @@ databases behind it; each tab gets its own copy, which resets when the tab is cl
 > [docs/PHASES.md](docs/PHASES.md). Release 1.1 (productivity, tag `v1.1.0`) added keeping targets in sync,
 > schedules, notifications, data compare, the SQL workspace, and search, bulk actions, shortcuts and reports: see
 > [CHANGELOG.md](CHANGELOG.md). In progress: release 1.2, ready for a shared environment (versioned database
-> changes and own secrets per installation, done; short sessions, password rules, HTTPS, retention and backups,
-> metrics and traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the [hardening backlog](docs/BACKLOG.md).
+> changes, own secrets per installation, UI unit tests, and short sessions you can end from anywhere, done; password
+> rules, HTTPS, retention and backups, metrics and traces): see [docs/PLAN.md](docs/PLAN.md). Later work is in the
+> [hardening backlog](docs/BACKLOG.md).
 
 ## Quick start
 
@@ -126,7 +127,7 @@ Swagger UI per service (click "Authorize" and paste a token): auth http://localh
 connections :8082, schema sync :8083, migrations :8084. Everything also goes through the gateway on :8080:
 
 ```bash
-TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+TOKEN=$(curl -s -c session.txt -X POST http://localhost:8080/api/auth/login \
      -H 'Content-Type: application/json' -d '{"username":"admin","password":"Admin@123"}' \
      | python3 -c 'import sys, json; print(json.load(sys.stdin)["accessToken"])')
 
@@ -145,6 +146,11 @@ curl -s -X POST http://localhost:8080/api/migrations -H "Authorization: Bearer $
      -H 'Content-Type: application/json' -d '{"name":"First copy","sourceConnectionId":"<id>","sourceSchema":"shop",
      "targetConnectionId":"<id>","targetSchema":"warehouse","startNow":true}'
 # then: GET /api/migrations/{id} (progress), GET /api/migrations/{id}/logs, POST .../stop, POST .../restart
+
+# a token lasts 15 minutes; the session cookie kept in session.txt gets the next one, and signs out at the end:
+TOKEN=$(curl -s -b session.txt -c session.txt -X POST http://localhost:8080/api/auth/refresh \
+     | python3 -c 'import sys, json; print(json.load(sys.stdin)["accessToken"])')
+curl -s -b session.txt -c session.txt -X POST http://localhost:8080/api/auth/logout
 ```
 
 ## Settings
@@ -155,7 +161,7 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | Variable | Used by | Default |
 |---|---|---|
 | `DATAMINE_JWT_SECRET` | all services and the gateway (same value everywhere, 32+ characters) | the installation's own, from its key file |
-| `DATAMINE_INTERNAL_KEY` | all services (service-to-service calls; 16+ characters) | the installation's own, from its key file |
+| `DATAMINE_INTERNAL_KEY` | all services and the gateway (service-to-service calls; the gateway asks auth-service about sessions with it; 16+ characters) | the installation's own, from its key file |
 | `DATAMINE_ENCRYPTION_KEY` | connection-service and migration-service (same value): encrypts saved database passwords, and webhook addresses and secrets. A base64 32-byte key (`openssl rand -base64 32`) or a passphrase of 16+ characters | the installation's own, from its key file |
 | `DATAMINE_ENCRYPTION_OLD_KEYS` | connection-service and migration-service: keys used before a key change, comma-separated. They still decrypt, and saved values move to the current key at start | empty |
 | `DATAMINE_JWT_SECRET_FILE` (and `_FILE` after each of the four above) | the path of a file holding the value, for Docker and Kubernetes secrets | not used |
@@ -177,7 +183,9 @@ from a `.env` file in the repository root (see [.env.example](.env.example)).
 | `DATAMINE_MIGRATION_CONNECT_TIMEOUT` / `DATAMINE_MIGRATION_QUERY_TIMEOUT` | migration-service: opening a database / row counts and finishing statements | `15s` / `30m` |
 | `DATAMINE_MIGRATION_DB_POOL` | migration-service: connections to its own database (parallel tables each use one) | `40` |
 | `DATAMINE_ADMIN_PASSWORD` | auth-service, first start only | `Admin@123` |
-| `DATAMINE_TOKEN_TTL` | auth-service | `8h` |
+| `DATAMINE_TOKEN_TTL` | auth-service: how long a sign-in token lasts; the UI renews it with the session cookie a minute before | `15m` |
+| `DATAMINE_SESSION_IDLE` / `DATAMINE_SESSION_MAX` | auth-service: a session ends this long after its last use / after signing in | `8h` / `24h` |
+| `DATAMINE_COOKIE_SECURE` | auth-service: the session cookie is `Secure` when the request came over HTTPS (`auto`), `always` or `never`. Behind HTTPS that ends before DataMine's own proxy, use `always` | `auto` |
 | `DATAMINE_DATA_DIR` | services using the H2 database, and the key file | `./.runtime/data` |
 | `SPRING_PROFILES_ACTIVE=postgres` with `DATAMINE_AUTH_DB_URL` / `DATAMINE_CONNECTION_DB_URL` / `DATAMINE_SCHEMA_DB_URL` / `DATAMINE_MIGRATION_DB_URL`, `DATAMINE_DB_USER`, `DATAMINE_DB_PASSWORD` | auth / connection / schema / migration service on PostgreSQL | off (H2) |
 | `EUREKA_URL` / `DATAMINE_HOST` | all services | `http://localhost:8761/eureka/` / `localhost` |

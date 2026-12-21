@@ -20,7 +20,14 @@ datamine:
     # with random values. DataMine 1.1's development values and values that are too short stop the service.
     needed: jwt-secret, internal-key
   auth:
-    token-ttl: ${DATAMINE_TOKEN_TTL:8h}
+    # Access tokens are short: the UI renews them before they expire, with the session's refresh cookie.
+    token-ttl: ${DATAMINE_TOKEN_TTL:15m}
+    # A session ends when nothing renewed it for session-idle (the UI renews it while it is open), and after
+    # session-max however often it was renewed.
+    session-idle: ${DATAMINE_SESSION_IDLE:8h}
+    session-max: ${DATAMINE_SESSION_MAX:24h}
+    # The refresh cookie's Secure flag: auto (when the browser came over HTTPS), always or never.
+    cookie-secure: ${DATAMINE_COOKIE_SECURE:auto}
     # Password of the "admin" user created on the very first start only.
     admin-password: ${DATAMINE_ADMIN_PASSWORD:Admin@123}
     max-failed-logins: 5
@@ -28,6 +35,11 @@ datamine:
   security:
     public-paths:
       - /api/auth/login
+      # The refresh cookie is the credential of these two.
+      - /api/auth/refresh
+      - /api/auth/logout
+      # The gateway asks whether a token's session is still on; the internal key filter still checks X-Internal-Key.
+      - /internal/auth/sessions/**
       # Other services post audit events here; the internal key filter still checks X-Internal-Key.
       - /internal/audit
       # Tokens for scheduled runs (migration-service); the internal key filter still checks X-Internal-Key.

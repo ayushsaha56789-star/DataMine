@@ -4,10 +4,10 @@ import com.datamine.auth.config.AuthProperties;
 import com.datamine.auth.domain.UserAccount;
 import com.datamine.auth.dto.AuthDtos.ChangePasswordRequest;
 import com.datamine.auth.dto.AuthDtos.LoginRequest;
-import com.datamine.auth.dto.AuthDtos.LoginResponse;
 import com.datamine.auth.dto.AuthDtos.ProfileUpdateRequest;
 import com.datamine.auth.dto.AuthDtos.UserProfile;
 import com.datamine.auth.repository.UserRepository;
+import com.datamine.auth.web.ClientInfo;
 import com.datamine.common.audit.AuditLogger;
 import com.datamine.common.audit.AuditOutcome;
 import com.datamine.common.security.CurrentUser;
@@ -32,7 +32,7 @@ public class AuthService {
 
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
-    private final TokenService tokens;
+    private final SessionService sessions;
     private final AuthProperties properties;
     private final AuditLogger audit;
     private final Clock clock;
@@ -42,22 +42,25 @@ public class AuthService {
     public AuthService(
             UserRepository users,
             PasswordEncoder passwordEncoder,
-            TokenService tokens,
+            SessionService sessions,
             AuthProperties properties,
             AuditLogger audit,
             Clock clock) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
-        this.tokens = tokens;
+        this.sessions = sessions;
         this.properties = properties;
         this.audit = audit;
         this.clock = clock;
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
     }
 
-    /** Failed attempts are saved too, so this transaction must not roll back on {@link ApiException}. */
+    /**
+     * Signs in and starts a session. Failed attempts are saved too, so this transaction must not roll back on
+     * {@link ApiException}.
+     */
     @Transactional(noRollbackFor = ApiException.class)
-    public LoginResponse login(LoginRequest request) {
+    public SessionService.Issued login(LoginRequest request, ClientInfo client) {
         String username = normalizeUsername(request.username());
         Instant now = clock.instant();
         Optional<UserAccount> found = users.findByUsername(username);
@@ -88,9 +91,9 @@ public class AuthService {
             throw ApiException.unauthorized("This account is disabled. Ask an administrator to enable it.");
         }
         user.registerSuccessfulLogin(now);
-        TokenService.IssuedToken token = tokens.issue(user);
+        SessionService.Issued issued = sessions.start(user, client);
         audit.record(username, LOGIN, username, null, AuditOutcome.SUCCESS);
-        return new LoginResponse(token.value(), "Bearer", token.expiresInSeconds(), UserProfile.from(user));
+        return issued;
     }
 
     @Transactional(readOnly = true)
@@ -120,11 +123,18 @@ public class AuthService {
         }
         PasswordPolicy.check(request.newPassword());
         user.changePassword(passwordEncoder.encode(request.newPassword()), clock.instant());
-        audit.success("PASSWORD_CHANGE", user.getUsername(), null);
+        // the other sessions end; this one stays, and renews its token (the version rose)
+        user.raiseTokenVersion();
+        int ended = sessions.endAllBut(user.getId(), CurrentUser.sessionId().orElse(null));
+        audit.success(
+                "PASSWORD_CHANGE",
+                user.getUsername(),
+                ended == 0 ? null : "Signed out of " + ended + (ended == 1 ? " other session" : " other sessions"));
     }
 
     /** The account behind the token; a deleted or disabled account cannot keep using an old token here. */
-    private UserAccount currentAccount() {
+    @Transactional(readOnly = true)
+    public UserAccount currentAccount() {
         Long id = CurrentUser.userId().orElseThrow(() -> ApiException.unauthorized("Please sign in to continue"));
         UserAccount user = users.findById(id)
                 .orElseThrow(() -> ApiException.unauthorized("Your account no longer exists. Please sign in again."));

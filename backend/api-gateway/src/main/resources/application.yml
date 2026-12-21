@@ -20,6 +20,26 @@ spring:
           default-filters:
             # Only DataMine services may send the internal key; never pass one through from a browser.
             - RemoveRequestHeader=X-Internal-Key
+            # Of what the proxies in front say, the services need the browser's address and protocol (below), no more.
+            - RemoveRequestHeader=X-Forwarded-Host
+            - RemoveRequestHeader=X-Forwarded-Port
+            - RemoveRequestHeader=X-Forwarded-Prefix
+            - RemoveRequestHeader=Forwarded
+          # The browser's address and protocol go on to the services, as the proxy in front (the UI's nginx, or
+          # scripts/serve-ui.mjs) reports them: X-Forwarded-For with the gateway's own hop added, and X-Forwarded-Proto
+          # as it came. The services' forwarded-header support (Tomcat's; it trusts loopback and private networks)
+          # reads them for the audit trail, the sessions list and the session cookie's Secure flag. Every hop is
+          # trusted here because the services decide: without this the gateway drops both headers, and with a
+          # narrower pattern it keeps only the addresses that match it, which leaves out the browser's own.
+          trusted-proxies: ".*"
+          x-forwarded:
+            # passed on as it came: the gateway's own "http" added after an "https" makes it plain HTTP to Tomcat
+            proto-enabled: false
+            host-enabled: false
+            port-enabled: false
+            prefix-enabled: false
+          forwarded:
+            enabled: false
           routes:
             - id: auth-service
               uri: lb://auth-service
@@ -44,13 +64,17 @@ datamine:
     # DATAMINE_ENCRYPTION_KEY), from the file named by that variable with _FILE added, or else from the installation's key
     # file (DATAMINE_KEY_FILE, by default datamine.keys in DATAMINE_DATA_DIR), which the first service to start makes
     # with random values. DataMine 1.1's development values and values that are too short stop the service.
-    # The gateway checks sign-in tokens with the JWT secret, which must be the services' own (the same variable, or
-    # the same key file).
-    needed: jwt-secret
+    # The gateway checks sign-in tokens with the JWT secret and asks auth-service about their sessions with the
+    # internal key: both must be the services' own (the same variables, or the same key file).
+    needed: jwt-secret, internal-key
   security:
     issuer: datamine
   gateway:
     cors-allowed-origins: ${DATAMINE_CORS_ORIGINS:http://localhost:4200,http://127.0.0.1:4200}
+    # How long the gateway keeps what auth-service said about a sign-in session: a session that ends (signed out,
+    # ended from another device or by an administrator, user disabled) and a token made too old by a change to its
+    # user (roles, password) stop working within this time.
+    session-check: 30s
 
 eureka:
   client:

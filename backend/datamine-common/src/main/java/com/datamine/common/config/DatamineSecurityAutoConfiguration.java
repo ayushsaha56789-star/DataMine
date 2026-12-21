@@ -20,9 +20,16 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.Arrays;
 
 /**
  * Stateless JWT security for every DataMine servlet service: tokens issued by auth-service are verified locally
@@ -104,15 +111,29 @@ public class DatamineSecurityAutoConfiguration {
                         auth.requestMatchers(publicPaths).permitAll();
                     auth.anyRequest().authenticated();
                 })
-                .oauth2ResourceServer(
-                        oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
-                                .authenticationEntryPoint(handlers)
-                                .accessDeniedHandler(handlers))
+                .oauth2ResourceServer(oauth -> oauth.bearerTokenResolver(tokensOutside(publicPaths))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+                        .authenticationEntryPoint(handlers)
+                        .accessDeniedHandler(handlers))
                 .exceptionHandling(e -> e.authenticationEntryPoint(handlers).accessDeniedHandler(handlers))
                 .addFilterBefore(
                         new InternalKeyFilter(security.getInternalKey(), problemWriter),
                         BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(new RunAsTokenFilter(problemWriter), BearerTokenAuthenticationFilter.class);
         return http.build();
+    }
+
+    /**
+     * Bearer tokens, except on the public paths: there a token is not looked at, so an expired one sent along does
+     * not stand in the way of signing in or renewing.
+     */
+    private static BearerTokenResolver tokensOutside(String[] publicPaths) {
+        DefaultBearerTokenResolver bearer = new DefaultBearerTokenResolver();
+        if (publicPaths.length == 0) return bearer;
+        RequestMatcher open = new OrRequestMatcher(Arrays.stream(publicPaths)
+                .map(path -> (RequestMatcher)
+                        PathPatternRequestMatcher.withDefaults().matcher(path))
+                .toList());
+        return request -> open.matches(request) ? null : bearer.resolve(request);
     }
 }

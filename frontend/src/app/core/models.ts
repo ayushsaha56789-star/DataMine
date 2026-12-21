@@ -63,6 +63,23 @@ export interface LoginResponse {
   user: UserProfile;
 }
 
+/** Where someone is signed in: one sign-in, kept going by its browser's session cookie. */
+export interface SessionInfo {
+  id: string;
+  /** The session of this browser. */
+  current: boolean;
+  createdAt: string;
+  lastUsedAt: string;
+  /** When it ends unless it is used before: 8 hours after its last use, 24 hours after signing in at most. */
+  endsAt: string;
+  userAgent: string | null;
+  address: string | null;
+}
+
+export interface EndedSessions {
+  ended: number;
+}
+
 export interface ProfileUpdate {
   fullName: string;
   email: string | null;
@@ -88,6 +105,8 @@ export interface UserDto {
   roles: RoleRef[];
   createdAt: string;
   lastLoginAt: string | null;
+  /** Sessions that have not ended: browsers where the user is signed in. */
+  activeSessions: number;
 }
 
 export interface UserCreate {

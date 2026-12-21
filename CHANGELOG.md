@@ -27,6 +27,50 @@ metrics, traces and alerts. Plan: [docs/PLAN.md](docs/PLAN.md), section 5.
   restore the backup.
 * The setting `datamine.enum-upkeep.enabled` (1.1) is gone: the change it switched is now one of the numbered
   steps, run once.
+* **Sign-in tokens last 15 minutes** instead of 8 hours, and signing in also sets a session cookie that gets the
+  next token. The UI renews by itself. Scripts that call the API keep the cookie and `POST /api/auth/refresh` with
+  it, or sign in again ([README](README.md#using-the-api)). If `.env` sets `DATAMINE_TOKEN_TTL=8h` from 1.1,
+  remove it.
+* **The gateway needs the internal key** now, to ask auth-service about sessions. The scripts and `compose.yml`
+  give it the key file; if you set `DATAMINE_INTERNAL_KEY` yourself, set it for the gateway as well.
+* Behind HTTPS that ends before DataMine's own nginx, set `DATAMINE_COOKIE_SECURE=always`
+  ([docs/SETUP.md](docs/SETUP.md#sign-in-sessions)).
+
+### Sign-in sessions (phase 18)
+
+* **Short tokens, renewed from a session.** Signing in gives a token for 15 minutes and sets a session cookie,
+  `datamine_session`: HttpOnly, SameSite=Strict, sent only to `/api/auth`, `Secure` over HTTPS. The UI keeps the
+  token in memory only (1.1 kept it in `localStorage`, where any script in the page could read it), renews it a
+  minute before it ends, gets one at start from the cookie, so a reload keeps you signed in, and renews once and
+  sends again when a request is answered 401. Signing out in one tab signs out the others.
+* **Each renewal replaces the cookie.** The cookie before still renews for 30 seconds (two tabs at once, a lost
+  answer); used after that, someone has a copy: the session ends and the audit trail records `SESSION_REUSE`.
+* **Sessions end**: after 8 hours without use and a day after signing in (`DATAMINE_SESSION_IDLE`,
+  `DATAMINE_SESSION_MAX`), when you sign out, when you change your password (your other sessions), and when an
+  administrator disables or deletes you, sets your password or signs you out everywhere. A new role, or a role
+  with other permissions, makes the tokens from before too old: the UI renews and goes on with the new
+  permissions.
+* **The gateway checks the session of every token**, asking auth-service at most every 30 seconds per session
+  (`datamine.gateway.session-check`): the token of an ended session stops working within that time, everywhere.
+  When auth-service cannot say, no token is trusted (503, with the reason).
+* **Profile: "Where you're signed in"** lists your sessions (browser and system, address, when signed in, last
+  active, when it ends), with "Sign out" for one and "Sign out everywhere else". **Users** shows each user's
+  sessions, and "Sign out everywhere" ends them.
+* API: `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/sessions`, `DELETE
+  /api/auth/sessions/{id}`, `DELETE /api/auth/sessions` (everywhere else), `DELETE /api/users/{id}/sessions`, and
+  `activeSessions` on a user ([docs/API.md](docs/API.md#sessions-and-tokens-12)).
+* The demo mode has sessions too, with three sample ones.
+* New end-to-end test `tests/sessions.mjs` (seven parts at the same time, about a minute), in CI on Linux and in
+  Docker; the browser test has 87 checks.
+* **Fixed: the audit trail recorded the gateway's address** (127.0.0.1, or the gateway's container) for every
+  request that came through it, since 1.0: the gateway dropped the browser's address that nginx passes on. The
+  services now get the browser's address and protocol (`X-Forwarded-For`, `X-Forwarded-Proto`), and nothing else
+  of what the proxies in front say. Without that, the session cookie could not have known it came over HTTPS.
+* When auth-service refuses the gateway's internal key (the two read different secrets), requests answer 503 with
+  that reason, instead of saying auth-service is not running.
+* The audit trail's action filter lists every action the services record (1.1's schedule, webhook, data compare
+  and SQL workspace actions were missing).
+* The profile page's role chips were drawn as cards (since 1.0).
 
 ### UI unit tests (phase 17)
 

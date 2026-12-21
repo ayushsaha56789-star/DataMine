@@ -71,6 +71,13 @@ public class UserAccount {
 
     private Instant passwordChangedAt;
 
+    /**
+     * Raised by every change that tokens already issued must not outlive: roles, a role's permissions, the
+     * password, disabling. Tokens carry the version they were made with, and the gateway refuses older ones.
+     */
+    @Column(nullable = false)
+    private int tokenVersion;
+
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -133,6 +140,15 @@ public class UserAccount {
         passwordChangedAt = now;
         failedLogins = 0;
         lockedUntil = null;
+    }
+
+    /** Tokens issued until now stop working (at the gateway, within its cache time). */
+    public void raiseTokenVersion() {
+        tokenVersion++;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
     }
 
     public void replaceRoles(Collection<Role> newRoles) {

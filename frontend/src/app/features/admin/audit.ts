@@ -7,14 +7,19 @@ import { AgoPipe, DateTimePipe } from '../../shared/directives';
 import { Avatar, EmptyState, Icon, Pager } from '../../shared/ui';
 import { PageArt } from '../../shared/page-art';
 
-/** Every action the services record (see the backend's AuditLogger calls). */
+/** Every action the services record (see the backend's audit calls), for the filter. */
 const ACTIONS = [
   'LOGIN',
+  'LOGOUT',
+  'SESSION_END',
+  'SESSIONS_END_OTHERS',
+  'SESSION_REUSE',
   'PASSWORD_CHANGE',
   'USER_CREATE',
   'USER_UPDATE',
   'USER_DELETE',
   'USER_PASSWORD_RESET',
+  'USER_SESSIONS_END',
   'ROLE_CREATE',
   'ROLE_UPDATE',
   'ROLE_DELETE',
@@ -22,6 +27,10 @@ const ACTIONS = [
   'CONNECTION_UPDATE',
   'CONNECTION_DELETE',
   'CONNECTION_TEST',
+  'QUERY_RUN',
+  'SAVED_QUERY_CREATE',
+  'SAVED_QUERY_UPDATE',
+  'SAVED_QUERY_DELETE',
   'MAPPING_RULE_CREATE',
   'MAPPING_RULE_DELETE',
   'SCHEMA_APPLY',
@@ -31,6 +40,23 @@ const ACTIONS = [
   'MIGRATION_RESTART',
   'MIGRATION_FINISH',
   'MIGRATION_DELETE',
+  'MIGRATION_RESET_INCREMENTAL',
+  'MIGRATION_COMPARE',
+  'MIGRATION_COMPARE_STOP',
+  'SCHEDULE_SAVE',
+  'SCHEDULE_PAUSE',
+  'SCHEDULE_DELETE',
+  'SCHEDULE_SKIP',
+  'SCHEDULE_NOT_STARTED',
+  'RUN_AS_TOKEN',
+  'WEBHOOK_CREATE',
+  'WEBHOOK_UPDATE',
+  'WEBHOOK_DELETE',
+  'WEBHOOK_PAUSE',
+  'WEBHOOK_SECRET',
+  'WEBHOOK_TEST',
+  'WEBHOOK_RESEND',
+  'ENCRYPTION_REENCRYPT',
 ];
 
 @Component({
@@ -131,15 +157,18 @@ export class AuditPage {
   }
 
   protected tone(a: string): string {
-    if (a.endsWith('DELETE')) return 'danger';
+    if (a.endsWith('DELETE') || a === 'SESSION_REUSE') return 'danger';
     if (a.endsWith('CREATE')) return 'success';
-    if (a.startsWith('LOGIN') || a.startsWith('PASSWORD')) return 'info';
+    if (a.startsWith('LOGIN') || a.startsWith('PASSWORD') || a === 'LOGOUT' || a.includes('SESSION')) return 'info';
     if (a.startsWith('MIGRATION') || a === 'SCHEMA_APPLY') return 'accent';
     return '';
   }
 
   protected icon(a: string): string {
     if (a.startsWith('LOGIN')) return 'login';
+    if (a === 'LOGOUT') return 'logout';
+    if (a === 'SESSION_REUSE') return 'gpp_bad';
+    if (a.includes('SESSION')) return 'devices';
     if (a.startsWith('PASSWORD') || a.endsWith('PASSWORD_RESET')) return 'key';
     if (a.startsWith('USER')) return 'person';
     if (a.startsWith('ROLE')) return 'shield_person';

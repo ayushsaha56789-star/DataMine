@@ -20,6 +20,7 @@ import {
   DatabaseType,
   DeliveryStatus,
   EncryptionStatus,
+  EndedSessions,
   DialectInfo,
   EventTypeInfo,
   MappingRuleDto,
@@ -47,6 +48,7 @@ import {
   ScheduleItem,
   SchedulePreview,
   ScheduleRequest,
+  SessionInfo,
   SyncPlan,
   SyncRequest,
   SyncRun,
@@ -321,6 +323,10 @@ export class AdminApi {
   deleteUser(id: number): Observable<void> {
     return this.http.delete<void>(`${this.api}/users/${id}`);
   }
+  /** Signs the user out everywhere: their sessions end. */
+  endUserSessions(id: number): Observable<EndedSessions> {
+    return this.http.delete<EndedSessions>(`${this.api}/users/${id}/sessions`);
+  }
   permissions(): Observable<PermissionDto[]> {
     return this.http.get<PermissionDto[]>(`${this.api}/permissions`);
   }
@@ -341,6 +347,24 @@ export class AdminApi {
   }
   stats(o: Opts = {}): Observable<AdminStats> {
     return this.http.get<AdminStats>(`${this.api}/admin/stats`, o);
+  }
+}
+
+/** Where the signed-in user is signed in. */
+@Injectable({ providedIn: 'root' })
+export class SessionsApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.apiBase}/auth/sessions`;
+
+  list(o: Opts = {}): Observable<SessionInfo[]> {
+    return this.http.get<SessionInfo[]>(this.base, o);
+  }
+  end(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/${encodeURIComponent(id)}`);
+  }
+  /** Every session but this browser's. */
+  endOthers(): Observable<EndedSessions> {
+    return this.http.delete<EndedSessions>(this.base);
   }
 }
 

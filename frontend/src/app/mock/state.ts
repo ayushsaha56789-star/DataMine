@@ -84,6 +84,22 @@ export interface MockUser {
   accent: string | null;
   lastLoginAt: string | null;
   createdAt: string;
+  /** Raised by a change its tokens must not outlive (roles, password, disabled); absent before release 1.2. */
+  tokenVersion?: number;
+}
+
+/**
+ * A sign-in session (release 1.2). Its id stands in for the session cookie, which the demo keeps in sessionStorage
+ * as a browser keeps the real one.
+ */
+export interface MockSession {
+  id: string;
+  username: string;
+  /** Epoch ms. */
+  createdAt: number;
+  lastUsedAt: number;
+  userAgent: string | null;
+  address: string | null;
 }
 
 export interface CreatedColumn {
@@ -295,6 +311,8 @@ export interface MockState {
   webhooks?: MockWebhook[];
   deliveries?: WebhookDelivery[];
   comparisons?: MockComparison[];
+  /** Added in release 1.2: where people are signed in. */
+  sessions?: MockSession[];
   /** SQL workspace: everyone's query history, newest first, and saved queries. */
   queryRuns?: MockQueryRun[];
   savedQueries?: MockSavedQuery[];
@@ -670,6 +688,35 @@ function seed(): MockState {
     ],
     history: [],
     migrations: [],
+    // Other browsers people are signed in on, for the profile's and the users page's session lists
+    sessions: [
+      {
+        id: 'demo-mac',
+        username: 'admin',
+        createdAt: Date.now() - 3 * HOUR,
+        lastUsedAt: Date.now() - 25 * MIN,
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+        address: '10.20.4.17',
+      },
+      {
+        id: 'demo-phone',
+        username: 'admin',
+        createdAt: Date.now() - 6 * HOUR,
+        lastUsedAt: Date.now() - 2 * HOUR,
+        userAgent:
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+        address: '10.20.9.88',
+      },
+      {
+        id: 'demo-maya',
+        username: 'maya',
+        createdAt: Date.now() - HOUR,
+        lastUsedAt: Date.now() - 5 * MIN,
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+        address: '10.20.4.31',
+      },
+    ],
     pastDays: Array.from({ length: 14 }, (_, i) => {
       const d = new Date(Date.now() - (13 - i) * DAY);
       const jobs = [0, 2, 1, 3, 0, 1, 2, 4, 1, 0, 2, 3, 1, 0][i];

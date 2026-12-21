@@ -75,6 +75,8 @@ public class RoleService {
         if (!role.getName().equals(name) && roles.existsByName(name)) {
             throw ApiException.conflict("A role named " + name + " already exists");
         }
+        String nameBefore = role.getName();
+        Set<Permission> permissionsBefore = Set.copyOf(role.getPermissions());
         role.setName(name);
         role.setDescription(trimToNull(request.description()));
         role.setColor(request.color());
@@ -83,6 +85,10 @@ public class RoleService {
                         ? EnumSet.allOf(Permission.class)
                         : parse(request.permissions()));
         roles.saveAndFlush(role);
+        // the role's users get tokens with the new permissions (and name): the ones they have stop working
+        if (!nameBefore.equals(name) || !permissionsBefore.equals(Set.copyOf(role.getPermissions()))) {
+            users.raiseTokenVersionOfRole(role.getId());
+        }
         audit.success("ROLE_UPDATE", name, describe(role));
         return toDto(role);
     }

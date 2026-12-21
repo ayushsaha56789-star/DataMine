@@ -2,6 +2,7 @@ package com.datamine.auth.service;
 
 import com.datamine.auth.domain.Role;
 import com.datamine.auth.domain.UserAccount;
+import com.datamine.auth.dto.SessionDtos.EndedSessions;
 import com.datamine.auth.dto.UserDtos.CreateUserRequest;
 import com.datamine.auth.dto.UserDtos.ResetPasswordRequest;
 import com.datamine.auth.dto.UserDtos.UpdateUserRequest;
@@ -25,6 +26,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -39,6 +41,7 @@ public class UserService {
     private final UserRepository users;
     private final RoleRepository roles;
     private final PasswordEncoder passwordEncoder;
+    private final SessionService sessions;
     private final AuditLogger audit;
     private final Clock clock;
 
@@ -46,11 +49,13 @@ public class UserService {
             UserRepository users,
             RoleRepository roles,
             PasswordEncoder passwordEncoder,
+            SessionService sessions,
             AuditLogger audit,
             Clock clock) {
         this.users = users;
         this.roles = roles;
         this.passwordEncoder = passwordEncoder;
+        this.sessions = sessions;
         this.audit = audit;
         this.clock = clock;
     }
@@ -61,7 +66,9 @@ public class UserService {
         Page<UserAccount> result = search == null || search.isBlank()
                 ? users.findAll(pageable)
                 : users.search("%" + search.trim().toLowerCase(Locale.ROOT) + "%", pageable);
-        return PageResponse.of(result, this::toDto);
+        Map<Long, Long> active = sessions.activeCounts(
+                result.getContent().stream().map(UserAccount::getId).toList());
+        return PageResponse.of(result, u -> UserDto.from(u, clock.instant(), active.getOrDefault(u.getId(), 0L)));
     }
 
     @Transactional(readOnly = true)
@@ -104,13 +111,21 @@ public class UserService {
                 enabled && newRoles.stream().anyMatch(r -> r.getName().equals(SystemRoles.ADMIN));
         guardLastAdmin(user, keepsAdmin);
 
+        boolean disabling = user.isEnabled() && !enabled;
+        boolean rolesChange = !ids(newRoles).equals(ids(user.getRoles()));
         user.setFullName(request.fullName().trim());
         user.setEmail(AuthService.blankToNull(request.email()));
         user.setEnabled(enabled);
         user.replaceRoles(newRoles);
+        // tokens already issued must not keep the old roles, nor work for a disabled account
+        if (disabling || rolesChange) user.raiseTokenVersion();
         users.saveAndFlush(user);
+        int ended = disabling ? sessions.endAll(user.getId()) : 0;
         audit.success(
-                "USER_UPDATE", user.getUsername(), (enabled ? "Enabled" : "Disabled") + "; roles: " + roleNames(user));
+                "USER_UPDATE",
+                user.getUsername(),
+                (enabled ? "Enabled" : "Disabled") + "; roles: " + roleNames(user)
+                        + (ended > 0 ? "; signed out of " + sessionCount(ended) : ""));
         return toDto(user);
     }
 
@@ -119,7 +134,21 @@ public class UserService {
         UserAccount user = find(id);
         PasswordPolicy.check(request.newPassword());
         user.changePassword(passwordEncoder.encode(request.newPassword()), clock.instant());
-        audit.success("USER_PASSWORD_RESET", user.getUsername(), "Password reset and account unlocked");
+        user.raiseTokenVersion();
+        int ended = sessions.endAll(user.getId());
+        audit.success(
+                "USER_PASSWORD_RESET",
+                user.getUsername(),
+                "Password reset and account unlocked" + (ended > 0 ? "; signed out of " + sessionCount(ended) : ""));
+    }
+
+    /** Signs a user out everywhere: their sessions end, and their tokens stop working at the gateway. */
+    @Transactional
+    public EndedSessions endSessions(Long id) {
+        UserAccount user = find(id);
+        int ended = sessions.endAll(user.getId());
+        audit.success("USER_SESSIONS_END", user.getUsername(), sessionCount(ended));
+        return new EndedSessions(ended);
     }
 
     @Transactional
@@ -127,6 +156,7 @@ public class UserService {
         UserAccount user = find(id);
         if (isCurrentUser(user)) throw ApiException.conflict("You cannot delete your own account");
         guardLastAdmin(user, false);
+        sessions.endAll(user.getId());
         users.delete(user);
         audit.success("USER_DELETE", user.getUsername(), null);
     }
@@ -159,7 +189,16 @@ public class UserService {
     }
 
     private UserDto toDto(UserAccount user) {
-        return UserDto.from(user, clock.instant());
+        Long active = sessions.activeCounts(List.of(user.getId())).getOrDefault(user.getId(), 0L);
+        return UserDto.from(user, clock.instant(), active);
+    }
+
+    private static Set<Long> ids(Set<Role> roles) {
+        return roles.stream().map(Role::getId).collect(Collectors.toSet());
+    }
+
+    private static String sessionCount(int n) {
+        return n + (n == 1 ? " session" : " sessions");
     }
 
     private static String roleNames(UserAccount user) {

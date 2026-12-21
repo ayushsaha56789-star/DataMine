@@ -191,6 +191,71 @@
           }
         </ul>
       </section>
+
+      <section class="card card-pad-lg span-2" data-test="sessions">
+        <div class="section-title">
+          <h3><dm-icon name="devices" /> Where you're signed in</h3>
+          @if (others() > 0) {
+            <button class="btn btn-sm btn-ghost" (click)="endOthers()" [disabled]="ending() !== null">
+              @if (ending() === 'others') {
+                <span class="spinner"></span>
+              } @else {
+                <dm-icon name="logout" />
+              }
+              Sign out everywhere else
+            </button>
+          } @else {
+            <span class="hint">a session ends after 8 hours unused, and a day after signing in</span>
+          }
+        </div>
+        @if (sessions(); as list) {
+          <ul class="sessions">
+            @for (s of list; track s.id) {
+              <li [class.current]="s.current">
+                <span class="device"><dm-icon [name]="s.device.icon" /></span>
+                <div class="grow min0">
+                  <div class="semibold ellipsis">
+                    {{ s.device.name }}
+                    @if (s.current) {
+                      <span class="chip accent">this browser</span>
+                    }
+                  </div>
+                  <small class="text-3">
+                    {{ s.address ?? 'unknown address' }} · signed in {{ s.createdAt | ago }} ·
+                    @if (s.current) {
+                      active now
+                    } @else {
+                      active {{ s.lastUsedAt | ago }} · ends {{ until(s.endsAt) }}
+                    }
+                  </small>
+                </div>
+                @if (!s.current) {
+                  <button
+                    class="btn btn-sm btn-ghost"
+                    (click)="endSession(s)"
+                    [disabled]="ending() !== null"
+                    [attr.aria-label]="'Sign out ' + s.device.name"
+                  >
+                    @if (ending() === s.id) {
+                      <span class="spinner"></span>
+                    } @else {
+                      <dm-icon name="logout" />
+                    }
+                    Sign out
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+        } @else if (sessionsError()) {
+          <div class="callout danger">
+            <dm-icon name="error" />
+            <div class="callout-body">{{ sessionsError() }}</div>
+          </div>
+        } @else {
+          <div class="skeleton sessions-loading"></div>
+        }
+      </section>
     </div>
   }
 </div>

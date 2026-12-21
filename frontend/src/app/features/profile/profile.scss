@@ -101,7 +101,8 @@
   gap: 10px;
 }
 
-.accent {
+// Only the accent picker's buttons: the "accent" chips (roles, "this browser") are not cards.
+.accents > .accent {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -158,4 +159,51 @@
     color: var(--success);
     font-size: 20px;
   }
+}
+
+.span-2 {
+  grid-column: 1 / -1;
+}
+
+.sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    transition: border-color 0.2s;
+
+    &.current {
+      border-color: rgba(var(--a-rgb), 0.45);
+      background: rgba(var(--a-rgb), 0.06);
+    }
+  }
+  .device {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    flex: none;
+    border-radius: 11px;
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  small {
+    display: block;
+    margin-top: 2px;
+  }
+}
+
+.sessions-loading {
+  height: 60px;
+  border-radius: 12px;
 }

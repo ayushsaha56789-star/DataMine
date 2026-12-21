@@ -336,6 +336,8 @@ export class DashboardPage {
 
   protected actionIcon(action: string): string {
     if (action.startsWith('LOGIN')) return 'login';
+    if (action === 'LOGOUT') return 'logout';
+    if (action.includes('SESSION')) return 'devices';
     if (action.startsWith('CONNECTION')) return 'cable';
     if (action.startsWith('SCHEMA')) return 'account_tree';
     if (action.startsWith('MIGRATION')) return 'rocket_launch';

@@ -21,6 +21,16 @@ public final class JwtClaims {
      * public endpoints of every service refuse them.
      */
     public static final String RUN_AS = "run_as";
+    /**
+     * The sign-in session a token belongs to (auth-service's {@code user_session}). The gateway refuses a token whose
+     * session has ended; tokens without one (DataMine 1.1's, a service's run-as tokens) never pass the gateway.
+     */
+    public static final String SESSION_ID = "sid";
+    /**
+     * The user's token version when the token was made. Changes that must reach tokens already issued (roles,
+     * permissions, password, disabling) raise the version, and the gateway refuses tokens with an older one.
+     */
+    public static final String TOKEN_VERSION = "ver";
 
     /** HS256 needs a key of at least 256 bits. */
     public static final int MIN_SECRET_BYTES = 32;

@@ -29,7 +29,8 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
-        <!-- Production-grade cache for Spring Cloud LoadBalancer (instead of its default in-memory cache). -->
+        <!-- Production-grade cache for Spring Cloud LoadBalancer (instead of its default in-memory cache), and the
+             cache of what auth-service said about each sign-in session. -->
         <dependency>
             <groupId>com.github.ben-manes.caffeine</groupId>
             <artifactId>caffeine</artifactId>

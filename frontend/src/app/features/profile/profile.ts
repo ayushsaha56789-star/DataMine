@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { AuthService } from '../../core/auth.service';
-import { fieldErrors, problemMessage } from '../../core/format';
-import { ThemeMode } from '../../core/models';
+import { SessionsApi } from '../../core/api.services';
+import { AuthService, silent } from '../../core/auth.service';
+import { fieldErrors, problemMessage, timeUntil } from '../../core/format';
+import { SessionInfo, ThemeMode } from '../../core/models';
 import { ACCENTS, ThemeService } from '../../core/theme.service';
-import { ToastService } from '../../core/ui.services';
+import { ConfirmService, ToastService } from '../../core/ui.services';
+import { Device, device } from '../../core/user-agent';
 import { AgoPipe } from '../../shared/directives';
 import { Avatar, Icon } from '../../shared/ui';
 import { passwordProblem, Strength } from '../admin/password';
@@ -27,7 +29,10 @@ const PERMISSION_TEXT: Record<string, string> = {
   INTEGRATION_MANAGE: 'Manage webhooks to Slack, Teams and other tools',
 };
 
-/** Your account: name and email, appearance, password, and what your roles allow. */
+/** A session as the list shows it. */
+type SessionRow = SessionInfo & { device: Device };
+
+/** Your account: name and email, appearance, password, where you are signed in, and what your roles allow. */
 @Component({
   selector: 'dm-profile',
   imports: [PageArt, FormsModule, Icon, Avatar, Strength, AgoPipe],
@@ -39,6 +44,8 @@ export class ProfilePage {
   protected readonly auth = inject(AuthService);
   protected readonly theme = inject(ThemeService);
   private readonly toast = inject(ToastService);
+  private readonly confirm = inject(ConfirmService);
+  private readonly sessionsApi = inject(SessionsApi);
 
   protected readonly accents = ACCENTS;
   protected readonly modes: { key: ThemeMode; label: string; icon: string }[] = [
@@ -59,9 +66,71 @@ export class ProfilePage {
   protected readonly passwordErrors = signal<Record<string, string>>({});
   protected readonly show = signal(false);
 
+  protected readonly sessions = signal<SessionRow[] | null>(null);
+  protected readonly sessionsError = signal<string | null>(null);
+  /** The session being ended ("others": every other one). */
+  protected readonly ending = signal<string | null>(null);
+  protected readonly others = computed(() => (this.sessions() ?? []).filter((s) => !s.current).length);
+  protected readonly until = timeUntil;
+
   protected readonly permissions = computed(() =>
     (this.auth.user()?.permissions ?? []).map((p) => ({ code: p, text: PERMISSION_TEXT[p] ?? p })),
   );
+
+  constructor() {
+    this.loadSessions();
+  }
+
+  loadSessions(): void {
+    this.sessionsApi.list({ context: silent() }).subscribe({
+      next: (list) => {
+        this.sessionsError.set(null);
+        this.sessions.set(list.map((s) => ({ ...s, device: device(s.userAgent) })));
+      },
+      error: (err) => this.sessionsError.set(problemMessage(err, 'Could not read your sessions')),
+    });
+  }
+
+  /** Signs out another browser: its open pages stop working within a minute. */
+  endSession(s: SessionRow): void {
+    this.ending.set(s.id);
+    this.sessionsApi.end(s.id).subscribe({
+      next: () => {
+        this.ending.set(null);
+        this.toast.success('Signed out', `${s.device.name}${s.address ? ' at ' + s.address : ''}`);
+        this.loadSessions();
+      },
+      error: () => {
+        this.ending.set(null);
+        this.loadSessions();
+      },
+    });
+  }
+
+  async endOthers(): Promise<void> {
+    const n = this.others();
+    const ok = await this.confirm.ask({
+      title: 'Sign out everywhere else?',
+      message:
+        `${n === 1 ? 'Your other session ends' : `Your ${n} other sessions end`}, and pages open there stop working ` +
+        'within a minute. This browser stays signed in.',
+      confirmText: 'Sign out everywhere else',
+      icon: 'logout',
+    });
+    if (!ok) return;
+    this.ending.set('others');
+    this.sessionsApi.endOthers().subscribe({
+      next: (r) => {
+        this.ending.set(null);
+        this.toast.success(
+          'Signed out everywhere else',
+          r.ended === 1 ? '1 session ended' : `${r.ended} sessions ended`,
+        );
+        this.loadSessions();
+      },
+      error: () => this.ending.set(null),
+    });
+  }
 
   setMode(mode: ThemeMode, ev: MouseEvent): void {
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
@@ -109,7 +178,8 @@ export class ProfilePage {
       next: () => {
         this.savingPassword.set(false);
         this.current = this.next = this.confirmNext = '';
-        this.toast.success('Password changed', 'Use the new one next time you sign in.');
+        this.toast.success('Password changed', 'Your other sessions ended. Use the new password next time.');
+        this.loadSessions();
       },
       error: (err) => {
         this.savingPassword.set(false);

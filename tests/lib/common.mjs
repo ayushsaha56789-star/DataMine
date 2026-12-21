@@ -104,11 +104,20 @@ export function findChrome() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** A small client for the DataMine API. */
+/** The session cookie auth-service sets at sign-in (HttpOnly, Path=/api/auth). */
+export const SESSION_COOKIE = 'datamine_session';
+
+/**
+ * A small client for the DataMine API. Like the UI, it keeps the session cookie of its sign-in, sends it to /auth/...
+ * only (its Path), and renews its 15-minute token with it once when a request is refused with 401.
+ */
 export class Api {
   constructor(base = API_URL) {
     this.base = base;
     this.token = null;
+    /** The session cookie's value; null when there is none. */
+    this.session = null;
+    this.renewal = null;
   }
 
   async login(user = ADMIN) {
@@ -117,13 +126,37 @@ export class Api {
     return r;
   }
 
+  /** A new token from the session cookie; calls that need one at the same time share it. */
+  renew() {
+    this.renewal ??= this.call('POST', '/auth/refresh', undefined, { auth: false })
+      .then((r) => {
+        this.token = r.accessToken;
+        return r;
+      })
+      .finally(() => (this.renewal = null));
+    return this.renewal;
+  }
+
+  /** Signs out: the session ends, and its cookie goes. */
+  async logout() {
+    await this.call('POST', '/auth/logout', undefined, { auth: false });
+    this.token = null;
+  }
+
   async call(method, url, body, { auth = true, allow = [] } = {}) {
     // Right after a start, services find each other within seconds; until then the answer is a 503 saying a
     // service is "not registered" or has "no instances". Nothing has run at that point, so it is safe to retry.
+    let renewed = false;
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.once(method, url, body, { auth, allow });
       } catch (e) {
+        // The token expired, or a change to its user made it too old: renew once and send again, as the UI does
+        if (e.status === 401 && auth && this.token && this.session && !renewed) {
+          renewed = true;
+          await this.renew();
+          continue;
+        }
         const starting = e.status === 503 && /not registered|no instances|not running/i.test(e.message);
         if (!starting || attempt >= 20) throw e;
         await sleep(2000);
@@ -132,18 +165,21 @@ export class Api {
   }
 
   async once(method, url, body, { auth, allow }) {
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(auth && this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      ...(this.session && url.startsWith('/auth/') ? { Cookie: `${SESSION_COOKIE}=${this.session}` } : {}),
+    };
     const res = await fetch(this.base + url, {
       method,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(auth && this.token ? { Authorization: `Bearer ${this.token}` } : {}),
-      },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     }).catch((e) => {
       throw new Error(
         `${method} ${this.base + url}: ${e.cause?.code ?? e.message} (is DataMine running? scripts/status.sh)`,
       );
     });
+    this.keepCookie(res);
     const text = await res.text();
     let data = null;
     try {
@@ -159,6 +195,18 @@ export class Api {
       throw err;
     }
     return data;
+  }
+
+  /** Keeps the session cookie an answer sets, and forgets it when the answer removes it. */
+  keepCookie(res) {
+    for (const cookie of res.headers.getSetCookie()) {
+      const [pair, ...attributes] = cookie.split(';');
+      const at = pair.indexOf('=');
+      if (pair.slice(0, at).trim() !== SESSION_COOKIE) continue;
+      const value = pair.slice(at + 1).trim();
+      const removed = !value || attributes.some((a) => /^\s*max-age\s*=\s*0\s*$/i.test(a));
+      this.session = removed ? null : value;
+    }
   }
 
   get = (url, opts) => this.call('GET', url, undefined, opts);

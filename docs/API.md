@@ -1,15 +1,17 @@
 # DataMine REST API contract
 
 All browser traffic goes through the **API gateway** (`http://localhost:8080`). The Angular dev server
-proxies `/api/**` to the gateway. Every endpoint except `POST /api/auth/login` needs
-`Authorization: Bearer <jwt>`.
+proxies `/api/**` to the gateway. Every endpoint except signing in, renewing and signing out
+(`POST /api/auth/login`, `/refresh`, `/logout`) needs `Authorization: Bearer <jwt>`; on those three a token is not
+looked at, so an expired one sent along does no harm.
 
 Conventions
 
 * JSON everywhere, timestamps are ISO-8601 instants (`"2026-12-10T14:03:11.120Z"`).
 * Errors are RFC 7807 problem details:
   `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "Human readable message", "instance": "/api/...", "errors": { "field": "message" } }`
-  (`errors` only on validation failures). 401 = not logged in / token expired, 403 = missing permission.
+  (`errors` only on validation failures). 401 = not signed in, token expired, or its session ended (renew it, below);
+  403 = missing permission.
   The gateway answers 503 with a readable `detail` (e.g. "connection-service is not running ...") when the service
   behind a path is not running, and 404 for paths no service owns.
 * Paged lists take `?page=0&size=20` and return
@@ -48,8 +50,11 @@ Seeded user: `admin` / `Admin@123` (change it after first login).
 Request `{ "username": "admin", "password": "Admin@123" }`
 Response
 ```json
-{ "accessToken": "eyJ...", "tokenType": "Bearer", "expiresIn": 28800, "user": UserProfile }
+{ "accessToken": "eyJ...", "tokenType": "Bearer", "expiresIn": 900, "user": UserProfile }
 ```
+plus the session cookie (below):
+`Set-Cookie: datamine_session=...; Path=/api/auth; Max-Age=28800; HttpOnly; SameSite=Strict` (and `Secure` over
+HTTPS).
 `UserProfile`
 ```json
 { "id": 1, "username": "admin", "fullName": "Platform Admin", "email": "admin@datamine.local",
@@ -67,15 +72,58 @@ Sign-in rules
 * A disabled account → `401` "This account is disabled. Ask an administrator to enable it." (only after a correct password).
 * Every attempt is written to the audit trail (`action` `LOGIN`, `outcome` `SUCCESS | FAILURE`).
 
-The access token is an HS256 JWT valid for 8 hours (`expiresIn`, seconds). Claims: `sub` (username), `uid`, `name`,
-`roles`, `perms`; every service checks the signature, issuer and expiry itself.
+### Sessions and tokens (1.2)
+
+Signing in starts a **session**. The access token is an HS256 JWT valid for **15 minutes** (`expiresIn`, seconds;
+`DATAMINE_TOKEN_TTL`). Claims: `sub` (username), `uid`, `name`, `roles`, `perms`, `sid` (the session) and `ver` (the
+user's token version); every service checks the signature, issuer and expiry itself.
+
+The session cookie `datamine_session` gets the next token. It is HttpOnly (no script can read it), `SameSite=Strict`,
+sent to `/api/auth/...` only, and `Secure` when the request came over HTTPS (`DATAMINE_COOKIE_SECURE`: `auto`,
+`always`, `never`). Its value is a refresh token that names the session and its generation, signed with a key derived
+from the JWT secret; nothing secret is stored. A session ends 8 hours after its last renewal
+(`DATAMINE_SESSION_IDLE`) and 24 hours after signing in (`DATAMINE_SESSION_MAX`), whichever comes first; a token never
+outlives its session.
+
+The gateway lets a token through only while its session is on and the token's `ver` is its user's current one. It
+asks auth-service about each session at most every 30 seconds (`datamine.gateway.session-check`), so a session that
+ends, and a token made too old, stop working within half a minute. When auth-service cannot answer, the gateway
+trusts no token: `503`.
+
+A user's token version goes up, so their tokens must be renewed, when their roles change, when a role they have
+gets other permissions or another name, when they change their password, when an administrator resets it, and when
+they are disabled. Their sessions end when they sign out, end a session from the sessions list, change their
+password (all but the current one), when an administrator resets their password, disables, deletes or signs them out
+everywhere, and when a refresh token is used twice (below).
+
+### `POST /api/auth/refresh` → `LoginResponse`
+No body; the session cookie is the credential. Answers like `login`, with the profile as it is now (new permissions
+show at once) and the next cookie: each renewal replaces the refresh token. The one it replaced, sent again within 30
+seconds (two tabs renewing at the same moment, a lost answer), gets the same answer. Sent again later, someone has a
+copy of it: the session ends, `SESSION_REUSE` is audited (outcome `FAILURE`), and the answer is `401`. No cookie, an
+ended session or a disabled user: `401`, and the cookie is removed.
+
+### `POST /api/auth/logout` → `204`
+Ends the session of the cookie (audited as `LOGOUT`) and removes the cookie. Harmless without one.
+
+### `GET /api/auth/sessions` → `SessionDto[]`
+The signed-in user's sessions, the most recently used first:
+```json
+[{ "id": "8d0c...", "current": true, "createdAt": "...", "lastUsedAt": "...", "endsAt": "...",
+   "userAgent": "Mozilla/5.0 ...", "address": "10.20.4.17" }]
+```
+`lastUsedAt` is the last sign-in or renewal; `endsAt` when it ends unless renewed before.
+### `DELETE /api/auth/sessions/{id}` → `204`
+Ends one of your sessions (`404` for one that is not yours). Audited as `SESSION_END`.
+### `DELETE /api/auth/sessions` → `{ "ended": 2 }`
+"Sign out everywhere else": every session but the current one. Audited as `SESSIONS_END_OTHERS`.
 
 ### `GET /api/auth/me` → `UserProfile`
 ### `PUT /api/auth/me` → `UserProfile`
 Request `{ "fullName": "...", "email": "...", "theme": "light", "accent": "lime" }`
 ### `POST /api/auth/change-password` → `204`
 Request `{ "currentPassword": "...", "newPassword": "..." }`. `400` when the current password is wrong or the new one
-breaks the password rule.
+breaks the password rule. Your other sessions end, and the current one must renew its token.
 
 Password rule (everywhere a password is set): 8 to 128 characters with at least one letter and one number.
 
@@ -85,7 +133,8 @@ Password rule (everywhere a password is set): 8 to 128 characters with at least 
 * `GET /api/users/{id}` → `UserDto`
 * `POST /api/users` → `201 UserDto` — `{ "username", "fullName", "email", "password", "roleIds": [1,2], "enabled": true }`
 * `PUT /api/users/{id}` → `UserDto` — `{ "fullName", "email", "roleIds": [..], "enabled": true }`
-* `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }`
+* `POST /api/users/{id}/reset-password` → `204` — `{ "newPassword": "..." }` (the user's sessions end)
+* `DELETE /api/users/{id}/sessions` → `{ "ended": 2 }` — signs the user out everywhere (`USER_SESSIONS_END`)
 * `DELETE /api/users/{id}` → `204` (you cannot delete yourself or the last enabled admin)
 
 Rules: usernames are 3–50 characters (`a-z 0-9 . _ -`, stored in lower case) and unique (`409` when taken).
@@ -97,9 +146,10 @@ enabled user must keep the `ADMIN` role, so disabling, demoting or deleting the 
 ```json
 { "id": 2, "username": "maya", "fullName": "Maya R", "email": "maya@corp.io", "enabled": true, "locked": false,
   "roles": [{ "id": 2, "name": "DATA_ENGINEER", "color": "#22d3ee" }],
-  "createdAt": "...", "lastLoginAt": null }
+  "createdAt": "...", "lastLoginAt": null, "activeSessions": 1 }
 ```
-`locked` is true while the account is locked after too many wrong passwords.
+`locked` is true while the account is locked after too many wrong passwords; `activeSessions` counts the sessions
+that have not ended (browsers where the user is signed in).
 
 ## Roles & permissions
 
@@ -932,6 +982,9 @@ Paths under `/internal/**` are never routed by the gateway. Callers must send th
 * `POST /internal/audit` (auth-service) → `202` — body `{ "timestamp", "username", "service", "action", "target",
   "details", "outcome", "ip" }`, only `action` is required. Services send this through `AuditLogger` in
   `datamine-common`, in the background; a lost event never fails the user's action.
+* `GET /internal/auth/sessions/{id}` (auth-service) → `{ "sessionId", "userId", "tokenVersion" }` while the
+  session is on and its user enabled, else `404`. The gateway asks this about the session of each token it sees, at
+  most every 30 seconds per session.
 * `POST /internal/auth/run-as` (auth-service) → `{ "accessToken", "expiresIn": 60, "username", "permissions" }`,
   body `{ "username", "permissions": ["MIGRATION_RUN", "CONNECTION_USE"], "purpose" }`. A token for one minute, so
   migration-service can start a schedule's run as its owner while nobody is signed in. It holds only the asked

@@ -20,7 +20,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.UUID;
 
-/** Issues the signed access tokens every service verifies. */
+/** Issues the signed access tokens every service verifies, each tied to a sign-in session. */
 @Service
 public class TokenService {
 
@@ -42,14 +42,21 @@ public class TokenService {
         this.clock = clock;
     }
 
-    public IssuedToken issue(UserAccount user) {
+    /**
+     * An access token of the given session: valid for {@code datamine.auth.token-ttl}, or until {@code sessionEnd} if
+     * that comes first, with the user's current token version.
+     */
+    public IssuedToken issue(UserAccount user, String sessionId, Instant sessionEnd) {
         Instant now = clock.instant();
+        Instant expires = now.plus(authProperties.tokenTtl());
+        if (sessionEnd.isBefore(expires)) expires = sessionEnd;
+        if (!expires.isAfter(now)) expires = now.plusSeconds(1);
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .id(UUID.randomUUID().toString())
                 .issuer(datamineProperties.getSecurity().getIssuer())
                 .subject(user.getUsername())
                 .issuedAt(now)
-                .expiresAt(now.plus(authProperties.tokenTtl()))
+                .expiresAt(expires)
                 .claim(JwtClaims.USER_ID, user.getId())
                 .claim(JwtClaims.FULL_NAME, user.getFullName())
                 .claim(
@@ -58,10 +65,12 @@ public class TokenService {
                 .claim(
                         JwtClaims.PERMISSIONS,
                         user.permissions().stream().map(Enum::name).sorted().toList())
+                .claim(JwtClaims.SESSION_ID, sessionId)
+                .claim(JwtClaims.TOKEN_VERSION, user.getTokenVersion())
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
-        return new IssuedToken(token, authProperties.tokenTtl().toSeconds());
+        return new IssuedToken(token, Duration.between(now, expires).toSeconds());
     }
 
     /**

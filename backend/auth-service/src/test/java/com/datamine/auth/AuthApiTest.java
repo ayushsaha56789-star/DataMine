@@ -66,7 +66,7 @@ class AuthApiTest {
                 call(HttpMethod.POST, "/api/auth/login", Map.of("username", "ADMIN ", "password", "Admin@123"), null);
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.body().get("tokenType").asString()).isEqualTo("Bearer");
-        assertThat(r.body().get("expiresIn").asLong()).isEqualTo(28800);
+        assertThat(r.body().get("expiresIn").asLong()).isEqualTo(900);
         JsonNode user = r.body().get("user");
         assertThat(user.get("username").asString()).isEqualTo("admin");
         assertThat(texts(user.get("roles"))).containsExactly("ADMIN");
